@@ -34,6 +34,10 @@ For the CLI alone, run `cargo run --release --locked -- search 10000 --mode doub
 | [Contributing](CONTRIBUTING.md) | Branch workflow, checks, and how to report bugs or benchmarks |
 | [Browser prototype and benchmarks](spikes/wasm-double-hut/README.md) | Rebuild the WASM prototype, reproduce the benchmarks, and verify a static preview |
 
+## Contribute
+
+Bug reports, verified seed fixtures, documentation fixes, and pull requests are welcome. See the [contributing guide](CONTRIBUTING.md) for the fork and review workflow, and browse [GitHub Issues](https://github.com/Rinlean/rust-mc-seed-finder-web/issues) for work in progress.
+
 ## Current scope
 
 The CLI and local web app search around world origin `(0, 0)` and use the bundled Cubiomes generation model. The web app's version, target, preset, extra condition, and map controls are placeholders. See the [accuracy limits](docs/architecture.md#accuracy-and-coverage) before choosing a seed for a specific Minecraft version.
