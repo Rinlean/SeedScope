@@ -63,6 +63,24 @@ where
     }
 }
 
+/// Run the same scan in a pool dedicated to one API request.
+pub fn scan_geometry_from_with_threads<M, F>(
+    start_seed: i64,
+    count: i64,
+    threads: usize,
+    evaluate: F,
+) -> Pass1Result<M>
+where
+    M: Send,
+    F: Fn(i64) -> Option<M> + Sync + Send,
+{
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.max(1))
+        .build()
+        .expect("thread count must be valid");
+    pool.install(|| scan_geometry_from(start_seed, count, evaluate))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

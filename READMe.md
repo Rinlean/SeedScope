@@ -1,10 +1,10 @@
-# mc-seed-finder
+# Rust Minecraft Seed Finder
 
-A Rust command-line tool that searches through candidate Minecraft world seeds
-and finds ones matching conditions you specify, inspired by [Chunkbase's Seed
-Finder](https://www.chunkbase.com/apps/seed-finder). Currently implements
-swamp-hut AFK farm conditions — double and quad hut clusters near
-spawn — verified against real biome data, not just structure-placement math.
+A Rust CLI and local web app for finding Minecraft Java Edition seeds with
+double or quad witch-hut clusters. Rust and Rayon scan candidate placements,
+then Cubiomes checks whether the hut locations are viable. Results include the
+seed, hut coordinates, and a candidate AFK point. The project draws inspiration
+from [Chunk Base's Seed Finder](https://www.chunkbase.com/apps/seed-finder).
 
 ---
 
@@ -12,6 +12,8 @@ spawn — verified against real biome data, not just structure-placement math.
 
 - [Prerequisites](#prerequisites)
 - [Getting Started](#getting-started)
+- [Local web app](#local-web-app)
+- [Browser WebAssembly spike](#browser-webassembly-spike)
 - [Usage](#usage)
 - [Project Structure](#project-structure)
 - [How Biome Checking Works](#how-biome-checking-works)
@@ -68,8 +70,8 @@ installers often need a fresh session to update your PATH.
 ### 1. Clone the repository
 
 ```
-git clone https://github.com/Furina-star/mc-seed-finder.git
-cd mc-seed-finder
+git clone https://github.com/Rinlean/rust-mc-seed-finder-web.git
+cd rust-mc-seed-finder-web
 ```
 
 ### 2. Build
@@ -111,11 +113,45 @@ cargo fmt
 
 ---
 
+## Local web app
+
+Start the loopback API in one terminal and keep it running.
+
+```sh
+cargo run --release -- serve
+```
+
+Serve the web files from the repository root in a second terminal using Python 3.
+
+```sh
+python -m http.server 4173 --bind 127.0.0.1 --directory web
+```
+
+Open [the local web app](http://127.0.0.1:4173). For a quick smoke test, choose
+**Witch Hut ×2**, start at seed `0`, and scan `10000` seeds. The search should
+include seed `2120` with the default radii. Select the worker count in the UI
+and export completed matches as CSV. See the [web setup notes](web/README.md).
+
+The engine measures the cluster's distance from world origin `(0, 0)`.
+The version, alternate targets, additional conditions, and map preview are
+UI scaffolding. The API reports totals once the search completes.
+
+## Browser WebAssembly spike
+
+The experimental browser build compiles the Rust double-hut search and
+Cubiomes to WebAssembly and scans independent ranges in Web Workers. In a
+desktop Chrome benchmark, it returned the same 672 seeds and coordinates as
+the native build over one million seeds. With four workers, the three-run
+medians were 1.32 seconds in Chrome and 1.21 seconds in the native benchmark.
+The [spike README](spikes/wasm-double-hut/README.md) has the build steps,
+full measurements, and verification command.
+
 ## Usage
 
 ```
 mc-seed-finder bench [count] [--start-seed <seed>] [--threads <n>] --mode <double|quad>
 mc-seed-finder search [count] [--start-seed <seed>] [--threads <n>] --mode <double|quad>
+mc-seed-finder serve [--port <port>]
 ```
 
 - `bench` — Pass-1 geometry scan only, no biome check. Use this to measure
@@ -189,6 +225,8 @@ mc-seed-finder/
 │   │   └── mod.rs                 # DoubleHutCondition / QuadHutCondition
 │   └── search/
 │       └── mod.rs                 # Parallel (rayon) loop over candidate seeds
+├── web/                       # Local browser UI
+├── spikes/wasm-double-hut/     # Experimental browser search
 └── tests/
     └── known_seeds/
         └── main.rs                # Verifies output against seeds with known, confirmed hits
