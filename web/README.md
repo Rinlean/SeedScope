@@ -1,27 +1,10 @@
-# Quad Finder web UI
+# Local web UI
 
-The frontend is backed by the native Rust engine through a small local HTTP
-API. From the repository root, start the API with:
+This folder contains the HTML, CSS, and JavaScript for the native-backed app. The browser uses the loopback Rust API to search seeds and exports completed results as CSV.
 
-```text
-cargo run -- serve
-```
+- [Start the API and web server](../docs/usage.md#local-web-app)
+- [Check the known seed and troubleshoot setup](../docs/usage.md#troubleshooting)
+- [Read the API contract and search limits](../docs/architecture.md#local-http-api)
+- [Build the standalone WASM prototype](../spikes/wasm-double-hut/README.md)
 
-Then serve this directory with any static web server:
-
-```text
-python -m http.server 4173 --directory web
-```
-
-Open `http://127.0.0.1:4173`. The search form calls
-`http://127.0.0.1:7878/api/search`, and accepts an alternate API origin with
-`?api=http://127.0.0.1:7878`.
-
-The API validates the seed interval and radii, runs geometry filtering and
-real Cubiomes biome confirmation, and returns the confirmed seed coordinates
-as JSON. The CSV button exports the currently displayed results.
-
-The UI now includes a Chunkbase-inspired condition builder. Conditions can be
-added and removed to compose a future search recipe; at present, the
-witch-hut cluster condition is the only one executed by the Rust engine.
-Threads can be selected per search and are applied to the Rayon scan pool.
+The form wiring is in `app.js`. Keep new controls in sync with the fields the engine actually evaluates. The [roadmap](../docs/roadmap.md#1-make-the-existing-search-controls-accurate) tracks the current placeholder controls.
