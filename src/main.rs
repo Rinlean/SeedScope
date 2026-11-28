@@ -99,6 +99,13 @@ fn main() {
                 }
             }
         }
+        Command::Serve { port, threads } => {
+            configure_threads(threads);
+            if let Err(error) = mc_seed_finder::server::run(port) {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
     }
 }
 

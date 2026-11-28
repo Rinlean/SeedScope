@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quadfinder browser spike</title>
+<h1>Double witch-hut browser spike</h1>
+<button id="search">Search one million seeds</button>
+<pre id="result" role="status">Ready</pre>
+<script type="module">
+  const wasm = fetch("./search.wasm").then(WebAssembly.compileStreaming);
+
+  window.runSearch = async (start, count, workers) => {
+    const module = await wasm;
+    const started = performance.now();
+    const results = await Promise.all(Array.from({ length: workers }, (_, index) => {
+      const from = Math.floor(count * index / workers);
+      const to = Math.floor(count * (index + 1) / workers);
+      return new Promise((resolve, reject) => {
+        const worker = new Worker("./worker.js");
+        worker.onmessage = ({ data }) => {
+          worker.terminate();
+          if (data.error) reject(new Error(data.error));
+          else resolve(data);
+        };
+        worker.onerror = (event) => {
+          worker.terminate();
+          reject(new Error(event.message));
+        };
+        worker.postMessage({ module, start: (BigInt(start) + BigInt(from)).toString(), count: to - from });
+      });
+    }));
+    return {
+      matches: results.flatMap((result) => result.matches),
+      searchMs: performance.now() - started,
+      memoryBytes: results.reduce((total, result) => total + result.memoryBytes, 0),
+      crossOriginIsolated,
+    };
+  };
+
+  document.querySelector("#search").onclick = async ({ currentTarget: button }) => {
+    const output = document.querySelector("#result");
+    button.disabled = true;
+    output.textContent = "Searching…";
+    try {
+      const result = await window.runSearch("0", 1_000_000, 4);
+      const elapsed = (result.searchMs / 1000).toFixed(2);
+      output.textContent = `${result.matches.length} matches in ${elapsed} s\n${result.matches.slice(0, 10).join("\n")}`;
+    } catch (error) {
+      output.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+</script>
+</html>

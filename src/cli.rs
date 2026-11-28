@@ -77,6 +77,16 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = Mode::Double)]
         mode: Mode,
     },
+
+    /// Start the local HTTP API used by the web frontend.
+    Serve {
+        /// Port for the local API server.
+        #[arg(long, default_value_t = 7878)]
+        port: u16,
+        /// Number of threads in the global Rayon pool.
+        #[arg(long, default_value_t = default_threads(), value_parser = parse_threads)]
+        threads: usize,
+    },
 }
 
 #[cfg(test)]
