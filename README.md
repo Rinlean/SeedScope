@@ -1,8 +1,8 @@
-# Quadfinder
+# SeedScope
 
-Quadfinder was developed as a school project demo based on [Furina-star/mc-seed-finder](https://github.com/Furina-star/mc-seed-finder).
+SeedScope is a Minecraft seed search tool that began as a school project demo based on [Furina-star/mc-seed-finder](https://github.com/Furina-star/mc-seed-finder).
 
-Quadfinder searches Minecraft Java Edition seeds for double and quad witch-hut clusters. Rust and Rayon scan candidate placements, and Cubiomes checks whether the hut locations are biome-viable. A match provides a seed, hut coordinates, and a candidate AFK point.
+SeedScope currently searches Minecraft Java Edition seeds for double and quad witch-hut clusters. Rust and Rayon scan candidate placements, and Cubiomes checks whether the hut locations are biome-viable. A match provides a seed, hut coordinates, and a candidate AFK point.
 
 The working app uses a local Rust API and a browser UI. A separate WebAssembly prototype runs double-hut searches entirely in the browser. The project aims for the search and result-inspection capabilities of [Chunk Base Seed Finder](https://www.chunkbase.com/apps/seed-finder), including support for both editions over time.
 
