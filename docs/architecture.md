@@ -24,13 +24,13 @@ Native `bench` stops after geometry. Native `search` reports both stages and tot
 
 | Area | Current behavior |
 | --- | --- |
-| Target | Origin `(0, 0)`. The current `spawn_radius` name and **Spawn** label refer to this radius. The engine does not find or estimate spawn. |
-| Version and edition | The Cubiomes shim selects the bundled `MC_NEWEST`, which resolves to `MC_1_21_WD` in this snapshot. The web's **Java 1.21.4** field does not select an engine version. Bedrock and later Java versions have no verified coverage here. |
+| Target | Origin `(0, 0)`. The web UI now labels the target **Origin (0, 0)** while the API query parameter remains `spawn_radius`. The engine does not find or estimate spawn. |
+| Version and edition | The Cubiomes shim selects the bundled `MC_NEWEST`, which resolves to `MC_1_21_WD` in this snapshot. The web UI's version field is disabled and labeled as the bundled Cubiomes version. Bedrock and later Java versions have no verified coverage here. |
 | Region bounds | Evaluators use fixed region windows. Increasing a radius does not expand the enumerated regions. |
 | Candidate selection | Geometry returns the first qualifying candidate per seed. If Cubiomes rejects that candidate, the engine can miss another viable cluster in the same seed. |
 | AFK evidence | The reported point describes horizontal geometry around hut chunk centers. An in-game farm also depends on vertical placement, structure bounds, and spawning conditions. |
 | Seed precision | Rust uses signed 64-bit seeds. The native web UI sends and reads JavaScript numbers, which are exact only within the safe integer range. A result outside that range can round even when the start value was safe. The WASM spike transfers seeds using `BigInt` and strings. |
-| Progress and timing | The API blocks until both passes finish. Its `elapsedSeconds` is geometry time, so the web UI's reported scan rate and completion time exclude biome checks. |
+| Progress and timing | The API blocks until both passes finish. `elapsedSeconds` now measures total end-to-end search time (both Pass 1 geometry and Pass 2 Cubiomes biome validation), so the web UI's reported completion time and scan rate account for both passes. |
 
 ## Local HTTP API
 
@@ -49,11 +49,11 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 
 | Parameter | Behavior |
 | --- | --- |
-| `start_seed` | Signed 64-bit start seed. Defaults to 0. |
+| `start_seed` | Signed 64-bit start seed. Defaults to 0. Malformed or non-positive values return HTTP 400. |
 | `count` | Positive signed 64-bit count. Required. The exclusive end must fit in a signed 64-bit integer. |
 | `mode` | `double` selects pairs. Other values and omission select `quad`. |
-| `spawn_radius` | Finite positive distance from origin, default 512 blocks. |
-| `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. |
-| `threads` | Positive thread count for the request's Rayon pool, default 1. |
+| `spawn_radius` | Finite positive distance from origin, default 512 blocks. Malformed or non-positive values return HTTP 400. |
+| `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400. |
+| `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400. |
 
 The response includes `startSeed`, `requested`, `scanned`, `elapsedSeconds`, and a `results` array. Each result contains `seed`, `afkX`, `afkZ`, and `huts` as two or four X/Z pairs. The API sends numeric seeds today. Web recipe and job changes should use decimal strings at the transport boundary.
