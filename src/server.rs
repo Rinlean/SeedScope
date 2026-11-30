@@ -4,6 +4,8 @@ use crate::{
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
+    str::FromStr,
+    time::Instant,
 };
 
 pub fn run(port: u16) -> std::io::Result<()> {
@@ -48,22 +50,22 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
 }
 
 fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
-    let start_seed: i64 = query_value(query, "start_seed")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let count: i64 = query_value(query, "count")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    let spawn_radius: f64 = query_value(query, "spawn_radius")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(512.0);
-    let hut_radius: f64 = query_value(query, "hut_radius")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(128.0);
+    let (status, body) = execute_search_query(query);
+    respond(stream, status, "application/json", &body)
+}
+
+fn execute_search_query(query: &str) -> (u16, String) {
+    let invalid = || (400, r#"{"error":"Invalid search parameters"}"#.to_string());
+    let (Some(start_seed), Some(count), Some(spawn_radius), Some(hut_radius), Some(threads)) = (
+        parse_optional_param(query, "start_seed", 0_i64),
+        query_value(query, "count").and_then(|v| v.parse::<i64>().ok()),
+        parse_optional_param(query, "spawn_radius", 512.0_f64),
+        parse_optional_param(query, "hut_radius", 128.0_f64),
+        parse_optional_param(query, "threads", 1_usize),
+    ) else {
+        return invalid();
+    };
     let mode = query_value(query, "mode").unwrap_or("quad");
-    let threads: usize = query_value(query, "threads")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
 
     if count < 1
         || start_seed.checked_add(count).is_none()
@@ -73,14 +75,10 @@ fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
         || hut_radius <= 0.0
         || threads == 0
     {
-        return respond(
-            stream,
-            400,
-            "application/json",
-            r#"{"error":"Invalid search parameters"}"#,
-        );
+        return invalid();
     }
 
+    let total_start = Instant::now();
     let body = if mode == "double" {
         let (pass1, matches) = find_confirmed_double_with_limits_and_threads(
             start_seed,
@@ -89,13 +87,8 @@ fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
             hut_radius,
             threads,
         );
-        format_double_json(
-            start_seed,
-            count,
-            pass1.seeds_scanned,
-            pass1.elapsed.as_secs_f64(),
-            &matches,
-        )
+        let elapsed = total_start.elapsed().as_secs_f64();
+        format_double_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
     } else {
         let (pass1, matches) = find_confirmed_quad_with_limits_and_threads(
             start_seed,
@@ -104,15 +97,17 @@ fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
             hut_radius,
             threads,
         );
-        format_quad_json(
-            start_seed,
-            count,
-            pass1.seeds_scanned,
-            pass1.elapsed.as_secs_f64(),
-            &matches,
-        )
+        let elapsed = total_start.elapsed().as_secs_f64();
+        format_quad_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
     };
-    respond(stream, 200, "application/json", &body)
+    (200, body)
+}
+
+fn parse_optional_param<T: FromStr>(query: &str, key: &str, default: T) -> Option<T> {
+    match query_value(query, key) {
+        Some(raw) => raw.parse::<T>().ok(),
+        None => Some(default),
+    }
 }
 
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -186,4 +181,57 @@ fn respond(
         "Not Found"
     };
     write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::execute_search_query;
+
+    #[test]
+    fn double_hut_smoke_query_finds_seed_2120_and_reports_elapsed() {
+        let (status, body) = execute_search_query(
+            "start_seed=0&count=10000&mode=double&spawn_radius=512&hut_radius=128&threads=2",
+        );
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""seed":2120"#), "body={body}");
+        assert!(body.contains(r#""afkX":-96"#), "body={body}");
+        assert!(body.contains(r#""afkZ":-360"#), "body={body}");
+        assert!(
+            body.contains(r#""huts":[[-200,-392],[8,-328]]"#),
+            "body={body}"
+        );
+
+        let elapsed_str = body
+            .split(r#""elapsedSeconds":"#)
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .expect("elapsedSeconds should be present");
+        let elapsed: f64 = elapsed_str
+            .parse()
+            .expect("elapsedSeconds should parse as f64");
+        assert!(
+            elapsed.is_finite() && elapsed >= 0.0 && elapsed > 0.0,
+            "elapsed={elapsed}"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_and_missing_parameters() {
+        let invalid_queries = [
+            "start_seed=0&mode=double",
+            "start_seed=0&count=0",
+            "count=10&spawn_radius=0",
+            "count=10&spawn_radius=abc",
+            "count=10&hut_radius=-1",
+            "count=10&hut_radius=",
+            "count=10&threads=0",
+            "start_seed=abc&count=10",
+        ];
+
+        for query in invalid_queries {
+            let (status, body) = execute_search_query(query);
+            assert_eq!(status, 400, "query={query}, body={body}");
+            assert_eq!(body, r#"{"error":"Invalid search parameters"}"#);
+        }
+    }
 }

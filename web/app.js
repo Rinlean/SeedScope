@@ -3,20 +3,48 @@ const state = { results: [], running: false };
 const API_BASE = new URLSearchParams(window.location.search).get("api") || "http://127.0.0.1:7878";
 
 function readConfig() {
-  const startSeed = Number($("start-seed").value);
-  const count = Number($("seed-count").value);
+  const rawStartSeed = $("start-seed").value.trim();
+  const rawCount = $("seed-count").value.trim();
+  const rawSpawnRadius = $("spawn-radius").value.trim();
+  const rawHutRadius = $("hut-radius").value.trim();
+  if (!rawStartSeed || !rawCount || !rawSpawnRadius || !rawHutRadius) {
+    throw new Error("Start seed, seed count, origin radius, and hut radius are required.");
+  }
+
+  const mode = $("mode").value;
+  if (mode !== "double" && mode !== "quad") {
+    throw new Error("Select a valid witch-hut search mode.");
+  }
+
+  const startSeed = Number(rawStartSeed);
+  const count = Number(rawCount);
   if (!Number.isSafeInteger(startSeed) || !Number.isSafeInteger(count) || count < 1) {
     throw new Error("Enter a valid integer start seed and a seed count greater than zero.");
   }
+
+  const spawnRadius = Number(rawSpawnRadius);
+  const hutRadius = Number(rawHutRadius);
+  if (!Number.isFinite(spawnRadius) || spawnRadius <= 0 || !Number.isFinite(hutRadius) || hutRadius <= 0) {
+    throw new Error("Origin radius and hut radius must be finite numbers greater than zero.");
+  }
+
+  const threads = Number($("threads").value);
+  if (!Number.isSafeInteger(threads) || threads < 1) {
+    throw new Error("Select a valid thread count.");
+  }
+
   return {
-    version: $("version").value,
-    mode: $("mode").value,
+    mode,
     startSeed,
     count,
-    spawnRadius: Number($("spawn-radius").value),
-    hutRadius: Number($("hut-radius").value),
-    threads: Number($("threads").value),
+    spawnRadius,
+    hutRadius,
+    threads,
   };
+}
+
+function syncModeLabel() {
+  $("mode-label").textContent = $("mode").value === "double" ? "Double hut" : "Quad hut";
 }
 
 function setProgress(scanned, total, rate = null) {
@@ -48,14 +76,16 @@ function reset() {
   state.running = false;
   setProgress(0, 0);
   renderResults();
-  $("engine-notice").textContent = "Ready when you are. Search runs through the local Rust engine.";
+  syncModeLabel();
+  $("engine-notice").textContent = "Ready. Searches run around Origin (0, 0) via the local Rust engine; unavailable controls are disabled.";
   $("start-search").disabled = false;
-  $("start-search").innerHTML = "<span>▶</span> Start searching";
+  $("start-search").innerHTML = "<span>⌕</span> Search";
 }
 
 async function runSearch() {
   try {
     const config = readConfig();
+    syncModeLabel();
     state.running = true;
     $("start-search").disabled = true;
     $("start-search").textContent = "Searching…";
@@ -80,45 +110,21 @@ async function runSearch() {
     $("engine-notice").textContent = error instanceof TypeError
       ? "Could not connect to the Rust engine. Start it with: cargo run -- serve"
       : error.message;
+  } finally {
     $("start-search").disabled = false;
-    $("start-search").innerHTML = "<span>▶</span> Start searching";
+    $("start-search").innerHTML = "<span>⌕</span> Search";
     state.running = false;
   }
 }
 
+$("mode").addEventListener("change", syncModeLabel);
 $("start-search").addEventListener("click", runSearch);
-
-document.querySelectorAll(".add-condition").forEach((button) => {
-  button.addEventListener("click", () => {
-    const target = $(button.dataset.target);
-    target.querySelector(".no-conditions")?.remove();
-    const item = document.createElement("div");
-    item.className = "future-condition";
-    item.innerHTML = `<span>＋</span><strong>${button.dataset.kind}</strong><small>future condition</small><button class="remove-condition" aria-label="Remove condition">×</button>`;
-    item.querySelector(".remove-condition").addEventListener("click", () => {
-      item.remove();
-      updateConditionCount();
-    });
-    target.append(item);
-    updateConditionCount();
-  });
-});
-
-document.querySelectorAll(".remove-condition").forEach((button) => {
-  button.addEventListener("click", () => button.closest(".condition-line")?.remove());
-});
-
-function updateConditionCount() {
-  const count = document.querySelectorAll(".condition-list > *:not(.no-conditions)").length;
-  $("overworld-count").textContent = `${count} condition${count === 1 ? "" : "s"}`;
-}
-
 $("reset-search").addEventListener("click", reset);
 $("export-results").addEventListener("click", () => {
   const csv = ["seed,afk_x,afk_z,huts", ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"`)].join("\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  link.download = "quad-hut-results.csv";
+  link.download = `${$("mode").value}-hut-results.csv`;
   link.click();
   URL.revokeObjectURL(link.href);
 });

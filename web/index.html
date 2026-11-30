@@ -22,28 +22,28 @@
     </header>
 
     <main class="shell" id="finder">
-      <div class="page-intro"><div><p class="eyebrow">Minecraft seed finder</p><h1>Build a <em>seed search.</em></h1><p class="subtitle">Combine conditions now; more structure and biome filters are on the way.</p></div><div class="intro-stat"><strong id="matches-label">0</strong><span>matches this run</span></div></div>
+      <div class="page-intro"><div><p class="eyebrow">Minecraft seed finder</p><h1>Build a <em>seed search.</em></h1><p class="subtitle">Search around Origin (0, 0) for biome-confirmed double or quad witch-hut clusters.</p></div><div class="intro-stat"><strong id="matches-label">0</strong><span>matches this run</span></div></div>
 
       <section class="finder card">
         <div class="finder-top">
-          <label class="field"><span>Version</span><select id="version"><option>Java 1.21.4</option></select></label>
-          <label class="field"><span>Preset</span><select id="preset"><option value="custom">Custom</option><option value="quad">Quad witch hut</option></select></label>
+          <label class="field"><span>Version <small>Unavailable</small></span><select id="version" disabled><option>Java 1.21 (bundled Cubiomes)</option></select></label>
+          <label class="field"><span>Preset <small>Unavailable</small></span><select id="preset" disabled><option value="custom">Presets unavailable</option></select></label>
           <label class="field thread-field"><span>Threads</span><select id="threads"><option value="1">1 thread</option><option value="2">2 threads</option><option value="4">4 threads</option><option value="8" selected>8 threads</option><option value="16">16 threads</option></select></label>
         </div>
-        <div class="target-row"><span class="target-label">Target</span><button class="target active">◉ Spawn</button><button class="target">◉ Origin (0, 0)</button><button class="target">⌖ Custom</button></div>
-        <div class="dimension-tabs"><button class="dimension active">♧ <span>Overworld<small id="overworld-count">1 condition</small></span></button><button class="dimension">♨ <span>The Nether<small>0 conditions</small></span></button></div>
+        <div class="target-row"><span class="target-label">Target</span><button type="button" class="target" disabled title="True spawn estimation is not available yet">◉ Spawn (unavailable)</button><button type="button" class="target active" aria-pressed="true">◉ Origin (0, 0)</button><button type="button" class="target" disabled title="Custom target coordinates are not available yet">⌖ Custom (unavailable)</button></div>
+        <div class="dimension-tabs"><button type="button" class="dimension active" aria-current="true">♧ <span>Overworld<small id="overworld-count">1 required condition</small></span></button><button type="button" class="dimension" disabled title="The Nether is not available yet">♨ <span>The Nether<small>Unavailable</small></span></button></div>
         <div class="condition-section">
           <div class="condition-heading"><strong>Target</strong><span>Conditions at the target</span></div>
-          <div id="target-conditions" class="condition-list"><p class="no-conditions" id="target-empty">No conditions yet. Add one to require a biome or terrain height at the target.</p></div>
-          <div class="condition-actions"><button class="add-condition" data-kind="Biome" data-target="target-conditions">＋ Biome</button><button class="add-condition" data-kind="Island" data-target="target-conditions">＋ Island</button><button class="add-condition" data-kind="Terrain Height" data-target="target-conditions">＋ Terrain Height</button></div>
+          <div id="target-conditions" class="condition-list"><p class="no-conditions" id="target-empty">Target-point conditions are unavailable in the current engine.</p></div>
+          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Biome</button><button type="button" class="add-condition" data-kind="Island" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Island</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button></div>
         </div>
         <div class="condition-section">
           <div class="condition-heading"><strong>Nearby</strong><span>Conditions around the target</span></div>
-          <div id="nearby-conditions" class="condition-list"><div class="condition-line"><span class="grip">⁙</span> Within <input id="spawn-radius" type="number" value="512" min="1" /> blocks: a cluster of <select id="mode"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option></select> inside a <select><option>flat</option></select> radius of <input id="hut-radius" type="number" value="128" min="1" /> blocks <button class="remove-condition" aria-label="Remove condition">♲</button></div></div>
-          <div class="condition-actions"><button class="add-condition" data-kind="Biomes" data-target="nearby-conditions">＋ Biomes</button><button class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions">＋ Biome Variance</button><button class="add-condition" data-kind="Feature" data-target="nearby-conditions">＋ Feature</button><button class="add-condition" data-kind="Feature Cluster" data-target="nearby-conditions">＋ Feature Cluster</button><button class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions">＋ Terrain Height</button><button class="add-condition" data-kind="Flatness" data-target="nearby-conditions">＋ Flatness</button></div>
+          <div id="nearby-conditions" class="condition-list"><div class="condition-line"><span class="grip">⁙</span> Within <input id="spawn-radius" type="number" value="512" min="1" step="any" required /> blocks of Origin (0, 0): a cluster of <select id="mode"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option></select> inside a flat radius of <input id="hut-radius" type="number" value="128" min="1" step="any" required /> blocks <span class="condition-required">Required</span></div></div>
+          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biomes" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biomes</button><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Feature Cluster" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature Cluster</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
         </div>
-        <div class="finder-footer"><button class="button secondary" id="reset-search">↶ Clear</button><label class="seed-range">Start seed <input id="start-seed" type="number" value="0" step="1" /></label><label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" /> seeds</label><button class="button primary search-button" id="start-search"><span>⌕</span> Search</button></div>
-        <p class="notice" id="engine-notice">Ready. Quad and double hut searches are engine-backed; other conditions are saved as a future search recipe.</p>
+        <div class="finder-footer"><button type="button" class="button secondary" id="reset-search">↶ Clear</button><label class="seed-range">Start seed <input id="start-seed" type="number" value="0" step="1" required /></label><label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /> seeds</label><button type="button" class="button primary search-button" id="start-search"><span>⌕</span> Search</button></div>
+        <p class="notice" id="engine-notice">Ready. Searches run around Origin (0, 0) via the local Rust engine; unavailable controls are disabled.</p>
       </section>
 
       <section class="workspace">
@@ -53,25 +53,25 @@
             <div><h2>Search settings</h2><p>Choose where to look</p></div>
           </div>
 
-          <div class="tip"><span>☀</span><p>Add conditions above to describe the seed you want. The current engine runs the witch-hut cluster condition.</p></div>
+          <div class="tip"><span>☀</span><p>Configure origin radius, hut mode, AFK radius, threads, and seed range above. Every enabled control directly affects the search.</p></div>
         </aside>
 
         <section class="map-panel card" aria-label="Seed map preview">
           <div class="map-toolbar">
-            <div><span class="live-indicator"></span><strong>World preview</strong><span class="toolbar-muted">· awaiting search</span></div>
-            <div class="map-tools"><button aria-label="Zoom out">−</button><span>1:1</span><button aria-label="Zoom in">+</button></div>
+            <div><span class="live-indicator"></span><strong>World preview</strong><span class="toolbar-muted">· placeholder only</span></div>
+            <div class="map-tools"><button type="button" aria-label="Zoom out" disabled title="Map preview is a placeholder">−</button><span>1:1</span><button type="button" aria-label="Zoom in" disabled title="Map preview is a placeholder">+</button></div>
           </div>
           <div class="map">
             <div class="map-grid"></div>
             <div class="map-compass"><b>N</b><span>◆</span><small>S</small></div>
-            <div class="map-center"><span>⌖</span><small>spawn</small></div>
+            <div class="map-center"><span>⌖</span><small>origin (0, 0)</small></div>
             <div class="map-label label-a">swamp</div>
             <div class="map-label label-b">river</div>
             <div class="map-label label-c">plains</div>
-            <div class="map-legend"><span><i class="swamp-dot"></i> Swamp</span><span><i class="spawn-dot"></i> Spawn</span></div>
-            <div class="map-empty"><span>⌁</span><strong>Your world map will appear here</strong><small>Start a search to plot matching huts</small></div>
+            <div class="map-legend"><span><i class="swamp-dot"></i> Swamp</span><span><i class="spawn-dot"></i> Origin (0, 0)</span></div>
+            <div class="map-empty"><span>⌁</span><strong>Map preview is a placeholder</strong><small>Matching seeds and hut coordinates appear in the results table below. Interactive map plotting is planned.</small></div>
           </div>
-          <div class="map-footer"><span>Coordinates are approximate until a seed is found</span><span>Powered by Cubiomes</span></div>
+          <div class="map-footer"><span>Static placeholder preview — see the results table for exact coordinates</span><span>Powered by Cubiomes</span></div>
         </section>
       </section>
 
@@ -92,7 +92,7 @@
       <section class="stats-grid" aria-label="Search statistics">
         <article class="stat-card"><span>Search progress</span><strong id="progress-label">0%</strong><div class="progress-track"><div id="progress-bar"></div></div></article>
         <article class="stat-card"><span>Seeds scanned</span><strong id="scanned-label">0</strong><small id="rate-label">Waiting to start</small></article>
-        <article class="stat-card"><span>Search mode</span><strong>Quad hut</strong><small>Biome-confirmed results</small></article>
+        <article class="stat-card"><span>Search mode</span><strong id="mode-label">Quad hut</strong><small>Biome-confirmed results</small></article>
       </section>
     </main>
     <footer id="about">SeedScope <span>·</span> a local-first Minecraft seed utility</footer>

@@ -8,9 +8,9 @@ The goal is a standalone seed finder with the search and result-inspection capab
 
 | Capability | Status |
 | --- | --- |
-| Java double and quad witch-hut searches, coordinate results, CSV | Working through the CLI and local web app. See the [coverage limits](architecture.md#accuracy-and-coverage). |
+| Java double and quad witch-hut searches, coordinate results, CSV | Working through the CLI and local web app around **Origin (0, 0)** with end-to-end Pass 1 + Pass 2 timing. See the [coverage limits](architecture.md#accuracy-and-coverage). |
 | Public browser delivery | The Windows Chrome WASM spike reproduced native results for one double-hut recipe. A hosted preview and mobile measurements are pending. |
-| Version selection, true spawn, custom targets, recipe conditions, map rendering | UI placeholders or planned capabilities. |
+| Version selection, true spawn, custom targets, recipe conditions, map rendering | Disabled placeholders or planned capabilities in the local web UI (with the map preview explicitly labeled as a static placeholder). |
 | Live results, stop and continue, saved searches | Planned. |
 | Bedrock | Part of the parity goal. A generation provider and fixture coverage remain open. |
 
@@ -19,6 +19,8 @@ Native Rust was the initial release direction. The WASM results justify a public
 ## Next work in order
 
 ### 1. Make the existing search controls accurate
+
+**Status: Done** (branch `accurate-search-controls`). The web UI labels the target **Origin (0, 0)**, disables unsupported controls (`Version`, `Preset`, `Spawn`, `Custom`, `The Nether`, extra condition builders, and map zoom tools), removes the inert `flat` dropdown and remove-condition control, labels the map preview as a static placeholder, and requires valid hut and range inputs. `elapsedSeconds` now measures both Pass 1 geometry and Pass 2 Cubiomes checks, malformed API parameters return HTTP `400`, [architecture.md](architecture.md) is updated, and the 10,000-seed double-hut smoke test confirmed seed `2120` in both the CLI and HTTP API (a live rendered browser check remains optional before merge).
 
 Start with one small PR. Label the current target **Origin (0, 0)**, mark version selection, other targets, presets, and additional conditions as unavailable, and explain that the map is a placeholder. Require the hut inputs for a search. Make completed timing include both geometry and Cubiomes checks, and update the API and docs together if the response contract changes.
 
