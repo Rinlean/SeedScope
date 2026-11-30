@@ -49,11 +49,11 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 
 | Parameter | Behavior |
 | --- | --- |
-| `start_seed` | Signed 64-bit start seed. Defaults to 0. Malformed or non-positive values return HTTP 400. |
+| `start_seed` | Signed 64-bit start seed. Defaults to 0 when omitted. Malformed values (or ranges where `start_seed + count` overflows `i64`) return HTTP 400 instead of falling back to the default. Negative values and zero are valid. |
 | `count` | Positive signed 64-bit count. Required. The exclusive end must fit in a signed 64-bit integer. |
 | `mode` | `double` selects pairs. Other values and omission select `quad`. |
-| `spawn_radius` | Finite positive distance from origin, default 512 blocks. Malformed or non-positive values return HTTP 400. |
-| `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400. |
-| `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400. |
+| `spawn_radius` | Finite positive distance from origin, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
+| `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
+| `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 
 The response includes `startSeed`, `requested`, `scanned`, `elapsedSeconds`, and a `results` array. Each result contains `seed`, `afkX`, `afkZ`, and `huts` as two or four X/Z pairs. The API sends numeric seeds today. Web recipe and job changes should use decimal strings at the transport boundary.
