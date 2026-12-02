@@ -2,6 +2,7 @@
 
 pub mod biome;
 pub mod conditions;
+pub mod jobs;
 pub mod placement;
 pub mod rng;
 pub mod search;
