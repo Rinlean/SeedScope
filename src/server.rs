@@ -1,5 +1,6 @@
 use crate::{
-    find_confirmed_double_with_limits_and_threads, find_confirmed_quad_with_limits_and_threads,
+    conditions::supports_search_area, find_confirmed_double_with_recipe,
+    find_confirmed_quad_with_recipe, search::last_seed, HutSearchRecipe,
 };
 use std::{
     io::{Read, Write},
@@ -56,51 +57,83 @@ fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
 
 fn execute_search_query(query: &str) -> (u16, String) {
     let invalid = || (400, r#"{"error":"Invalid search parameters"}"#.to_string());
-    let (Some(start_seed), Some(count), Some(spawn_radius), Some(hut_radius), Some(threads)) = (
-        parse_optional_param(query, "start_seed", 0_i64),
+    let (Some(start_seed), Some(count), Some(recipe), Some(threads)) = (
+        parse_start_seed(query),
         query_value(query, "count").and_then(|v| v.parse::<i64>().ok()),
-        parse_optional_param(query, "spawn_radius", 512.0_f64),
-        parse_optional_param(query, "hut_radius", 128.0_f64),
+        parse_recipe(query),
         parse_optional_param(query, "threads", 1_usize),
     ) else {
         return invalid();
     };
     let mode = query_value(query, "mode").unwrap_or("quad");
 
-    if count < 1
-        || start_seed.checked_add(count).is_none()
-        || !spawn_radius.is_finite()
-        || spawn_radius <= 0.0
-        || !hut_radius.is_finite()
-        || hut_radius <= 0.0
-        || threads == 0
-    {
+    if last_seed(start_seed, count).is_none() || threads == 0 {
         return invalid();
     }
 
     let total_start = Instant::now();
     let body = if mode == "double" {
-        let (pass1, matches) = find_confirmed_double_with_limits_and_threads(
-            start_seed,
-            count,
-            spawn_radius,
-            hut_radius,
-            threads,
-        );
+        let (pass1, matches) =
+            find_confirmed_double_with_recipe(start_seed, count, recipe, Some(threads));
         let elapsed = total_start.elapsed().as_secs_f64();
         format_double_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
     } else {
-        let (pass1, matches) = find_confirmed_quad_with_limits_and_threads(
-            start_seed,
-            count,
-            spawn_radius,
-            hut_radius,
-            threads,
-        );
+        let (pass1, matches) =
+            find_confirmed_quad_with_recipe(start_seed, count, recipe, Some(threads));
         let elapsed = total_start.elapsed().as_secs_f64();
         format_quad_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
     };
     (200, body)
+}
+
+fn parse_recipe(query: &str) -> Option<HutSearchRecipe> {
+    let defaults = HutSearchRecipe::default();
+    let target = match (
+        query_value(query, "target_x"),
+        query_value(query, "target_z"),
+    ) {
+        (None, None) => defaults.target,
+        (Some(x), Some(z)) => (parse_target_coordinate(x)?, parse_target_coordinate(z)?),
+        _ => return None,
+    };
+    let target_radius = parse_optional_param(query, "spawn_radius", defaults.target_radius)?;
+    let hut_radius = parse_optional_param(query, "hut_radius", defaults.hut_radius)?;
+    let center_biome = query_value(query, "center_biome")
+        .map(str::parse)
+        .transpose()
+        .ok()?;
+
+    supports_search_area(target, target_radius, hut_radius).then_some(HutSearchRecipe {
+        target,
+        target_radius,
+        hut_radius,
+        center_biome,
+    })
+}
+
+fn parse_target_coordinate(value: &str) -> Option<f64> {
+    // URLSearchParams encodes explicit plus signs, including those within exponents.
+    if value.contains('%') {
+        return value.replace("%2B", "+").replace("%2b", "+").parse().ok();
+    }
+    value.parse().ok()
+}
+
+fn parse_start_seed(query: &str) -> Option<i64> {
+    let Some(value) = query_value(query, "start_seed") else {
+        return Some(0);
+    };
+    // URLSearchParams encodes a literal plus sign.
+    if let Some(digits) = value
+        .strip_prefix("%2B")
+        .or_else(|| value.strip_prefix("%2b"))
+    {
+        if digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return digits.parse().ok();
+        }
+        return None;
+    }
+    value.parse().ok()
 }
 
 fn parse_optional_param<T: FromStr>(query: &str, key: &str, default: T) -> Option<T> {
@@ -112,7 +145,7 @@ fn parse_optional_param<T: FromStr>(query: &str, key: &str, default: T) -> Optio
 
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     query.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         (name == key).then_some(value)
     })
 }
@@ -128,14 +161,14 @@ fn format_double_json(
         .iter()
         .map(|m| {
             format!(
-                r#"{{"seed":{},"afkX":{},"afkZ":{},"huts":[[{},{}],[{},{}]]}}"#,
+                r#"{{"seed":"{}","afkX":{},"afkZ":{},"huts":[[{},{}],[{},{}]]}}"#,
                 m.seed, m.afk_x, m.afk_z, m.hut1.0, m.hut1.1, m.hut2.0, m.hut2.1
             )
         })
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"startSeed":{start},"requested":{requested},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
+        r#"{{"startSeed":"{start}","requested":{requested},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
     )
 }
 
@@ -156,14 +189,14 @@ fn format_quad_json(
                 .collect::<Vec<_>>()
                 .join(",");
             format!(
-                r#"{{"seed":{},"afkX":{},"afkZ":{},"huts":[{}]}}"#,
+                r#"{{"seed":"{}","afkX":{},"afkZ":{},"huts":[{}]}}"#,
                 m.seed, m.afk_x, m.afk_z, huts
             )
         })
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"startSeed":{start},"requested":{requested},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
+        r#"{{"startSeed":"{start}","requested":{requested},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
     )
 }
 
@@ -188,12 +221,48 @@ mod tests {
     use super::execute_search_query;
 
     #[test]
+    fn off_origin_query_filters_the_center_biome() {
+        let query = "start_seed=257&count=1&mode=double&target_x=4000&target_z=3920&spawn_radius=16&hut_radius=128";
+        for biome in ["", "&center_biome=swamp"] {
+            let (status, body) = execute_search_query(&format!("{query}{biome}"));
+            assert_eq!(status, 200, "{body}");
+            assert!(body.contains(r#""seed":"257""#), "{body}");
+            assert!(body.contains(r#""afkX":4000,"afkZ":3920"#), "{body}");
+            assert!(
+                body.contains(r#""huts":[[3880,3912],[4120,3928]]"#),
+                "{body}"
+            );
+        }
+        let (status, body) = execute_search_query(&format!("{query}&center_biome=forest"));
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""results":[]"#), "{body}");
+    }
+
+    #[test]
+    fn off_origin_query_accepts_url_encoded_target_plus_signs() {
+        let query = "start_seed=257&count=1&mode=double&target_x=%2B4e%2b3&target_z=%2B3920&spawn_radius=16";
+        let (status, body) = execute_search_query(query);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""afkX":4000,"afkZ":3920"#), "{body}");
+    }
+
+    #[test]
+    fn forest_query_selects_later_valid_pair() {
+        let (status, body) =
+            execute_search_query("start_seed=24469&count=1&mode=double&center_biome=forest");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""seed":"24469""#), "{body}");
+        assert!(body.contains(r#""afkX":488,"afkZ":24"#), "{body}");
+        assert!(body.contains(r#""huts":[[376,8],[600,40]]"#), "{body}");
+    }
+
+    #[test]
     fn double_hut_smoke_query_finds_seed_2120_and_reports_elapsed() {
         let (status, body) = execute_search_query(
             "start_seed=0&count=10000&mode=double&spawn_radius=512&hut_radius=128&threads=2",
         );
         assert_eq!(status, 200);
-        assert!(body.contains(r#""seed":2120"#), "body={body}");
+        assert!(body.contains(r#""seed":"2120""#), "body={body}");
         assert!(body.contains(r#""afkX":-96"#), "body={body}");
         assert!(body.contains(r#""afkZ":-360"#), "body={body}");
         assert!(
@@ -226,6 +295,17 @@ mod tests {
             "count=10&hut_radius=",
             "count=10&threads=0",
             "start_seed=abc&count=10",
+            "count=1&target_x=4000",
+            "count=1&target_z=3920",
+            "count=1&target_x=&target_z=3920",
+            "count=1&target_x=NaN&target_z=0",
+            "count=1&target_x=0&target_z=-inf",
+            "count=1&target_x=2147483647&target_z=0",
+            "count=1&target_x=0&target_z=-2147483649",
+            "count=1&spawn_radius=NaN",
+            "count=1&hut_radius=inf",
+            "count=1&center_biome=unknown",
+            "count=1&center_biome=",
         ];
 
         for query in invalid_queries {
@@ -233,5 +313,46 @@ mod tests {
             assert_eq!(status, 400, "query={query}, body={body}");
             assert_eq!(body, r#"{"error":"Invalid search parameters"}"#);
         }
+    }
+    #[test]
+    fn accepts_signed_endpoints_and_rejects_overflowing_intervals() {
+        for (start, count) in [(i64::MIN, 1), (i64::MAX, 1), (i64::MAX - 2, 3)] {
+            let (status, body) = execute_search_query(&format!("start_seed={start}&count={count}"));
+            assert_eq!(status, 200, "{body}");
+            assert!(body.contains(&format!(r#""scanned":{count}"#)), "{body}");
+        }
+        for query in [
+            "start_seed=9223372036854775807&count=2",
+            "start_seed=-9223372036854775809&count=1",
+            "start_seed=1e3&count=1",
+            "start_seed=1.0&count=1",
+            "start_seed&count=1",
+            "start_seed=%2B-1&count=1",
+            "count=1&spawn_radius=2147483647",
+        ] {
+            assert_eq!(execute_search_query(query).0, 400, "query={query}");
+        }
+    }
+    #[test]
+    fn serializes_exact_seed_strings_for_double_and_quad() {
+        let seed = -9_007_199_254_754_573i64;
+        let (status, body) =
+            execute_search_query(&format!("start_seed={seed}&count=1&mode=double&threads=2"));
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(&format!(r#""startSeed":"{seed}""#)), "{body}");
+        assert!(body.contains(&format!(r#""seed":"{seed}""#)), "{body}");
+        assert!(body.contains(r#""huts":[[-136,-456],[88,-424]]"#), "{body}");
+
+        let (status, body) =
+            execute_search_query("start_seed=54382&count=1&mode=quad&hut_radius=256");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""startSeed":"54382""#), "{body}");
+        assert!(body.contains(r#""seed":"54382""#), "{body}");
+    }
+    #[test]
+    fn accepts_url_encoded_seed_plus_sign() {
+        let (status, body) = execute_search_query("start_seed=%2b02120&count=1&mode=double");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""startSeed":"2120""#), "{body}");
     }
 }

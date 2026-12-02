@@ -37,6 +37,67 @@ Browser times begin after module download and compilation. The four-way native b
 
 ## Static hosting preview
 
-The build outputs four static files in `target/wasm-double-hut-site/`. Deploy that directory to a static host such as Cloudflare Workers Static Assets. The search code runs on the user's device. The bundled `_headers` applies `COOP: same-origin` and `COEP: require-corp` through the full header names. [Static Assets setup](https://developers.cloudflare.com/workers/static-assets/get-started/) · [Header configuration](https://developers.cloudflare.com/workers/static-assets/headers/)
+Build the four files in `target/wasm-double-hut-site/`, then use the included
+Cloudflare Workers Static Assets configuration. It serves only that directory,
+with no server-side search or bindings. The bundled `_headers` sets COOP to
+`same-origin` and COEP to `require-corp`. [Static Assets setup](https://developers.cloudflare.com/workers/static-assets/) · [Header configuration](https://developers.cloudflare.com/workers/static-assets/headers/)
 
-Verify that the preview loads over HTTPS, serves the WASM MIME type, and returns 672 matches with the known first seed `2120`. Confirm `crossOriginIsolated` is true in the browser console if the host applied the headers. Record desktop and mobile results separately. A public deployment and mobile performance have yet to be verified.
+From the repository root, verify the package and deploy the preview from an
+authenticated Wrangler session.
+
+```powershell
+wrangler deploy --config spikes/wasm-double-hut/wrangler.toml --dry-run
+wrangler deploy --config spikes/wasm-double-hut/wrangler.toml
+```
+
+Pass the HTTPS URL returned by Wrangler to the preview verifier. For a local
+rehearsal, run `wrangler dev --config spikes/wasm-double-hut/wrangler.toml`
+and pass its loopback URL instead.
+
+```powershell
+$previewUrl = 'https://seedscope-wasm-preview.budgetquestapis.workers.dev'
+node spikes/wasm-double-hut/verify-preview.mjs $previewUrl desktop
+node spikes/wasm-double-hut/verify-preview.mjs $previewUrl mobile
+```
+
+The verifier checks the document's isolation headers, the WASM MIME type,
+browser isolation, and the button's 672 rendered results beginning with seed
+`2120`. It records cold load through WASM compilation using a fresh browser
+profile with the browser cache disabled. The click measurement begins after
+compilation and ends when the result text is updated. The memory figure sums
+the four workers' reported WASM linear memory at completion.
+
+The second command emulates a mobile viewport and touch in desktop Chrome.
+For the physical-device matrix, open the HTTPS URL on a phone and record the
+device, browser, result count, cold-load and click-to-result times, and memory
+where measurable. Keep physical-device and emulation results labeled separately.
+
+### Local Wrangler rehearsal
+
+A fresh build served by Wrangler on loopback returned 672 matches, with seed
+`2120` first, in both runs. It served `application/wasm` and both isolation
+headers. Chrome reported an isolated page.
+
+| Chrome 158 on Windows Ryzen 7 5700X | Cold load through compilation | Click to result text | Final WASM linear memory |
+| --- | ---: | ---: | ---: |
+| Desktop | 366 ms | 1,818 ms | 5.75 MiB |
+| Mobile viewport and touch emulation | 269 ms | 1,759 ms | 5.75 MiB |
+
+These are single local runs.
+
+### Hosted results
+
+The [Cloudflare preview](https://seedscope-wasm-preview.budgetquestapis.workers.dev/)
+served the verified WASM build over HTTPS with `application/wasm`,
+COOP `same-origin`, and COEP `require-corp`. Chrome reported
+`crossOriginIsolated` and 672 matches beginning with seed `2120` in all
+six runs on December 3, 2026.
+
+| Chrome 158 on Windows Ryzen 7 5700X | Median cold load | Median click to result text | Final WASM linear memory |
+| --- | ---: | ---: | ---: |
+| Desktop | 390 ms | 1,424 ms | 5.75 MiB |
+| Mobile viewport and touch emulation | 376 ms | 1,388 ms | 5.75 MiB |
+
+Each row is the median of three fresh Chrome profiles with the browser cache
+disabled. The slowest desktop cold load was 1,326 ms. Mobile emulation used
+the same desktop CPU. Physical phone measurements remain pending.

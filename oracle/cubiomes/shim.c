@@ -6,22 +6,23 @@
 // to replicate cubiomes' `Generator` struct layout (which contains a
 // union and would be fragile to hand-port across platforms/ABIs).
 //
-// VERSION NOTE: MC_NEWEST here resolves to whatever this vendored copy of
-// cubiomes considers newest (1.21 "WD" as of the version cloned for this
-// project — see README/comments elsewhere for why: this predates
-// Minecraft 26.2 "Chaos Cubed"). Swamp surface placement is assumed
-// unaffected by 26.2's (cave-focused) changes, but that's an assumption —
-// verify against chunkbase's live 26.2 map before trusting a full run.
-
 #include <stdlib.h>
 #include "generator.h"
 #include "finders.h"
+#ifndef __wasm32__
+#include <string.h>
+#include "util.h"
+#endif
 
 void *oracle_new(int mc) {
     Generator *g = (Generator *)malloc(sizeof(Generator));
     if (!g) return NULL;
     setupGenerator(g, mc == 0 ? MC_NEWEST : mc, 0);
     return (void *)g;
+}
+
+void *oracle_new_java_1_21_4(void) {
+    return oracle_new(MC_1_21_WD);
 }
 
 void oracle_apply_seed(void *handle, long long seed) {
@@ -32,6 +33,21 @@ void oracle_apply_seed(void *handle, long long seed) {
 int oracle_is_swamp_hut_viable(void *handle, int x, int z) {
     return isViableStructurePos(Swamp_Hut, (Generator *)handle, x, z, 0);
 }
+
+int oracle_biome_at(const void *handle, int x, int y, int z) {
+    return getBiomeAt((const Generator *)handle, 1, x, y, z);
+}
+
+#ifndef __wasm32__
+int oracle_java_1_21_4_overworld_biome(const char *name) {
+    for (int id = ocean; id <= pale_garden; ++id) {
+        if (!isOverworld(MC_1_21_WD, id)) continue;
+        const char *canonical = biome2str(MC_1_21_WD, id);
+        if (canonical && strcmp(canonical, name) == 0) return id;
+    }
+    return none;
+}
+#endif
 
 void oracle_free(void *handle) {
     free(handle);

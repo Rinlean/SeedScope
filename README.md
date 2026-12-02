@@ -42,6 +42,6 @@ Bug reports, verified seed fixtures, documentation fixes, and pull requests are 
 
 ## Current scope
 
-The CLI and local web app search around world origin `(0, 0)` and use the bundled Cubiomes generation model. The web app's version, target, preset, extra condition, and map controls are placeholders. See the [accuracy limits](docs/architecture.md#accuracy-and-coverage) before choosing a seed for a specific Minecraft version.
+The CLI and local web app search around world origin `(0, 0)` or a custom X/Z target, with an optional biome filter at the cluster center. The version is fixed to the bundled Java 1.21.4 Cubiomes profile. Presets, additional conditions, and the map remain placeholders. See the [accuracy limits](docs/architecture.md#accuracy-and-coverage) before choosing a seed for a specific Minecraft version.
 
 Biome validation uses [Cubiomes by Cubitect](https://github.com/Cubitect/cubiomes). Its MIT notice is included with the [vendored source](oracle/cubiomes/LICENSE).

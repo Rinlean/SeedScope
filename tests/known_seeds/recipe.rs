@@ -1,0 +1,103 @@
+use mc_seed_finder::{
+    biome::{CenterBiome, ParseCenterBiomeError},
+    find_confirmed_double_with_recipe, find_confirmed_quad_with_recipe, HutSearchRecipe,
+};
+
+#[test]
+fn off_origin_double_filters_the_center_biome() {
+    let recipe = HutSearchRecipe {
+        target: (4000.0, 3920.0),
+        target_radius: 16.0,
+        ..HutSearchRecipe::default()
+    };
+
+    for (biome, expected_count) in [(None, 1), (Some("swamp"), 1), (Some("forest"), 0)] {
+        let recipe = HutSearchRecipe {
+            center_biome: biome.map(|name| name.parse().unwrap()),
+            ..recipe
+        };
+        let (geometry, confirmed) = find_confirmed_double_with_recipe(257, 1, recipe, Some(2));
+        assert_eq!(geometry.seeds_scanned, 1);
+        assert_eq!(geometry.matches.len(), 1);
+        assert_eq!(confirmed.len(), expected_count, "center biome {biome:?}");
+        for hit in confirmed {
+            assert_eq!(hit.hut_coords(), [(3880.0, 3912.0), (4120.0, 3928.0)]);
+            assert_eq!((hit.afk_x, hit.afk_z), (4000.0, 3920.0));
+        }
+    }
+}
+
+#[test]
+fn forest_center_selects_a_later_viable_double() {
+    let recipe = HutSearchRecipe {
+        center_biome: Some("forest".parse().unwrap()),
+        ..HutSearchRecipe::default()
+    };
+    let (geometry, confirmed) = find_confirmed_double_with_recipe(24469, 1, recipe, None);
+    assert_eq!(
+        geometry.matches[0].hut_coords(),
+        [(376.0, 8.0), (520.0, -168.0)]
+    );
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].hut_coords(), [(376.0, 8.0), (600.0, 40.0)]);
+    assert_eq!((confirmed[0].afk_x, confirmed[0].afk_z), (488.0, 24.0));
+}
+
+#[test]
+fn quad_filters_the_centroid_biome() {
+    let recipe = HutSearchRecipe {
+        target: (-68.0, 380.0),
+        target_radius: 0.0,
+        hut_radius: 256.0,
+        center_biome: Some("swamp".parse().unwrap()),
+    };
+    let (_, confirmed) = find_confirmed_quad_with_recipe(54382, 1, recipe, None);
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!((confirmed[0].afk_x, confirmed[0].afk_z), (-68.0, 380.0));
+    assert_eq!(
+        confirmed[0].hut_coords(),
+        [
+            (-184.0, 168.0),
+            (-184.0, 584.0),
+            (72.0, 168.0),
+            (24.0, 600.0)
+        ]
+    );
+
+    let forest = HutSearchRecipe {
+        center_biome: Some("forest".parse().unwrap()),
+        ..recipe
+    };
+    let (geometry, confirmed) = find_confirmed_quad_with_recipe(54382, 1, forest, Some(1));
+    assert_eq!(geometry.matches.len(), 1);
+    assert!(confirmed.is_empty());
+}
+
+#[test]
+fn invalid_recipe_target_yields_no_candidates() {
+    let recipe = HutSearchRecipe {
+        target: (f64::NAN, 0.0),
+        ..HutSearchRecipe::default()
+    };
+    let (geometry, confirmed) = find_confirmed_double_with_recipe(2120, 1, recipe, None);
+    assert_eq!(geometry.seeds_scanned, 1);
+    assert!(geometry.matches.is_empty());
+    assert!(confirmed.is_empty());
+}
+
+#[test]
+fn center_biome_names_are_limited_to_the_java_profile() {
+    for valid in ["swamp", "forest", "pale_garden", "windswept_hills"] {
+        assert!(valid.parse::<CenterBiome>().is_ok(), "{valid}");
+    }
+    for invalid in [
+        "",
+        "bog",
+        "nether_wastes",
+        "the_end",
+        "swamp_hills",
+        "swamp\0forest",
+    ] {
+        assert_eq!(invalid.parse::<CenterBiome>(), Err(ParseCenterBiomeError));
+    }
+}

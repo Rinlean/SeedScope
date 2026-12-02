@@ -2,13 +2,14 @@
 
 pub mod biome;
 pub mod conditions;
+pub mod jobs;
 pub mod placement;
 pub mod rng;
 pub mod search;
 pub mod server;
 pub mod structures;
 
-use biome::BiomeOracle;
+use biome::{BiomeOracle, CenterBiome};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
 
@@ -25,12 +26,42 @@ pub const QUAD_HUT_CONDITION: QuadHutCondition = QuadHutCondition {
     max_afk_radius: 128.0,
 };
 
-/// Runs Pass 1 (geometry) then Pass 2 (real biome check via the oracle) on
-/// the survivors, for each condition. Kept as two typed wrappers rather
-/// than one generic function — a generic version needs either a shared
-/// trait for `.seed`/`.hut_coords()` across match types or a closure per
-/// call site, and with only two conditions right now, that abstraction
-/// wasn't worth adding yet. Revisit if a third condition shows up.
+/// Block-space geometry and optional center biome for a Java 1.21.4 hut search.
+#[derive(Clone, Copy, Debug)]
+pub struct HutSearchRecipe {
+    pub target: (f64, f64),
+    pub target_radius: f64,
+    pub hut_radius: f64,
+    /// Samples the block at Y=64 with X and Z each floored from the midpoint or centroid.
+    pub center_biome: Option<CenterBiome>,
+}
+
+impl HutSearchRecipe {
+    fn origin(target_radius: f64, hut_radius: f64) -> Self {
+        Self {
+            target: (0.0, 0.0),
+            target_radius,
+            hut_radius,
+            center_biome: None,
+        }
+    }
+
+    fn accepts_center(&self, oracle: &BiomeOracle, x: f64, z: f64) -> bool {
+        match self.center_biome {
+            Some(biome) => oracle.matches_center_biome(x, z, biome),
+            None => true,
+        }
+    }
+}
+
+impl Default for HutSearchRecipe {
+    fn default() -> Self {
+        Self::origin(
+            DOUBLE_HUT_CONDITION.max_spawn_dist,
+            DOUBLE_HUT_CONDITION.max_afk_radius,
+        )
+    }
+}
 
 /// Double-hut convenience wrapper.
 pub fn find_confirmed_double(count: i64) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
@@ -41,20 +72,12 @@ pub fn find_confirmed_double_from(
     start_seed: i64,
     count: i64,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
-    let pass1 = scan_geometry_from(start_seed, count, |seed| {
-        DOUBLE_HUT_CONDITION.evaluate(seed)
-    });
-    if pass1.matches.is_empty() {
-        return (pass1, Vec::new());
-    }
-    let mut oracle = BiomeOracle::new();
-    let confirmed: Vec<DoubleHutMatch> = pass1
-        .matches
-        .iter()
-        .filter(|m| oracle.check_all_swamp(m.seed, &m.hut_coords()))
-        .cloned()
-        .collect();
-    (pass1, confirmed)
+    find_confirmed_double_with_limits(
+        start_seed,
+        count,
+        DOUBLE_HUT_CONDITION.max_spawn_dist,
+        DOUBLE_HUT_CONDITION.max_afk_radius,
+    )
 }
 
 /// Quad-hut convenience wrapper.
@@ -66,18 +89,12 @@ pub fn find_confirmed_quad_from(
     start_seed: i64,
     count: i64,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
-    let pass1 = scan_geometry_from(start_seed, count, |seed| QUAD_HUT_CONDITION.evaluate(seed));
-    if pass1.matches.is_empty() {
-        return (pass1, Vec::new());
-    }
-    let mut oracle = BiomeOracle::new();
-    let confirmed: Vec<QuadHutMatch> = pass1
-        .matches
-        .iter()
-        .filter(|m| oracle.check_all_swamp(m.seed, &m.hut_coords()))
-        .cloned()
-        .collect();
-    (pass1, confirmed)
+    find_confirmed_quad_with_limits(
+        start_seed,
+        count,
+        QUAD_HUT_CONDITION.max_spawn_dist,
+        QUAD_HUT_CONDITION.max_afk_radius,
+    )
 }
 
 pub fn find_confirmed_double_with_limits(
@@ -86,19 +103,12 @@ pub fn find_confirmed_double_with_limits(
     spawn_radius: f64,
     hut_radius: f64,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
-    let condition = DoubleHutCondition {
-        max_spawn_dist: spawn_radius,
-        max_afk_radius: hut_radius,
-    };
-    let pass1 = scan_geometry_from(start_seed, count, |seed| condition.evaluate(seed));
-    let mut oracle = BiomeOracle::new();
-    let confirmed = pass1
-        .matches
-        .iter()
-        .filter(|m| oracle.check_all_swamp(m.seed, &m.hut_coords()))
-        .cloned()
-        .collect();
-    (pass1, confirmed)
+    find_confirmed_double_with_recipe(
+        start_seed,
+        count,
+        HutSearchRecipe::origin(spawn_radius, hut_radius),
+        None,
+    )
 }
 
 pub fn find_confirmed_quad_with_limits(
@@ -107,19 +117,12 @@ pub fn find_confirmed_quad_with_limits(
     spawn_radius: f64,
     hut_radius: f64,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
-    let condition = QuadHutCondition {
-        max_spawn_dist: spawn_radius,
-        max_afk_radius: hut_radius,
-    };
-    let pass1 = scan_geometry_from(start_seed, count, |seed| condition.evaluate(seed));
-    let mut oracle = BiomeOracle::new();
-    let confirmed = pass1
-        .matches
-        .iter()
-        .filter(|m| oracle.check_all_swamp(m.seed, &m.hut_coords()))
-        .cloned()
-        .collect();
-    (pass1, confirmed)
+    find_confirmed_quad_with_recipe(
+        start_seed,
+        count,
+        HutSearchRecipe::origin(spawn_radius, hut_radius),
+        None,
+    )
 }
 
 pub fn find_confirmed_double_with_limits_and_threads(
@@ -129,21 +132,12 @@ pub fn find_confirmed_double_with_limits_and_threads(
     hut_radius: f64,
     threads: usize,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
-    let condition = DoubleHutCondition {
-        max_spawn_dist: spawn_radius,
-        max_afk_radius: hut_radius,
-    };
-    let pass1 = scan_geometry_from_with_threads(start_seed, count, threads, |seed| {
-        condition.evaluate(seed)
-    });
-    let mut oracle = BiomeOracle::new();
-    let confirmed = pass1
-        .matches
-        .iter()
-        .filter(|m| oracle.check_all_swamp(m.seed, &m.hut_coords()))
-        .cloned()
-        .collect();
-    (pass1, confirmed)
+    find_confirmed_double_with_recipe(
+        start_seed,
+        count,
+        HutSearchRecipe::origin(spawn_radius, hut_radius),
+        Some(threads),
+    )
 }
 
 pub fn find_confirmed_quad_with_limits_and_threads(
@@ -153,19 +147,74 @@ pub fn find_confirmed_quad_with_limits_and_threads(
     hut_radius: f64,
     threads: usize,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
-    let condition = QuadHutCondition {
-        max_spawn_dist: spawn_radius,
-        max_afk_radius: hut_radius,
+    find_confirmed_quad_with_recipe(
+        start_seed,
+        count,
+        HutSearchRecipe::origin(spawn_radius, hut_radius),
+        Some(threads),
+    )
+}
+
+/// Returns geometry candidates and the first fully matching double per seed.
+/// `threads` selects a dedicated pool when set and the global pool otherwise.
+pub fn find_confirmed_double_with_recipe(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    threads: Option<usize>,
+) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    let condition = DoubleHutCondition {
+        max_spawn_dist: recipe.target_radius,
+        max_afk_radius: recipe.hut_radius,
     };
-    let pass1 = scan_geometry_from_with_threads(start_seed, count, threads, |seed| {
-        condition.evaluate(seed)
-    });
+    let evaluate = |seed| condition.evaluate_at(seed, recipe.target);
+    let pass1 = match threads {
+        Some(workers) => scan_geometry_from_with_threads(start_seed, count, workers, evaluate),
+        None => scan_geometry_from(start_seed, count, evaluate),
+    };
     let mut oracle = BiomeOracle::new();
     let confirmed = pass1
         .matches
         .iter()
-        .filter(|m| oracle.check_all_swamp(m.seed, &m.hut_coords()))
-        .cloned()
+        .filter_map(|first| {
+            oracle.apply_seed(first.seed);
+            condition.find_at(first.seed, recipe.target, |m| {
+                oracle.all_swamp(&m.hut_coords())
+                    && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
+            })
+        })
+        .collect();
+    (pass1, confirmed)
+}
+
+/// Returns geometry candidates and the first fully matching contiguous quad per seed.
+/// `threads` selects a dedicated pool when set and the global pool otherwise.
+pub fn find_confirmed_quad_with_recipe(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    threads: Option<usize>,
+) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    let condition = QuadHutCondition {
+        max_spawn_dist: recipe.target_radius,
+        max_afk_radius: recipe.hut_radius,
+    };
+    let evaluate = |seed| condition.evaluate_at(seed, recipe.target);
+    let pass1 = match threads {
+        Some(workers) => scan_geometry_from_with_threads(start_seed, count, workers, evaluate),
+        None => scan_geometry_from(start_seed, count, evaluate),
+    };
+    let mut oracle = BiomeOracle::new();
+    let confirmed = pass1
+        .matches
+        .iter()
+        .filter_map(|first| {
+            oracle.apply_seed(first.seed);
+            condition.find_at(first.seed, recipe.target, |m| {
+                oracle.all_swamp(&m.hut_coords())
+                    && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
+            })
+        })
         .collect();
     (pass1, confirmed)
 }

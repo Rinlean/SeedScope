@@ -1,0 +1,134 @@
+# Java 1.21.4 swamp hut fixtures
+
+These fixtures use Mojang's [Java 1.21.4 server jar][server], SHA-1
+`4707d00eb834b446575d89a61a11b5d548d8c001`. The [release metadata][metadata]
+lists the jar and the official server mappings for the methods called by
+[VanillaHutStarts.java](VanillaHutStarts.java).
+
+## Placement and biome rules
+
+- `data/minecraft/worldgen/structure_set/swamp_huts.json` defines one
+  `minecraft:swamp_hut` entry of weight 1. Its random-spread placement uses
+  spacing 32 chunks, separation 8 chunks, and salt 14357620. Vanilla decodes
+  the omitted spread type as `linear`. It floors the input chunk coordinates
+  to a region, seeds the legacy RNG with
+  `worldSeed + regionX * 341873128712 + regionZ * 132897987541 + salt`,
+  then takes two successive `nextInt(24)` draws for X and Z.
+- [Rust's config](../../src/structures/mod.rs) stores spacing 32, offset
+  range 24, and the same salt. [Rust placement](../../src/placement/mod.rs)
+  takes region coordinates and uses the same seed formula and draws.
+  [Cubiomes](../../oracle/cubiomes/finders.c) uses the same placement values
+  for `Swamp_Hut` under the vendored `MC_1_21_WD` profile.
+- `data/minecraft/worldgen/structure/swamp_hut.json` uses the tag
+  `#minecraft:has_structure/swamp_hut`. The corresponding biome tag contains
+  only `minecraft:swamp`. Cubiomes also allows only swamp.
+- Vanilla uses the chunk center and `WORLD_SURFACE_WG` to pick the generation
+  point, then checks the noise biome there. Cubiomes uses the same X/Z quart
+  coordinates and a fixed Y quart of 79 (`319 >> 2`). The fixture outcomes
+  agree at the chunks below despite the different sampling heights.
+
+## Observed structure starts
+
+Each seed used fresh vanilla Normal Overworld generation state, the built-in
+vanilla data pack, structures enabled, bonus chest disabled, and build heights
+from -64 inclusive to 320 exclusive. The probe runs Mojang's structure-start
+stage on fresh chunks and serializes valid starts to SNBT. This headless check
+covers structure starts. Full chunk decoration and in-game inspection were
+outside this run.
+
+Every present start serialized as `id:"minecraft:swamp_hut"` with the listed
+`ChunkX`, `ChunkZ`, and one `minecraft:tesh` child. The rejected candidate
+had no valid start. Rust placement and the current Cubiomes viability check
+agreed with all 11 rows.
+
+| Case | Signed seed | Region (X, Z) | Candidate chunk (X, Z) | Vanilla biome sample (X, Y, Z) | Start |
+| --- | ---: | --- | --- | --- | --- |
+| Origin double | `2120` | (-1, -1) | (-13, -25) | (-200, 62, -392), swamp | Present |
+| Origin double | `2120` | (0, -1) | (0, -21) | (8, 62, -328), swamp | Present |
+| Rejected candidate | `2120` | (-1, 0) | (-32, 2) | (-504, 63, 40), plains | Absent |
+| Origin quad | `54382` | (-1, 0) | (-12, 10) | (-184, 64, 168), swamp | Present |
+| Origin quad | `54382` | (-1, 1) | (-12, 36) | (-184, 62, 584), swamp | Present |
+| Origin quad | `54382` | (0, 0) | (4, 10) | (72, 62, 168), swamp | Present |
+| Origin quad | `54382` | (0, 1) | (1, 37) | (24, 62, 600), swamp | Present |
+| Off-origin double | `257` | (7, 7) | (242, 244) | (3880, 64, 3912), swamp | Present |
+| Off-origin double | `257` | (8, 7) | (257, 245) | (4120, 65, 3928), swamp | Present |
+| Precision-sensitive double | `-9007199254754573` | (-1, -1) | (-9, -29) | (-136, 67, -456), swamp | Present |
+| Precision-sensitive double | `-9007199254754573` | (0, -1) | (5, -27) | (88, 63, -424), swamp | Present |
+
+The origin doubles use target (0, 0), target radius 512, and hut radius 128
+blocks. Their midpoints are (-96, -360) and (-24, -440), respectively.
+The quad uses target (0, 0), target radius 512, and hut radius 256. Its
+centroid is (-68, 380). The off-origin double uses target (4000, 3920),
+target radius 16, and hut radius 128. Its midpoint equals the target.
+
+## Cluster center biomes
+
+The same server release's `BiomeManager.getBiome` confirmed these block-biome
+samples at Y=64 using fresh vanilla Overworld generation state.
+
+| Signed seed | Center sample (X, Y, Z) | Vanilla biome |
+| ---: | --- | --- |
+| `257` | (4000, 64, 3920) | `minecraft:swamp` |
+| `24469` | (448, 64, -80) | `minecraft:swamp` |
+| `24469` | (488, 64, 24) | `minecraft:forest` |
+| `54382` | (-68, 64, 380) | `minecraft:swamp` |
+
+Seed `24469` has two viable hut pairs in the default origin recipe. Its
+first pair is [(376, 8), (520, -168)]. A forest center condition skips that
+pair and selects [(376, 8), (600, 40)].
+
+## Reproduce the vanilla checks
+
+Download the [official server jar][server] to
+`target/vanilla-1.21.4/server.jar`. Run the commands below from the repository
+root with Python 3 and a Java 21 JDK on PATH.
+
+```powershell
+$fixtureDir = 'target/vanilla-1.21.4'
+$expectedSha1 = '4707d00eb834b446575d89a61a11b5d548d8c001'
+if ((Get-FileHash "$fixtureDir/server.jar" -Algorithm SHA1).Hash -ne $expectedSha1) {
+    throw 'Unexpected Minecraft 1.21.4 server checksum'
+}
+
+@'
+import zipfile
+from pathlib import Path
+
+root = Path("target/vanilla-1.21.4")
+with zipfile.ZipFile(root / "server.jar") as bundle:
+    for name in bundle.namelist():
+        if name.endswith(".jar"):
+            bundle.extract(name, root)
+with zipfile.ZipFile(root / "META-INF/versions/1.21.4/server-1.21.4.jar") as server:
+    for name in server.namelist():
+        if not name.startswith("META-INF/"):
+            server.extract(name, root / "classes")
+'@ | python -
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the server classes' }
+
+Push-Location $fixtureDir
+try {
+    $jars = (Get-ChildItem META-INF/libraries -Recurse -Filter '*.jar').FullName
+    $classpath = (@('.', 'classes') + $jars) -join [IO.Path]::PathSeparator
+    javac -proc:none -cp $classpath -d . ../../tests/known_seeds/VanillaHutStarts.java
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compile the vanilla fixture probe' }
+
+    java -cp $classpath VanillaHutStarts 2120 -1 -1 0 -1 -1 0
+    java -cp $classpath VanillaHutStarts 54382 -1 0 -1 1 0 0 0 1
+    java -cp $classpath VanillaHutStarts 257 7 7 8 7
+    java -cp $classpath VanillaHutStarts -9007199254754573 -1 -1 0 -1
+
+    java -cp $classpath VanillaHutStarts --center-biomes 257 4000 3920
+    java -cp $classpath VanillaHutStarts --center-biomes 24469 448 -80 488 24
+    java -cp $classpath VanillaHutStarts --center-biomes 54382 -68 380
+} finally {
+    Pop-Location
+}
+```
+
+The probe and Mojang's classes share the default Java package. Extracting the
+verified jar lets the probe load those classes as loose class files, which
+avoids mixing signed and unsigned classes in the same package.
+
+[metadata]: https://piston-meta.mojang.com/v1/packages/256c9d8059c0430ad426016ec35858e6ad90436f/1.21.4.json
+[server]: https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar

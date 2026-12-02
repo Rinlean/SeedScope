@@ -41,12 +41,20 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 | --- | --- |
 | `search` | Runs geometry and Cubiomes biome checks and prints the first ten confirmed matches. |
 | `bench` | Times geometry checks only. Use `search` for complete search timing. |
-| Count | Number of seeds, defaulting to 10,000,000. The first seed is included and `start + count` is excluded. |
+| Count | Number of consecutive seeds including the start seed. Defaults to 10,000,000. |
 | `--start-seed` | First signed integer seed, defaulting to 0. Use `--start-seed=-50000` for a negative example. |
 | `--mode` | `double` or `quad`, defaulting to `double` in the CLI. |
 | `--threads` | Number of Rayon threads for the geometry scan. Defaults to the detected logical CPU count. |
 
-Use `cargo run --release --locked -- --help` for the command list. Rust accepts signed 64-bit seeds within the checked interval. The current web UI handles fewer values because it uses JavaScript numbers. See [seed precision](architecture.md#accuracy-and-coverage).
+For a custom-target search, supply both coordinates. `--spawn-radius`
+sets the radius from that target. The optional `--center-biome` filters
+the cluster's midpoint or centroid at block Y=64.
+
+```sh
+cargo run --release --locked -- search 1 --start-seed=257 --mode double --target-x=4000 --target-z=3920 --spawn-radius=16 --hut-radius=128 --center-biome=swamp
+```
+
+Use `cargo run --release --locked -- --help` for the command list. The CLI and web app both accept signed 64-bit seeds. The last included seed must fit in the same range. The API returns `startSeed` and `results[].seed` as decimal strings, and the web table and CSV preserve the exact digits. See [seed precision](architecture.md#accuracy-and-coverage).
 
 ## Troubleshooting
 

@@ -28,15 +28,17 @@ Start with one small PR. Label the current target **Origin (0, 0)**, mark versio
 
 ### 2. Establish the correctness baseline and run a hosted preview
 
-- **Search baseline.** Define the exact recipe semantics for one verified Java version. Java 1.21.4 is the proposed first target. Verify against the corresponding generation rules and representative in-game fixtures before listing it. Preserve full signed 64-bit seeds as decimal strings in browser-facing data. Add bounded regression fixtures for a negative seed, an unsafe JavaScript integer, a later candidate qualifying after an earlier one fails, and an off-origin search.
-- **Hosting experiment.** Deploy the current static WASM spike to a preview URL and follow the [preview checklist](../spikes/wasm-double-hut/README.md#static-hosting-preview). Confirm the known result count in desktop and mobile browsers. Record cold load time, time from clicking Search to seeing results, and memory where measurable. The preview only needs the existing double-hut recipe.
+- **Search baseline.** Verified the Java 1.21.4 Overworld implementation against [representative vanilla structure starts](../tests/known_seeds/java-1.21.4.md). The native engine pins Cubiomes to that profile, checks valid clusters in deterministic order, and preserves signed 64-bit seeds through the loopback API, table, and CSV. In the 10,000-seed origin double-hut smoke run, the CLI, HTTP API, and bounded reference agreed on all 12 results and their hut coordinates, including seed `2120`. A two-worker Windows run took 47.76 ms in the CLI and 47.10 ms through HTTP. The pre-change CLI run took 46.53 ms with the same 12 matches.
+- **Hosting experiment.** The [WASM preview](https://seedscope-wasm-preview.budgetquestapis.workers.dev/) is live. Public HTTPS checks passed on desktop Chrome and in mobile viewport and touch emulation. All six runs returned the known 672 matches. [Measurements and method](../spikes/wasm-double-hut/README.md#hosted-results)
 
-**Done when** the baseline is reproducible and the preview has a recorded device/browser matrix. Use the preview results to decide between browser-first delivery and a native executable with a bundled loopback UI.
+The recorded matrix covers Windows desktop Chrome and desktop mobile emulation.
+The native loopback remains the development path for the complete workflow
+while physical phone performance and first-release packaging are pending.
 
 ### 3. Ship one complete Java search workflow
 
-- **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset.
-- **Job.** Process bounded seed batches off the UI thread, emit sweep progress and confirmed results, and stop at a completed batch boundary. Continue with the same recipe and next unchecked interval. Changing the recipe starts a new search.
+- **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset. The native library, CLI, loopback API, and local web app now support custom X/Z and optional center biome sampling.
+- **Job.** Process bounded seed batches off the UI thread, emit sweep progress and confirmed results, and stop at a completed batch boundary. Continue with the same recipe and next unchecked interval. Changing the recipe starts a new search. The native batch runner and resume cursor are verified. Browser job controls are pending.
 - **Result inspection.** Plot the target, hut centers, and candidate AFK point on a scaled coordinate view. Display the evaluated edition, version, and recipe. Preserve the exact seed through copy and CSV export.
 
 **Done when** adding the biome condition changes the expected fixture's result set, stop and continue match the uninterrupted result set with no skips or duplicates, and the complete workflow works on the chosen delivery target.
