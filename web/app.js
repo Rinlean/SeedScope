@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { results: [], running: false };
+const state = { results: [], running: false, resultMode: null, customTarget: false };
 const API_BASE = new URLSearchParams(window.location.search).get("api") || "http://127.0.0.1:7878";
 
 function readConfig() {
@@ -8,7 +8,7 @@ function readConfig() {
   const rawSpawnRadius = $("spawn-radius").value.trim();
   const rawHutRadius = $("hut-radius").value.trim();
   if (!rawStartSeed || !rawCount || !rawSpawnRadius || !rawHutRadius) {
-    throw new Error("Start seed, seed count, origin radius, and hut radius are required.");
+    throw new Error("Start seed, seed count, target radius, and hut radius are required.");
   }
 
   const mode = $("mode").value;
@@ -36,12 +36,29 @@ function readConfig() {
   const spawnRadius = Number(rawSpawnRadius);
   const hutRadius = Number(rawHutRadius);
   if (!Number.isFinite(spawnRadius) || spawnRadius <= 0 || !Number.isFinite(hutRadius) || hutRadius <= 0) {
-    throw new Error("Origin radius and hut radius must be finite numbers greater than zero.");
+    throw new Error("Target radius and hut radius must be finite numbers greater than zero.");
   }
 
   const threads = Number($("threads").value);
   if (!Number.isSafeInteger(threads) || threads < 1) {
     throw new Error("Select a valid thread count.");
+  }
+
+  let target = null;
+  if (state.customTarget) {
+    const rawX = $("target-x").value.trim();
+    const rawZ = $("target-z").value.trim();
+    const x = Number(rawX);
+    const z = Number(rawZ);
+    if (!rawX || !rawZ || !Number.isFinite(x) || !Number.isFinite(z)) {
+      throw new Error("Enter finite X and Z coordinates for the custom target.");
+    }
+    target = { x, z };
+  }
+
+  const centerBiome = $("center-biome").value.trim();
+  if (centerBiome && !/^[a-z][a-z0-9_]*$/.test(centerBiome)) {
+    throw new Error("Enter a lowercase biome name such as swamp or dark_forest.");
   }
 
   return {
@@ -51,11 +68,42 @@ function readConfig() {
     spawnRadius,
     hutRadius,
     threads,
+    target,
+    centerBiome,
   };
 }
 
+function syncTargetLabel() {
+  let label = "Origin (0, 0)";
+  if (state.customTarget) {
+    const x = $("target-x").value;
+    const z = $("target-z").value;
+    label = x && z ? `Custom (${x}, ${z})` : "the custom target";
+  }
+  $("search-target-label").textContent = label;
+}
+
+function selectTarget(custom) {
+  state.customTarget = custom;
+  $("target-origin").classList.toggle("active", !custom);
+  $("target-origin").setAttribute("aria-pressed", String(!custom));
+  $("target-custom").classList.toggle("active", custom);
+  $("target-custom").setAttribute("aria-pressed", String(custom));
+  $("target-coordinates").hidden = !custom;
+  $("target-x").disabled = !custom;
+  $("target-z").disabled = !custom;
+  syncTargetLabel();
+}
+
+function syncConditionCount() {
+  $("overworld-count").textContent = $("center-biome").value.trim()
+    ? "2 required conditions"
+    : "1 required condition";
+}
+
 function syncModeLabel() {
-  $("mode-label").textContent = $("mode").value === "double" ? "Double hut" : "Quad hut";
+  const mode = state.resultMode ?? $("mode").value;
+  $("mode-label").textContent = mode === "double" ? "Double hut" : "Quad hut";
 }
 
 function setProgress(scanned, total, rate = null) {
@@ -86,21 +134,25 @@ function renderResults() {
 
 function reset() {
   state.results = [];
-  state.running = false;
+  state.resultMode = null;
   setProgress(0, 0);
+  $("rate-label").textContent = "Waiting to start";
   renderResults();
   syncModeLabel();
-  $("engine-notice").textContent = "Ready. Searches run around Origin (0, 0) via the local Rust engine; unavailable controls are disabled.";
+  $("engine-notice").textContent = "Ready. Searches use the selected target and conditions.";
   $("start-search").disabled = false;
-  $("start-search").innerHTML = "<span>⌕</span> Search";
+  $("start-search").innerHTML = '<span aria-hidden="true">⌕</span> Search';
 }
 
-async function runSearch() {
+async function runSearch(event) {
+  event.preventDefault();
+  if (state.running) return;
   try {
     const config = readConfig();
     syncModeLabel();
     state.running = true;
     $("start-search").disabled = true;
+    $("reset-search").disabled = true;
     $("start-search").textContent = "Searching…";
     setProgress(0, config.count);
     $("engine-notice").textContent = `Scanning ${config.count.toLocaleString()} seeds with the Rust engine…`;
@@ -112,10 +164,17 @@ async function runSearch() {
       hut_radius: config.hutRadius,
       threads: config.threads,
     });
+    if (config.target) {
+      params.set("target_x", config.target.x);
+      params.set("target_z", config.target.z);
+    }
+    if (config.centerBiome) params.set("center_biome", config.centerBiome);
     const response = await fetch(`${API_BASE}/api/search?${params}`);
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "The local engine rejected this search.");
     state.results = payload.results;
+    state.resultMode = config.mode;
+    syncModeLabel();
     setProgress(payload.scanned, payload.requested, payload.elapsedSeconds ? payload.scanned / payload.elapsedSeconds : null);
     renderResults();
     $("engine-notice").textContent = `Search complete in ${payload.elapsedSeconds.toFixed(2)}s. ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} found.`;
@@ -125,19 +184,25 @@ async function runSearch() {
       : error.message;
   } finally {
     $("start-search").disabled = false;
-    $("start-search").innerHTML = "<span>⌕</span> Search";
+    $("reset-search").disabled = false;
+    $("start-search").innerHTML = '<span aria-hidden="true">⌕</span> Search';
     state.running = false;
   }
 }
 
 $("mode").addEventListener("change", syncModeLabel);
-$("start-search").addEventListener("click", runSearch);
+$("target-origin").addEventListener("click", () => selectTarget(false));
+$("target-custom").addEventListener("click", () => selectTarget(true));
+$("target-x").addEventListener("input", syncTargetLabel);
+$("target-z").addEventListener("input", syncTargetLabel);
+$("center-biome").addEventListener("input", syncConditionCount);
+$("search-form").addEventListener("submit", runSearch);
 $("reset-search").addEventListener("click", reset);
 $("export-results").addEventListener("click", () => {
   const csv = ["seed,afk_x,afk_z,huts", ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"`)].join("\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  link.download = `${$("mode").value}-hut-results.csv`;
+  link.download = `${state.resultMode}-hut-results.csv`;
   link.click();
   URL.revokeObjectURL(link.href);
 });

@@ -1,6 +1,6 @@
 use crate::{
-    conditions::supports_origin, find_confirmed_double_with_limits_and_threads,
-    find_confirmed_quad_with_limits_and_threads, search::last_seed,
+    conditions::supports_search_area, find_confirmed_double_with_recipe,
+    find_confirmed_quad_with_recipe, search::last_seed, HutSearchRecipe,
 };
 use std::{
     io::{Read, Write},
@@ -57,49 +57,66 @@ fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
 
 fn execute_search_query(query: &str) -> (u16, String) {
     let invalid = || (400, r#"{"error":"Invalid search parameters"}"#.to_string());
-    let (Some(start_seed), Some(count), Some(spawn_radius), Some(hut_radius), Some(threads)) = (
+    let (Some(start_seed), Some(count), Some(recipe), Some(threads)) = (
         parse_start_seed(query),
         query_value(query, "count").and_then(|v| v.parse::<i64>().ok()),
-        parse_optional_param(query, "spawn_radius", 512.0_f64),
-        parse_optional_param(query, "hut_radius", 128.0_f64),
+        parse_recipe(query),
         parse_optional_param(query, "threads", 1_usize),
     ) else {
         return invalid();
     };
     let mode = query_value(query, "mode").unwrap_or("quad");
 
-    if last_seed(start_seed, count).is_none()
-        || spawn_radius <= 0.0
-        || hut_radius <= 0.0
-        || !supports_origin(spawn_radius, hut_radius)
-        || threads == 0
-    {
+    if last_seed(start_seed, count).is_none() || threads == 0 {
         return invalid();
     }
 
     let total_start = Instant::now();
     let body = if mode == "double" {
-        let (pass1, matches) = find_confirmed_double_with_limits_and_threads(
-            start_seed,
-            count,
-            spawn_radius,
-            hut_radius,
-            threads,
-        );
+        let (pass1, matches) =
+            find_confirmed_double_with_recipe(start_seed, count, recipe, Some(threads));
         let elapsed = total_start.elapsed().as_secs_f64();
         format_double_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
     } else {
-        let (pass1, matches) = find_confirmed_quad_with_limits_and_threads(
-            start_seed,
-            count,
-            spawn_radius,
-            hut_radius,
-            threads,
-        );
+        let (pass1, matches) =
+            find_confirmed_quad_with_recipe(start_seed, count, recipe, Some(threads));
         let elapsed = total_start.elapsed().as_secs_f64();
         format_quad_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
     };
     (200, body)
+}
+
+fn parse_recipe(query: &str) -> Option<HutSearchRecipe> {
+    let defaults = HutSearchRecipe::default();
+    let target = match (
+        query_value(query, "target_x"),
+        query_value(query, "target_z"),
+    ) {
+        (None, None) => defaults.target,
+        (Some(x), Some(z)) => (parse_target_coordinate(x)?, parse_target_coordinate(z)?),
+        _ => return None,
+    };
+    let target_radius = parse_optional_param(query, "spawn_radius", defaults.target_radius)?;
+    let hut_radius = parse_optional_param(query, "hut_radius", defaults.hut_radius)?;
+    let center_biome = query_value(query, "center_biome")
+        .map(str::parse)
+        .transpose()
+        .ok()?;
+
+    supports_search_area(target, target_radius, hut_radius).then_some(HutSearchRecipe {
+        target,
+        target_radius,
+        hut_radius,
+        center_biome,
+    })
+}
+
+fn parse_target_coordinate(value: &str) -> Option<f64> {
+    // URLSearchParams encodes explicit plus signs, including those within exponents.
+    if value.contains('%') {
+        return value.replace("%2B", "+").replace("%2b", "+").parse().ok();
+    }
+    value.parse().ok()
 }
 
 fn parse_start_seed(query: &str) -> Option<i64> {
@@ -204,6 +221,42 @@ mod tests {
     use super::execute_search_query;
 
     #[test]
+    fn off_origin_query_filters_the_center_biome() {
+        let query = "start_seed=257&count=1&mode=double&target_x=4000&target_z=3920&spawn_radius=16&hut_radius=128";
+        for biome in ["", "&center_biome=swamp"] {
+            let (status, body) = execute_search_query(&format!("{query}{biome}"));
+            assert_eq!(status, 200, "{body}");
+            assert!(body.contains(r#""seed":"257""#), "{body}");
+            assert!(body.contains(r#""afkX":4000,"afkZ":3920"#), "{body}");
+            assert!(
+                body.contains(r#""huts":[[3880,3912],[4120,3928]]"#),
+                "{body}"
+            );
+        }
+        let (status, body) = execute_search_query(&format!("{query}&center_biome=forest"));
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""results":[]"#), "{body}");
+    }
+
+    #[test]
+    fn off_origin_query_accepts_url_encoded_target_plus_signs() {
+        let query = "start_seed=257&count=1&mode=double&target_x=%2B4e%2b3&target_z=%2B3920&spawn_radius=16";
+        let (status, body) = execute_search_query(query);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""afkX":4000,"afkZ":3920"#), "{body}");
+    }
+
+    #[test]
+    fn forest_query_selects_later_valid_pair() {
+        let (status, body) =
+            execute_search_query("start_seed=24469&count=1&mode=double&center_biome=forest");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""seed":"24469""#), "{body}");
+        assert!(body.contains(r#""afkX":488,"afkZ":24"#), "{body}");
+        assert!(body.contains(r#""huts":[[376,8],[600,40]]"#), "{body}");
+    }
+
+    #[test]
     fn double_hut_smoke_query_finds_seed_2120_and_reports_elapsed() {
         let (status, body) = execute_search_query(
             "start_seed=0&count=10000&mode=double&spawn_radius=512&hut_radius=128&threads=2",
@@ -242,6 +295,17 @@ mod tests {
             "count=10&hut_radius=",
             "count=10&threads=0",
             "start_seed=abc&count=10",
+            "count=1&target_x=4000",
+            "count=1&target_z=3920",
+            "count=1&target_x=&target_z=3920",
+            "count=1&target_x=NaN&target_z=0",
+            "count=1&target_x=0&target_z=-inf",
+            "count=1&target_x=2147483647&target_z=0",
+            "count=1&target_x=0&target_z=-2147483649",
+            "count=1&spawn_radius=NaN",
+            "count=1&hut_radius=inf",
+            "count=1&center_biome=unknown",
+            "count=1&center_biome=",
         ];
 
         for query in invalid_queries {

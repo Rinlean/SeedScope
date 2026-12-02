@@ -53,8 +53,11 @@ fn region_at(block: f64) -> i32 {
     (block / region_width).floor() as i32
 }
 
-pub(crate) fn supports_origin(spawn_radius: f64, hut_radius: f64) -> bool {
-    SearchArea::new((0.0, 0.0), spawn_radius, hut_radius).is_some()
+/// Checks whether a search area with positive radii fits within signed block coordinates.
+pub fn supports_search_area(target: Point, target_radius: f64, hut_radius: f64) -> bool {
+    target_radius > 0.0
+        && hut_radius > 0.0
+        && SearchArea::new(target, target_radius, hut_radius).is_some()
 }
 
 fn hut_center(seed: i64, region_x: i32, region_z: i32) -> Point {

@@ -24,7 +24,7 @@ Native `bench` stops after geometry. Native `search` reports both stages and tot
 
 | Area | Current behavior |
 | --- | --- |
-| Target | The CLI and local web app use origin `(0, 0)`, with the API radius named `spawn_radius`. The native evaluator also accepts a target X/Z for direct callers. |
+| Target | The CLI and local web app default to origin `(0, 0)` and accept a custom X/Z target. The API keeps the `spawn_radius` parameter for the distance from the selected target. |
 | Version and edition | The native engine pins Java 1.21.4 Overworld via Cubiomes `MC_1_21_WD`. The [fixture record](../tests/known_seeds/java-1.21.4.md) compares representative double and quad hut starts with vanilla. Cubiomes uses a fixed biome sampling height, while vanilla samples the generated surface. The preview keeps its existing bundled profile selection. |
 | Region bounds | The evaluator covers the square extending target radius plus hut radius in each axis. It uses floor division to locate the edge regions, including at negative coordinates. The API rejects a search area outside the signed block coordinate range. |
 | Candidate selection | The native engine returns at most one cluster per seed. It selects the first viable cluster in lexicographic order of sorted region X/Z pairs, regardless of worker count. |
@@ -41,8 +41,16 @@ target X/Z, both radii, and an optional center biome. Use a canonical Java
 condition. The engine floors the midpoint or centroid X and Z individually
 and samples the resulting block at Y=64. That sample has its own biome check
 after hut viability. If it fails, the search continues to the next candidate.
-The CLI and loopback web app currently use the default origin recipe.
 [Vanilla center samples](../tests/known_seeds/java-1.21.4.md#cluster-center-biomes)
+
+### Bounded native jobs
+
+`jobs::SearchJob` holds one recipe, mode, seed interval, and batch size.
+Each `run_next_batch` call completes both search passes for that batch,
+then returns matches, the total scanned, and the next unchecked seed.
+Pause between calls and resume with the same job. Completed jobs return
+no further batches. Job scheduling and progress controls are pending in
+the loopback app.
 
 ## Local HTTP API
 
@@ -64,7 +72,9 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `start_seed` | Signed 64-bit start seed. Defaults to 0 when omitted. Malformed values and ranges whose last seed exceeds `i64::MAX` return HTTP 400. Negative values and zero are valid. |
 | `count` | Positive signed 64-bit count. Required. The last included seed is `start_seed + count - 1` and must fit in a signed 64-bit integer. |
 | `mode` | `double` selects pairs. Other values and omission select `quad`. |
-| `spawn_radius` | Finite positive distance from origin, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
+| `target_x`, `target_z` | Optional block coordinates for a custom target. Supply both with finite values and a search area within the signed block coordinate range. Omit both for origin. |
+| `center_biome` | Optional canonical Java 1.21.4 Overworld biome name such as `swamp` or `forest`. The API returns HTTP 400 for an unknown or empty value. |
+| `spawn_radius` | Finite positive distance from the selected target, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 
