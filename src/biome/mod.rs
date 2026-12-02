@@ -18,7 +18,10 @@ use std::ffi::c_void;
 use std::os::raw::{c_int, c_longlong};
 
 extern "C" {
+    #[cfg(target_arch = "wasm32")]
     fn oracle_new(mc: c_int) -> *mut c_void;
+    #[cfg(not(target_arch = "wasm32"))]
+    fn oracle_new_java_1_21_4() -> *mut c_void;
     fn oracle_apply_seed(handle: *mut c_void, seed: c_longlong);
     fn oracle_is_swamp_hut_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
     fn oracle_free(handle: *mut c_void);
@@ -29,21 +32,38 @@ pub struct BiomeOracle {
 }
 
 impl BiomeOracle {
-    /// mc = 0 selects cubiomes' MC_NEWEST (currently ~1.21 "WD" — see the
-    /// version note in oracle/cubiomes/shim.c; this predates Minecraft
-    /// 26.2, which is an unverified-but-probably-fine assumption for
-    /// swamp placement specifically).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Self {
-        let handle = unsafe { oracle_new(0) };
+        Self::java_1_21_4()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn java_1_21_4() -> Self {
+        Self::from_handle(unsafe { oracle_new_java_1_21_4() })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn new() -> Self {
+        Self::from_handle(unsafe { oracle_new(0) })
+    }
+
+    fn from_handle(handle: *mut c_void) -> Self {
         assert!(!handle.is_null(), "failed to allocate cubiomes generator");
         Self { handle }
     }
 
     /// Returns true if every coordinate is a viable swamp-hut biome for
-    /// this seed, per cubiomes' own isViableStructurePos (which handles
-    /// the correct per-version y-sampling internally).
+    /// this seed, using Cubiomes' isViableStructurePos sampling.
     pub fn check_all_swamp(&mut self, seed: i64, coords: &[(f64, f64)]) -> bool {
+        self.apply_seed(seed);
+        self.all_swamp(coords)
+    }
+
+    pub(crate) fn apply_seed(&mut self, seed: i64) {
         unsafe { oracle_apply_seed(self.handle, seed) };
+    }
+
+    pub(crate) fn all_swamp(&self, coords: &[(f64, f64)]) -> bool {
         coords.iter().all(|&(x, z)| {
             let viable = unsafe { oracle_is_swamp_hut_viable(self.handle, x as i32, z as i32) };
             viable != 0

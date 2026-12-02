@@ -16,10 +16,21 @@ function readConfig() {
     throw new Error("Select a valid witch-hut search mode.");
   }
 
-  const startSeed = Number(rawStartSeed);
   const count = Number(rawCount);
-  if (!Number.isSafeInteger(startSeed) || !Number.isSafeInteger(count) || count < 1) {
-    throw new Error("Enter a valid integer start seed and a seed count greater than zero.");
+  if (!/^[+-]?[0-9]+$/.test(rawStartSeed)) {
+    throw new Error("Enter a signed 64-bit start seed in decimal.");
+  }
+  if (!Number.isSafeInteger(count) || count < 1) {
+    throw new Error("Enter a valid seed count greater than zero.");
+  }
+  const startSeed = BigInt(rawStartSeed);
+  const minSeed = -(2n ** 63n);
+  const maxSeed = 2n ** 63n - 1n;
+  if (startSeed < minSeed || startSeed > maxSeed) {
+    throw new Error("Start seed is outside the signed 64-bit range.");
+  }
+  if (startSeed + BigInt(count) - 1n > maxSeed) {
+    throw new Error("The last seed is outside the signed 64-bit range.");
   }
 
   const spawnRadius = Number(rawSpawnRadius);
@@ -35,7 +46,7 @@ function readConfig() {
 
   return {
     mode,
-    startSeed,
+    startSeed: startSeed.toString(),
     count,
     spawnRadius,
     hutRadius,
@@ -61,14 +72,16 @@ function renderResults() {
   $("export-results").disabled = state.results.length === 0;
   $("empty-state").hidden = state.results.length !== 0;
   $("results-table-wrap").hidden = state.results.length === 0;
-  $("results-body").innerHTML = state.results.map((result) => `
-    <tr>
-      <td>${result.seed}</td>
-      <td>${result.afkX}</td>
-      <td>${result.afkZ}</td>
-      <td>${result.huts.map(([x, z]) => `(${x}, ${z})`).join(" · ")}</td>
-    </tr>
-  `).join("");
+  const rows = document.createDocumentFragment();
+  for (const result of state.results) {
+    const row = document.createElement("tr");
+    const huts = result.huts.map(([x, z]) => `(${x}, ${z})`).join(" · ");
+    for (const value of [result.seed, result.afkX, result.afkZ, huts]) {
+      row.insertCell().textContent = value;
+    }
+    rows.append(row);
+  }
+  $("results-body").replaceChildren(rows);
 }
 
 function reset() {

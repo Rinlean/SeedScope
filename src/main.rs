@@ -16,12 +16,11 @@ fn main() {
             threads,
             mode,
         } => {
-            validate_interval(start_seed, count);
+            let last_seed = validate_interval(start_seed, count);
             configure_threads(threads);
             println!("Threads: {} (Rayon)", rayon::current_num_threads());
             println!(
-                "Benchmarking Pass-1 (geometry only, no biome filter) over seeds {start_seed}..{} [{mode:?}]...",
-                start_seed + count
+                "Benchmarking Pass-1 (geometry only, no biome filter) over seeds {start_seed}..={last_seed} [{mode:?}]..."
             );
             let elapsed_secs;
             let match_count;
@@ -55,12 +54,11 @@ fn main() {
             threads,
             mode,
         } => {
-            validate_interval(start_seed, count);
+            let last_seed = validate_interval(start_seed, count);
             configure_threads(threads);
             println!("Threads: {} (Rayon)", rayon::current_num_threads());
             println!(
-                "Pass 1: scanning seeds {start_seed}..{} for geometry-only {mode:?} hut clusters...",
-                start_seed + count
+                "Pass 1: scanning seeds {start_seed}..={last_seed} for geometry-only {mode:?} hut clusters..."
             );
             let total_start = std::time::Instant::now();
             match mode {
@@ -128,16 +126,16 @@ fn print_total_summary(total: std::time::Duration, pass1: std::time::Duration, s
     );
 }
 
-fn validate_interval(start_seed: i64, count: i64) {
+fn validate_interval(start_seed: i64, count: i64) -> i64 {
     if count <= 0 {
         eprintln!("error: count must be greater than zero");
         std::process::exit(2);
     }
 
-    if start_seed.checked_add(count).is_none() {
-        eprintln!("error: start-seed + count exceeds the supported i64 range");
+    search::last_seed(start_seed, count).unwrap_or_else(|| {
+        eprintln!("error: last seed exceeds the supported i64 range");
         std::process::exit(2);
-    }
+    })
 }
 
 fn configure_threads(threads: usize) {

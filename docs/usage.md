@@ -46,7 +46,7 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 | `--mode` | `double` or `quad`, defaulting to `double` in the CLI. |
 | `--threads` | Number of Rayon threads for the geometry scan. Defaults to the detected logical CPU count. |
 
-Use `cargo run --release --locked -- --help` for the command list. Rust accepts signed 64-bit seeds within the checked interval. The current web UI handles fewer values because it uses JavaScript numbers. See [seed precision](architecture.md#accuracy-and-coverage).
+Use `cargo run --release --locked -- --help` for the command list. The CLI and web app both accept signed 64-bit seeds. The last included seed must fit in the same range. The API returns `startSeed` and `results[].seed` as decimal strings, and the web table and CSV preserve the exact digits. See [seed precision](architecture.md#accuracy-and-coverage).
 
 ## Troubleshooting
 

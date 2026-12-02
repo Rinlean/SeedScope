@@ -1,0 +1,77 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+class VanillaHutStarts {
+    public static void main(String[] args) throws Exception {
+        if (args.length < 3 || args.length % 2 == 0) {
+            throw new IllegalArgumentException("Usage: VanillaHutStarts SEED REGION_X REGION_Z ...");
+        }
+        long seed = Long.parseLong(args[0]);
+        // Mojang's 1.21.4 mappings name these SharedConstants and Bootstrap.
+        ab.a();
+        akx.a();
+        // WorldLoader loads the built-in vanilla pack and normal world preset.
+        var packConfig = new alt.d(aud.c(), dhg.c, true, true);
+        var config = new alt.c(packConfig, Enum.valueOf(ey.a.class, "DEDICATED"), 2);
+        alt.<edo, Void>a(config,
+            context -> {
+                var dimensions = end.a(context.c());
+                return new alt.b<>(dimensions, dimensions.a(context.d().e(mc.bf)).b());
+            },
+            (resources, reloadables, registries, dimensions) -> {
+                try (resources) {
+                    inspect(seed, args, resources, registries.a(), dimensions);
+                    return null;
+                } catch (Exception error) {
+                    throw new RuntimeException(error);
+                }
+            }, Runnable::run, Runnable::run).join();
+    }
+
+    static void inspect(long seed, String[] args, auf resources, kf registry, edo dimensions)
+            throws Exception {
+        var stem = dimensions.a(eau.b).orElseThrow();
+        var generator = dimensions.a();
+        var height = dgl.e(stem.a().a().n(), stem.a().a().o());
+        var noise = edh.a(registry, ecy.c, seed);
+        var state = generator.a(registry.e(mc.aW), noise, seed);
+        var options = new edr(seed, true, false);
+        // Generating starts only uses the manager to read and write the supplied chunk.
+        var structureManager = new dhf(null, options, null);
+        var hutSet = registry.e(mc.aW).a(akv.b("swamp_huts"));
+        var placement = (eoi) hutSet.b();
+        var hut = hutSet.a().getFirst().a().a();
+        System.out.printf("seed=%d height=[%d,%d) structures=%b spacing=%d separation=%d salt=%d spread=%s%n",
+            seed, height.L_(), height.L_() + height.M_(), structureManager.a(),
+            placement.a(), placement.b(), placement.i(), placement.c().c());
+
+        var storage = evg.b(Files.createTempDirectory(Path.of("."), "fixture-world-"));
+        try (var level = storage.d("overworld")) {
+            var templates = new erq(resources, level, bao.a(), registry.e(mc.f));
+            var context = new eod(resources, registry, templates);
+            for (int i = 1; i < args.length; i += 2) {
+                int regionX = Integer.parseInt(args[i]);
+                int regionZ = Integer.parseInt(args[i + 1]);
+                // getPotentialStructureChunk takes chunk coordinates in the selected region.
+                var pos = placement.a(seed,
+                    Math.multiplyExact(regionX, placement.a()),
+                    Math.multiplyExact(regionZ, placement.a()));
+                var chunk = new dzn(pos, dzq.a, height, registry.e(mc.aI), null);
+                // ChunkGenerator.createStructures is the vanilla structure-start stage.
+                if (structureManager.a()) {
+                    generator.a(registry, state, structureManager, chunk, templates, dgj.i);
+                }
+                var biomeSource = generator.d();
+                var hutContext = new enn.a(registry, generator, biomeSource, noise, templates,
+                    seed, pos, height, hut.a()::a);
+                var point = hut.a(hutContext).orElseThrow().b();
+                var biome = biomeSource.getNoiseBiome(kc.a(point.u()), kc.a(point.v()),
+                    kc.a(point.w()), noise.b());
+                var start = chunk.a(hut);
+                System.out.printf("region=(%d,%d) chunk=%s biome=%s sample=%s swamp_hut=%s%n",
+                    regionX, regionZ, pos, biome.e().orElseThrow().a(), point,
+                    start != null && start.b() ? start.a(context, pos) : "absent");
+            }
+        }
+    }
+}

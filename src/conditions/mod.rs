@@ -1,9 +1,80 @@
-//! Defines and evaluates "does this seed match?". Depends on `placement`
-//! (to find candidate hut positions) and, indirectly through `search`, on
-//! `biome` (to confirm them).
+//! Horizontal cluster geometry and deterministic candidate order.
 
 use crate::placement::{chunk_to_block_center, get_structure_chunk};
 use crate::structures::SWAMP_HUT;
+use std::ops::RangeInclusive;
+
+type Point = (f64, f64);
+
+struct SearchArea {
+    x: RangeInclusive<i32>,
+    z: RangeInclusive<i32>,
+    target: Point,
+    target_radius_sq: f64,
+    hut_radius: f64,
+}
+
+impl SearchArea {
+    fn new(target: Point, target_radius: f64, hut_radius: f64) -> Option<Self> {
+        if target_radius < 0.0 || hut_radius < 0.0 {
+            return None;
+        }
+        let reach = target_radius + hut_radius;
+        Some(Self {
+            x: region_bounds(target.0, reach)?,
+            z: region_bounds(target.1, reach)?,
+            target,
+            target_radius_sq: target_radius * target_radius,
+            hut_radius,
+        })
+    }
+
+    fn contains_cluster<const N: usize>(&self, center: Point, huts: &[Point; N]) -> bool {
+        distance_sq(center, self.target) <= self.target_radius_sq
+            && huts
+                .iter()
+                .all(|&hut| distance_sq(center, hut) <= self.hut_radius * self.hut_radius)
+    }
+}
+
+fn region_bounds(center: f64, reach: f64) -> Option<RangeInclusive<i32>> {
+    let min = center - reach;
+    let max = center + reach;
+    let supported = (i32::MIN as f64)..=(i32::MAX as f64);
+    if !supported.contains(&min) || !supported.contains(&max) {
+        return None;
+    }
+    // Floor division also includes the placement region containing a negative edge.
+    Some(region_at(min)..=region_at(max))
+}
+
+fn region_at(block: f64) -> i32 {
+    let region_width = f64::from(SWAMP_HUT.spacing) * 16.0;
+    (block / region_width).floor() as i32
+}
+
+pub(crate) fn supports_origin(spawn_radius: f64, hut_radius: f64) -> bool {
+    SearchArea::new((0.0, 0.0), spawn_radius, hut_radius).is_some()
+}
+
+fn hut_center(seed: i64, region_x: i32, region_z: i32) -> Point {
+    // SearchArea bounds the regions to the signed block domain.
+    let (x, z) = get_structure_chunk(seed, region_x, region_z, &SWAMP_HUT);
+    chunk_to_block_center(x, z)
+}
+
+fn distance_sq(a: Point, b: Point) -> f64 {
+    let dx = a.0 - b.0;
+    let dz = a.1 - b.1;
+    dx * dx + dz * dz
+}
+
+fn centroid<const N: usize>(huts: &[Point; N]) -> Point {
+    let (x, z) = huts
+        .iter()
+        .fold((0.0, 0.0), |(x, z), hut| (x + hut.0, z + hut.1));
+    (x / N as f64, z / N as f64)
+}
 
 #[derive(Debug, Clone)]
 pub struct DoubleHutMatch {
@@ -20,10 +91,7 @@ impl DoubleHutMatch {
     }
 }
 
-/// A double-witch-hut AFK farm condition: two huts within `afk_radius`
-/// blocks of a shared AFK spot, itself within `max_spawn_dist` of spawn.
-/// This is Pass 1 — geometry only. Callers still need to confirm the
-/// result against `biome::BiomeOracle` before trusting it in-game.
+/// Two huts in distinct regions around a shared midpoint.
 #[derive(Debug, Clone, Copy)]
 pub struct DoubleHutCondition {
     pub max_spawn_dist: f64,
@@ -31,40 +99,53 @@ pub struct DoubleHutCondition {
 }
 
 impl DoubleHutCondition {
-    pub fn evaluate(&self, world_seed: i64) -> Option<DoubleHutMatch> {
-        let radius_sq = self.max_afk_radius * self.max_afk_radius;
+    pub fn evaluate(&self, seed: i64) -> Option<DoubleHutMatch> {
+        self.evaluate_at(seed, (0.0, 0.0))
+    }
 
-        for rx in -2..=1 {
-            for rz in -2..=1 {
-                let pairs = [((rx, rz), (rx + 1, rz)), ((rx, rz), (rx, rz + 1))];
+    pub fn evaluate_at(&self, seed: i64, target: Point) -> Option<DoubleHutMatch> {
+        self.find_at(seed, target, |_| true)
+    }
 
-                for &((r1_x, r1_z), (r2_x, r2_z)) in &pairs {
-                    let (c1x, c1z) = get_structure_chunk(world_seed, r1_x, r1_z, &SWAMP_HUT);
-                    let (c2x, c2z) = get_structure_chunk(world_seed, r2_x, r2_z, &SWAMP_HUT);
-
-                    let hut1 = chunk_to_block_center(c1x, c1z);
-                    let hut2 = chunk_to_block_center(c2x, c2z);
-
-                    let afk_x = (hut1.0 + hut2.0) / 2.0;
-                    let afk_z = (hut1.1 + hut2.1) / 2.0;
-
-                    if (afk_x * afk_x + afk_z * afk_z) > (self.max_spawn_dist * self.max_spawn_dist)
-                    {
-                        continue;
+    pub fn find_at(
+        &self,
+        seed: i64,
+        target: Point,
+        mut accepts: impl FnMut(&DoubleHutMatch) -> bool,
+    ) -> Option<DoubleHutMatch> {
+        let area = SearchArea::new(target, self.max_spawn_dist, self.max_afk_radius)?;
+        // Distinct regions leave at least this many blocks between hut centers.
+        let min_hut_gap = f64::from(SWAMP_HUT.spacing - SWAMP_HUT.chunk_range + 1) * 16.0;
+        let max_pair_span = area.hut_radius * 2.0;
+        if max_pair_span < min_hut_gap {
+            return None;
+        }
+        for x in area.x.clone() {
+            for z in area.z.clone() {
+                let first = hut_center(seed, x, z);
+                // A pair with a shared midpoint cannot span more than two hut radii.
+                let last_x = (*area.x.end()).min(region_at(first.0 + max_pair_span));
+                let min_z = (*area.z.start()).max(region_at(first.1 - max_pair_span));
+                let max_z = (*area.z.end()).min(region_at(first.1 + max_pair_span));
+                for other_x in x..=last_x {
+                    let first_z = if other_x == x { z + 1 } else { min_z };
+                    for other_z in first_z..=max_z {
+                        let second = hut_center(seed, other_x, other_z);
+                        let huts = [first, second];
+                        let center = centroid(&huts);
+                        if area.contains_cluster(center, &huts) {
+                            let candidate = DoubleHutMatch {
+                                seed,
+                                afk_x: center.0,
+                                afk_z: center.1,
+                                hut1: first,
+                                hut2: second,
+                            };
+                            if accepts(&candidate) {
+                                return Some(candidate);
+                            }
+                        }
                     }
-                    let dx1 = hut1.0 - afk_x;
-                    let dz1 = hut1.1 - afk_z;
-                    if (dx1 * dx1 + dz1 * dz1) > radius_sq {
-                        continue;
-                    }
-
-                    return Some(DoubleHutMatch {
-                        seed: world_seed,
-                        afk_x,
-                        afk_z,
-                        hut1,
-                        hut2,
-                    });
                 }
             }
         }
@@ -86,10 +167,7 @@ impl QuadHutMatch {
     }
 }
 
-/// A quad-witch-hut AFK farm condition: all 4 huts at the corners of one
-/// 2x2 region block within `afk_radius` of their shared center, itself
-/// within `max_spawn_dist` of spawn. Much rarer than the double-hut
-/// condition — expect far fewer Pass-1 survivors per seed scanned.
+/// Four huts in one contiguous 2×2 square of placement regions.
 #[derive(Debug, Clone, Copy)]
 pub struct QuadHutCondition {
     pub max_spawn_dist: f64,
@@ -97,38 +175,36 @@ pub struct QuadHutCondition {
 }
 
 impl QuadHutCondition {
-    pub fn evaluate(&self, world_seed: i64) -> Option<QuadHutMatch> {
-        let radius_sq = self.max_afk_radius * self.max_afk_radius;
+    pub fn evaluate(&self, seed: i64) -> Option<QuadHutMatch> {
+        self.evaluate_at(seed, (0.0, 0.0))
+    }
 
-        for rx in -3..=2 {
-            for rz in -3..=2 {
-                let regions = [(rx, rz), (rx, rz + 1), (rx + 1, rz), (rx + 1, rz + 1)];
-                let mut huts = [(0.0, 0.0); 4];
-                for (i, &(r_x, r_z)) in regions.iter().enumerate() {
-                    let (cx, cz) = get_structure_chunk(world_seed, r_x, r_z, &SWAMP_HUT);
-                    huts[i] = chunk_to_block_center(cx, cz);
-                }
+    pub fn evaluate_at(&self, seed: i64, target: Point) -> Option<QuadHutMatch> {
+        self.find_at(seed, target, |_| true)
+    }
 
-                let afk_x = huts.iter().map(|h| h.0).sum::<f64>() / 4.0;
-                let afk_z = huts.iter().map(|h| h.1).sum::<f64>() / 4.0;
-
-                if (afk_x * afk_x + afk_z * afk_z) > (self.max_spawn_dist * self.max_spawn_dist) {
-                    continue;
-                }
-
-                let all_within_radius = huts.iter().all(|&(x, z)| {
-                    let dx = x - afk_x;
-                    let dz = z - afk_z;
-                    (dx * dx + dz * dz) <= radius_sq
-                });
-
-                if all_within_radius {
-                    return Some(QuadHutMatch {
-                        seed: world_seed,
-                        afk_x,
-                        afk_z,
+    pub fn find_at(
+        &self,
+        seed: i64,
+        target: Point,
+        mut accepts: impl FnMut(&QuadHutMatch) -> bool,
+    ) -> Option<QuadHutMatch> {
+        let area = SearchArea::new(target, self.max_spawn_dist, self.max_afk_radius)?;
+        for x in *area.x.start()..*area.x.end() {
+            for z in *area.z.start()..*area.z.end() {
+                let huts = [(x, z), (x, z + 1), (x + 1, z), (x + 1, z + 1)]
+                    .map(|(rx, rz)| hut_center(seed, rx, rz));
+                let center = centroid(&huts);
+                if area.contains_cluster(center, &huts) {
+                    let candidate = QuadHutMatch {
+                        seed,
+                        afk_x: center.0,
+                        afk_z: center.1,
                         huts,
-                    });
+                    };
+                    if accepts(&candidate) {
+                        return Some(candidate);
+                    }
                 }
             }
         }

@@ -40,26 +40,34 @@ where
     scan_geometry_from(0, count, evaluate)
 }
 
-/// Pass 1 over the explicit interval `start_seed..start_seed + count`.
+/// Returns the last included seed for a positive, representable interval.
+pub fn last_seed(start_seed: i64, count: i64) -> Option<i64> {
+    if count <= 0 {
+        return None;
+    }
+    i64::try_from(i128::from(start_seed) + i128::from(count) - 1).ok()
+}
+
+/// Pass 1 scans `count` seeds starting at `start_seed`.
 pub fn scan_geometry_from<M, F>(start_seed: i64, count: i64, evaluate: F) -> Pass1Result<M>
 where
     M: Send,
     F: Fn(i64) -> Option<M> + Sync + Send,
 {
-    debug_assert!(count >= 0, "count should not be negative");
-    let end_seed = start_seed
-        .checked_add(count)
-        .expect("seed interval exceeds the supported i64 range");
+    assert!(
+        count == 0 || last_seed(start_seed, count).is_some(),
+        "invalid seed interval"
+    );
 
-    let start = Instant::now();
-    let matches: Vec<M> = (start_seed..end_seed)
+    let time = Instant::now();
+    let matches: Vec<M> = (0..count)
         .into_par_iter()
-        .filter_map(evaluate)
+        .filter_map(|offset| evaluate(start_seed + offset))
         .collect();
     Pass1Result {
         matches,
         seeds_scanned: count,
-        elapsed: start.elapsed(),
+        elapsed: time.elapsed(),
     }
 }
 
@@ -110,5 +118,15 @@ mod tests {
         // Just confirms the math runs and produces a sane positive value —
         // exact timing isn't asserted since that would make this test flaky.
         assert!(result.seeds_per_second() > 0.0);
+    }
+    #[test]
+    fn scans_inclusive_signed_limits() {
+        for endpoint in [i64::MIN, i64::MAX] {
+            let scan = scan_geometry_from(endpoint, 1, Some);
+            assert_eq!(scan.matches, [endpoint]);
+            assert_eq!(scan.seeds_scanned, 1);
+        }
+        let scan = scan_geometry_from(i64::MAX - 2, 3, Some);
+        assert_eq!(scan.matches, [i64::MAX - 2, i64::MAX - 1, i64::MAX]);
     }
 }

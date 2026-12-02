@@ -6,13 +6,6 @@
 // to replicate cubiomes' `Generator` struct layout (which contains a
 // union and would be fragile to hand-port across platforms/ABIs).
 //
-// VERSION NOTE: MC_NEWEST here resolves to whatever this vendored copy of
-// cubiomes considers newest (1.21 "WD" as of the version cloned for this
-// project — see README/comments elsewhere for why: this predates
-// Minecraft 26.2 "Chaos Cubed"). Swamp surface placement is assumed
-// unaffected by 26.2's (cave-focused) changes, but that's an assumption —
-// verify against chunkbase's live 26.2 map before trusting a full run.
-
 #include <stdlib.h>
 #include "generator.h"
 #include "finders.h"
@@ -22,6 +15,10 @@ void *oracle_new(int mc) {
     if (!g) return NULL;
     setupGenerator(g, mc == 0 ? MC_NEWEST : mc, 0);
     return (void *)g;
+}
+
+void *oracle_new_java_1_21_4(void) {
+    return oracle_new(MC_1_21_WD);
 }
 
 void oracle_apply_seed(void *handle, long long seed) {
