@@ -55,7 +55,7 @@ rehearsal, run `wrangler dev --config spikes/wasm-double-hut/wrangler.toml`
 and pass its loopback URL instead.
 
 ```powershell
-$previewUrl = 'http://127.0.0.1:8787' # Replace with the Wrangler HTTPS URL after deployment.
+$previewUrl = 'https://seedscope-wasm-preview.budgetquestapis.workers.dev'
 node spikes/wasm-double-hut/verify-preview.mjs $previewUrl desktop
 node spikes/wasm-double-hut/verify-preview.mjs $previewUrl mobile
 ```
@@ -83,5 +83,21 @@ headers. Chrome reported an isolated page.
 | Desktop | 366 ms | 1,818 ms | 5.75 MiB |
 | Mobile viewport and touch emulation | 269 ms | 1,759 ms | 5.75 MiB |
 
-These are single local runs. The hosted HTTPS and physical phone runs remain
-pending.
+These are single local runs.
+
+### Hosted results
+
+The [Cloudflare preview](https://seedscope-wasm-preview.budgetquestapis.workers.dev/)
+served the verified WASM build over HTTPS with `application/wasm`,
+COOP `same-origin`, and COEP `require-corp`. Chrome reported
+`crossOriginIsolated` and 672 matches beginning with seed `2120` in all
+six runs on December 3, 2026.
+
+| Chrome 158 on Windows Ryzen 7 5700X | Median cold load | Median click to result text | Final WASM linear memory |
+| --- | ---: | ---: | ---: |
+| Desktop | 390 ms | 1,424 ms | 5.75 MiB |
+| Mobile viewport and touch emulation | 376 ms | 1,388 ms | 5.75 MiB |
+
+Each row is the median of three fresh Chrome profiles with the browser cache
+disabled. The slowest desktop cold load was 1,326 ms. Mobile emulation used
+the same desktop CPU. Physical phone measurements remain pending.

@@ -29,9 +29,11 @@ Start with one small PR. Label the current target **Origin (0, 0)**, mark versio
 ### 2. Establish the correctness baseline and run a hosted preview
 
 - **Search baseline.** Verified the Java 1.21.4 Overworld implementation against [representative vanilla structure starts](../tests/known_seeds/java-1.21.4.md). The native engine pins Cubiomes to that profile, checks valid clusters in deterministic order, and preserves signed 64-bit seeds through the loopback API, table, and CSV. In the 10,000-seed origin double-hut smoke run, the CLI, HTTP API, and bounded reference agreed on all 12 results and their hut coordinates, including seed `2120`. A two-worker Windows run took 47.76 ms in the CLI and 47.10 ms through HTTP. The pre-change CLI run took 46.53 ms with the same 12 matches.
-- **Hosting experiment.** Deploy the current static WASM spike to a preview URL and follow the [preview checklist](../spikes/wasm-double-hut/README.md#static-hosting-preview). Confirm the known result count in desktop and mobile browsers. Record cold load time, time from clicking Search to seeing results, and memory where measurable. The preview only needs the existing double-hut recipe.
+- **Hosting experiment.** The [WASM preview](https://seedscope-wasm-preview.budgetquestapis.workers.dev/) is live. Public HTTPS checks passed on desktop Chrome and in mobile viewport and touch emulation. All six runs returned the known 672 matches. [Measurements and method](../spikes/wasm-double-hut/README.md#hosted-results)
 
-**Done when** the baseline is reproducible and the preview has a recorded device/browser matrix. Use the preview results to decide between browser-first delivery and a native executable with a bundled loopback UI.
+The recorded matrix covers Windows desktop Chrome and desktop mobile emulation.
+The native loopback remains the development path for the complete workflow
+while physical phone performance and first-release packaging are pending.
 
 ### 3. Ship one complete Java search workflow
 
