@@ -16,6 +16,8 @@
 
 use std::ffi::c_void;
 use std::os::raw::{c_int, c_longlong};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{ffi::CString, fmt, os::raw::c_char, str::FromStr};
 
 extern "C" {
     #[cfg(target_arch = "wasm32")]
@@ -24,7 +26,41 @@ extern "C" {
     fn oracle_new_java_1_21_4() -> *mut c_void;
     fn oracle_apply_seed(handle: *mut c_void, seed: c_longlong);
     fn oracle_is_swamp_hut_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
+    fn oracle_biome_at(handle: *const c_void, x: c_int, y: c_int, z: c_int) -> c_int;
+    #[cfg(not(target_arch = "wasm32"))]
+    fn oracle_java_1_21_4_overworld_biome(name: *const c_char) -> c_int;
     fn oracle_free(handle: *mut c_void);
+}
+
+/// A generating Java 1.21.4 Overworld biome. Parse a canonical unqualified
+/// name such as `swamp`, `forest`, or `pale_garden` on native targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CenterBiome(c_int);
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseCenterBiomeError;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl fmt::Display for ParseCenterBiomeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("expected a Java 1.21.4 Overworld biome name")
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::error::Error for ParseCenterBiomeError {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FromStr for CenterBiome {
+    type Err = ParseCenterBiomeError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        let name = CString::new(name).map_err(|_| ParseCenterBiomeError)?;
+        // The C lookup reads the null-terminated name only during this call.
+        let id = unsafe { oracle_java_1_21_4_overworld_biome(name.as_ptr()) };
+        (id >= 0).then_some(Self(id)).ok_or(ParseCenterBiomeError)
+    }
 }
 
 pub struct BiomeOracle {
@@ -68,6 +104,14 @@ impl BiomeOracle {
             let viable = unsafe { oracle_is_swamp_hut_viable(self.handle, x as i32, z as i32) };
             viable != 0
         })
+    }
+
+    pub(crate) fn matches_center_biome(&self, x: f64, z: f64, biome: CenterBiome) -> bool {
+        const SAMPLE_Y: c_int = 64;
+        // The seed has been applied and the center lies within the bounded search area.
+        let sampled =
+            unsafe { oracle_biome_at(self.handle, x.floor() as i32, SAMPLE_Y, z.floor() as i32) };
+        sampled == biome.0
     }
 }
 

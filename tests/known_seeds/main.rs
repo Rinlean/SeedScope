@@ -2,6 +2,8 @@
 //!
 //! See java-1.21.4.md for the vanilla structure-start evidence.
 
+mod recipe;
+
 use mc_seed_finder::conditions::DoubleHutCondition;
 use mc_seed_finder::DOUBLE_HUT_CONDITION;
 

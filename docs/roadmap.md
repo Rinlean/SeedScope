@@ -35,7 +35,7 @@ Start with one small PR. Label the current target **Origin (0, 0)**, mark versio
 
 ### 3. Ship one complete Java search workflow
 
-- **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset.
+- **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset. The native library recipe API now supports custom X/Z and optional center biome sampling. CLI and web controls are pending.
 - **Job.** Process bounded seed batches off the UI thread, emit sweep progress and confirmed results, and stop at a completed batch boundary. Continue with the same recipe and next unchecked interval. Changing the recipe starts a new search.
 - **Result inspection.** Plot the target, hut centers, and candidate AFK point on a scaled coordinate view. Display the evaluated edition, version, and recipe. Preserve the exact seed through copy and CSV export.
 

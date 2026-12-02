@@ -1,12 +1,16 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 class VanillaHutStarts {
     public static void main(String[] args) throws Exception {
-        if (args.length < 3 || args.length % 2 == 0) {
-            throw new IllegalArgumentException("Usage: VanillaHutStarts SEED REGION_X REGION_Z ...");
+        boolean sampleCenters = args.length > 0 && args[0].equals("--center-biomes");
+        String[] fixtureArgs = sampleCenters ? Arrays.copyOfRange(args, 1, args.length) : args;
+        if (fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
+            throw new IllegalArgumentException("Usage: VanillaHutStarts SEED REGION_X REGION_Z ..."
+                + " or VanillaHutStarts --center-biomes SEED BLOCK_X BLOCK_Z ...");
         }
-        long seed = Long.parseLong(args[0]);
+        long seed = Long.parseLong(fixtureArgs[0]);
         // Mojang's 1.21.4 mappings name these SharedConstants and Bootstrap.
         ab.a();
         akx.a();
@@ -20,7 +24,7 @@ class VanillaHutStarts {
             },
             (resources, reloadables, registries, dimensions) -> {
                 try (resources) {
-                    inspect(seed, args, resources, registries.a(), dimensions);
+                    inspect(seed, fixtureArgs, resources, registries.a(), dimensions, sampleCenters);
                     return null;
                 } catch (Exception error) {
                     throw new RuntimeException(error);
@@ -28,12 +32,16 @@ class VanillaHutStarts {
             }, Runnable::run, Runnable::run).join();
     }
 
-    static void inspect(long seed, String[] args, auf resources, kf registry, edo dimensions)
-            throws Exception {
+    static void inspect(long seed, String[] args, auf resources, kf registry, edo dimensions,
+            boolean sampleCenters) throws Exception {
         var stem = dimensions.a(eau.b).orElseThrow();
         var generator = dimensions.a();
         var height = dgl.e(stem.a().a().n(), stem.a().a().o());
         var noise = edh.a(registry, ecy.c, seed);
+        if (sampleCenters) {
+            inspectCenterBiomes(seed, args, generator, noise);
+            return;
+        }
         var state = generator.a(registry.e(mc.aW), noise, seed);
         var options = new edr(seed, true, false);
         // Generating starts only uses the manager to read and write the supplied chunk.
@@ -74,4 +82,16 @@ class VanillaHutStarts {
             }
         }
     }
+
+    static void inspectCenterBiomes(long seed, String[] args, dyu generator, edh noise) {
+        // BiomeManager.getBiome applies vanilla's seeded block-to-noise-biome lookup.
+        var source = generator.d();
+        var biomeManager = new dhn((x, y, z) -> source.getNoiseBiome(x, y, z, noise.b()), dhn.a(seed));
+        for (int i = 1; i < args.length; i += 2) {
+            var point = new ji(Integer.parseInt(args[i]), 64, Integer.parseInt(args[i + 1]));
+            var biome = biomeManager.a(point).e().orElseThrow().a();
+            System.out.printf("seed=%d sample=%s biome=%s%n", seed, point, biome);
+        }
+    }
+
 }

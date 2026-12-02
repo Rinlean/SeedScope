@@ -32,6 +32,18 @@ Native `bench` stops after geometry. Native `search` reports both stages and tot
 | Seed precision | Rust uses signed 64-bit seeds. The local web app validates seeds as `BigInt` and sends and reads decimal strings. It keeps the exact digits in the results table and CSV. |
 | Progress and timing | The API blocks until both passes finish. `elapsedSeconds` now measures total end-to-end search time (both Pass 1 geometry and Pass 2 Cubiomes biome validation), so the web UI's reported completion time and scan rate account for both passes. |
 
+## Native recipe API
+
+Call `find_confirmed_double_with_recipe` or
+`find_confirmed_quad_with_recipe` with a `HutSearchRecipe` to choose the
+target X/Z, both radii, and an optional center biome. Use a canonical Java
+1.21.4 Overworld biome name such as `"forest".parse()?` to construct the
+condition. The engine floors the midpoint or centroid X and Z individually
+and samples the resulting block at Y=64. That sample has its own biome check
+after hut viability. If it fails, the search continues to the next candidate.
+The CLI and loopback web app currently use the default origin recipe.
+[Vanilla center samples](../tests/known_seeds/java-1.21.4.md#cluster-center-biomes)
+
 ## Local HTTP API
 
 The development API binds to loopback and uses the query string rather than a JSON request body. Keep it local. The WASM static prototype is a separate build and needs no native API.

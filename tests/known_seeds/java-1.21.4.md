@@ -61,6 +61,22 @@ The quad uses target (0, 0), target radius 512, and hut radius 256. Its
 centroid is (-68, 380). The off-origin double uses target (4000, 3920),
 target radius 16, and hut radius 128. Its midpoint equals the target.
 
+## Cluster center biomes
+
+The same server release's `BiomeManager.getBiome` confirmed these block-biome
+samples at Y=64 using fresh vanilla Overworld generation state.
+
+| Signed seed | Center sample (X, Y, Z) | Vanilla biome |
+| ---: | --- | --- |
+| `257` | (4000, 64, 3920) | `minecraft:swamp` |
+| `24469` | (448, 64, -80) | `minecraft:swamp` |
+| `24469` | (488, 64, 24) | `minecraft:forest` |
+| `54382` | (-68, 64, 380) | `minecraft:swamp` |
+
+Seed `24469` has two viable hut pairs in the default origin recipe. Its
+first pair is [(376, 8), (520, -168)]. A forest center condition skips that
+pair and selects [(376, 8), (600, 40)].
+
 ## Reproduce the vanilla checks
 
 Download the [official server jar][server] to
@@ -101,6 +117,10 @@ try {
     java -cp $classpath VanillaHutStarts 54382 -1 0 -1 1 0 0 0 1
     java -cp $classpath VanillaHutStarts 257 7 7 8 7
     java -cp $classpath VanillaHutStarts -9007199254754573 -1 -1 0 -1
+
+    java -cp $classpath VanillaHutStarts --center-biomes 257 4000 3920
+    java -cp $classpath VanillaHutStarts --center-biomes 24469 448 -80 488 24
+    java -cp $classpath VanillaHutStarts --center-biomes 54382 -68 380
 } finally {
     Pop-Location
 }
