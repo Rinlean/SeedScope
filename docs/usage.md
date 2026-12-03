@@ -6,29 +6,50 @@
 
 - Git and a stable [Rust toolchain](https://rustup.rs/) with Cargo.
 - A native C toolchain. On Windows, use the MSVC Rust toolchain and install the **Desktop development with C++** workload from [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On macOS, install the Xcode command-line tools with `xcode-select --install`. On Debian or Ubuntu, install `build-essential`.
-- Python 3 and a browser for the local web UI.
+- A browser for the local web UI.
 
 Cargo builds the included C source through `build.rs`. The browser prototype has its own [WASI SDK and browser requirements](../spikes/wasm-double-hut/README.md#build-and-verify).
 
+## Windows ZIP
+
+Run `./scripts/package-windows.ps1` from PowerShell with the Windows build
+prerequisites installed. The script builds the x64 executable with the
+Visual C++ runtime linked in and writes `target/SeedScope-windows-x64.zip`.
+Extract it, run `./SeedScope.exe serve`, and open the printed address.
+
 ## Local web app
 
-Run these from the repository root in separate terminals and leave both running.
+Run this from the repository root and leave it running.
 
 ```sh
 cargo run --release --locked -- serve
 ```
 
-```sh
-python -m http.server 4173 --bind 127.0.0.1 --directory web
-```
+1. Open [the local UI](http://127.0.0.1:7878/app/).
+2. Choose Java **1.21.1** or **1.21.4**, then **Witch Hut ×2** or **Witch Hut ×4**. Enter the first seed, number of seeds, two radii, and thread count.
+3. Start the search. Progress and confirmed results update after each batch. You can export the matches found so far at any time.
+4. Select **Stop** to pause after the current batch. Larger search radii can make that batch take longer. **Continue** resumes the same search and keeps its matches, even if you edited the form. Select **Search** to start a new run with the current settings. Keep the page and Rust server open while paused.
+5. Select **Inspect** on a matching row to see the target, hut chunk centers, and candidate AFK point. The view shows the evaluated Java version and recipe. Use **Copy seed** to copy the exact seed.
 
-1. Open [the local UI](http://127.0.0.1:4173).
-2. In the condition row, choose **Witch Hut ×2** or **Witch Hut ×4**. Enter the first seed, number of seeds, two radii, and thread count.
-3. Start the search. Results, totals, and the CSV export become available after the API completes the scan.
+Choose **Estimated spawn** to evaluate a different target for each seed. The
+estimate is the center of the chunk selected by the climate search. Actual
+spawn also depends on terrain. This mode starts at 10,000 seeds when the
+count is left at its default. Inspection shows each match's estimated X/Z.
+
+Choose **Custom** and **Nether** if your target coordinates come from the
+Nether. For example, Nether `(500, 490)` sets the Overworld target to
+`(4000, 3920)`. The search radius, hut cluster, and candidate AFK point
+are in Overworld blocks. Inspection shows both the input and evaluated target.
+
+Use **Target biome** to require a biome at the evaluated target. It samples
+block Y=64. The **AFK center biome** field independently checks the center of
+the cluster. Fill both to require both conditions.
 
 For a quick check, use double huts, start seed **0**, a count of **10,000**, and radii **512** and **128**. Look for seed **2120**, with AFK X/Z **(-96, -360)** and hut chunk centers **(-200, -392)** and **(8, -328)**.
 
-The API listens on `127.0.0.1:7878` by default. To move it, run `cargo run --release --locked -- serve --port 7879` and open [the local UI with API port 7879](http://127.0.0.1:4173/?api=http%3A%2F%2F127.0.0.1%3A7879).
+The app and API use `127.0.0.1:7878` by default. To move them together, run `cargo run --release --locked -- serve --port 7879` and open [the app on port 7879](http://127.0.0.1:7879/app/).
+
+For UI development, run `python -m http.server 4173 --bind 127.0.0.1 --directory web` alongside the Rust API to serve changes without rebuilding. The separately served page defaults to API port 7878. Use [the API URL override](http://127.0.0.1:4173/?api=http%3A%2F%2F127.0.0.1%3A7879) if the Rust port differs.
 
 ## CLI
 
@@ -44,14 +65,18 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 | Count | Number of consecutive seeds including the start seed. Defaults to 10,000,000. |
 | `--start-seed` | First signed integer seed, defaulting to 0. Use `--start-seed=-50000` for a negative example. |
 | `--mode` | `double` or `quad`, defaulting to `double` in the CLI. |
-| `--threads` | Number of Rayon threads for the geometry scan. Defaults to the detected logical CPU count. |
+| `--threads` | Rayon worker count for geometry and estimated-spawn confirmation. Defaults to the detected logical CPU count. |
+| `--java-version` | Selects the Java 1.21.1 or 1.21.4 Overworld profile for `search`. Defaults to 1.21.4. |
+| `--estimated-spawn` | Search around a climate-based estimate for each seed. Omit `--target-x` and `--target-z`. Defaults to 10,000 seeds when count is omitted. |
+| `--target-dimension` | Input coordinate system for a custom target, either `overworld` or `nether`. Requires both `--target-x` and `--target-z`. |
+| `--target-biome` | Requires a Java Overworld biome at the evaluated target, sampled at block Y=64. |
 
 For a custom-target search, supply both coordinates. `--spawn-radius`
 sets the radius from that target. The optional `--center-biome` filters
 the cluster's midpoint or centroid at block Y=64.
 
 ```sh
-cargo run --release --locked -- search 1 --start-seed=257 --mode double --target-x=4000 --target-z=3920 --spawn-radius=16 --hut-radius=128 --center-biome=swamp
+cargo run --release --locked -- search 1 --start-seed=257 --mode double --java-version=1.21.1 --target-x=4000 --target-z=3920 --spawn-radius=16 --hut-radius=128 --center-biome=swamp
 ```
 
 Use `cargo run --release --locked -- --help` for the command list. The CLI and web app both accept signed 64-bit seeds. The last included seed must fit in the same range. The API returns `startSeed` and `results[].seed` as decimal strings, and the web table and CSV preserve the exact digits. See [seed precision](architecture.md#accuracy-and-coverage).
@@ -62,6 +87,6 @@ Use `cargo run --release --locked -- --help` for the command list. The CLI and w
 | --- | --- |
 | Cargo reports that `cl.exe`, `cc`, or a linker is missing | Install the native C toolchain. On Windows, try the VS Developer PowerShell to confirm that the C++ workload is available. |
 | Browser cannot connect to the engine | Keep `serve` running and open [the health endpoint](http://127.0.0.1:7878/api/health). It should return `{"ok":true}`. Check the `api` URL override if you changed the port. |
-| Port is already in use | Choose a different port and update the API URL or UI URL to match. |
+| Port is already in use | Run `serve --port 7879` and open the new app URL printed by SeedScope. |
 | Quad search returns zero matches | Run the double-hut fixture above to verify the setup. Quad matches are rarer, and an empty result can be correct for the chosen range. |
 | A structure is missing in the game | Verify the edition, exact seed, Minecraft version, and X/Z coordinates. Check the [engine's coverage limits](architecture.md#accuracy-and-coverage). |

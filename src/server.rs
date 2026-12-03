@@ -1,21 +1,30 @@
 use crate::{
-    conditions::supports_search_area, find_confirmed_double_with_recipe,
-    find_confirmed_quad_with_recipe, search::last_seed, HutSearchRecipe,
+    biome::{CenterBiome, JavaVersion},
+    conditions::{supports_search_area, CoordinateDimension},
+    jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
+    search::last_seed,
+    spawn::EstimatedSpawnRecipe,
+    HutSearchRecipe,
 };
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     str::FromStr,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+const BATCH_SIZE: i64 = 50_000;
+const SPAWN_BATCH_SIZE: i64 = 5_000;
 
 pub fn run(port: u16) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
-    println!("Web API listening at http://127.0.0.1:{port}/api/search");
+    let port = listener.local_addr()?.port();
+    let mut jobs = LoopbackJobs::new(BATCH_SIZE);
+    println!("Open SeedScope at http://127.0.0.1:{port}/app/");
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                if let Err(error) = handle(stream) {
+                if let Err(error) = handle(stream, &mut jobs) {
                     eprintln!("request error: {error}");
                 }
             }
@@ -25,21 +34,71 @@ pub fn run(port: u16) -> std::io::Result<()> {
     Ok(())
 }
 
-fn handle(mut stream: TcpStream) -> std::io::Result<()> {
+fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut buffer = [0_u8; 8192];
-    let size = stream.read(&mut buffer)?;
+    let mut size = 0;
+    loop {
+        let read = stream.read(&mut buffer[size..])?;
+        if read == 0 {
+            return Ok(());
+        }
+        size += read;
+        if buffer[..size]
+            .windows(4)
+            .any(|window| window == b"\r\n\r\n")
+        {
+            break;
+        }
+        if size == buffer.len() {
+            return respond(
+                &mut stream,
+                400,
+                "application/json",
+                r#"{"error":"Request headers are too large"}"#,
+            );
+        }
+    }
     let request = String::from_utf8_lossy(&buffer[..size]);
-    let path = request
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1));
-
-    if let Some(path) = path {
+    let mut lines = request.lines();
+    let mut request_line = lines.next().unwrap_or_default().split_whitespace();
+    let method = request_line.next();
+    if let Some(path) = request_line.next() {
+        if method == Some("GET") {
+            let asset_path = path.split('?').next().unwrap_or_default();
+            if asset_path == "/" {
+                return stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /app/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+            if let Some((content_type, body)) = bundled_asset(asset_path) {
+                return respond(&mut stream, 200, content_type, body);
+            }
+        }
         if path == "/api/health" {
             return respond(&mut stream, 200, "application/json", r#"{"ok":true}"#);
         }
         if let Some(query) = path.strip_prefix("/api/search?") {
             return search_response(&mut stream, query);
+        }
+        if method == Some("POST") && path.starts_with("/api/jobs/") {
+            let origin = lines.take_while(|line| !line.is_empty()).find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("Origin").then(|| value.trim())
+            });
+            let (status, body) = if origin.is_some_and(|value| !is_loopback_origin(value)) {
+                (
+                    403,
+                    r#"{"error":"Search jobs require a loopback origin"}"#.into(),
+                )
+            } else if let Some(query) = path.strip_prefix("/api/jobs/start?") {
+                jobs.start(query)
+            } else if let Some(query) = path.strip_prefix("/api/jobs/batch?") {
+                jobs.batch(query)
+            } else {
+                (404, r#"{"error":"Not found"}"#.into())
+            };
+            return respond(&mut stream, status, "application/json", &body);
         }
     }
     respond(
@@ -50,65 +109,269 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
     )
 }
 
+fn bundled_asset(path: &str) -> Option<(&'static str, &'static str)> {
+    const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+    Some(match path {
+        "/app/" => (
+            "text/html; charset=utf-8",
+            include_str!("../web/index.html"),
+        ),
+        "/app/styles.css" => ("text/css; charset=utf-8", include_str!("../web/styles.css")),
+        "/app/app.js" => (JAVASCRIPT, include_str!("../web/app.js")),
+        "/app/coordinate-plot.mjs" => (JAVASCRIPT, include_str!("../web/coordinate-plot.mjs")),
+        _ => return None,
+    })
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "80"));
+    matches!(scheme, "http" | "https")
+        && matches!(host, "localhost" | "127.0.0.1")
+        && port.parse::<u16>().is_ok()
+}
+
+struct LoopbackJobs {
+    batch_size: i64,
+    active: Option<LoopbackJob>,
+}
+
+struct LoopbackJob {
+    id: String,
+    start_query: String,
+    search: SearchJob,
+    threads: usize,
+    projected_target: Option<(f64, f64)>,
+    last_batch: Option<(i64, String)>,
+}
+
+impl LoopbackJobs {
+    fn new(batch_size: i64) -> Self {
+        Self {
+            batch_size,
+            active: None,
+        }
+    }
+
+    fn start(&mut self, query: &str) -> (u16, String) {
+        let (Some(id), Some(params)) = (parse_job_id(query), parse_search(query)) else {
+            return invalid_job_request();
+        };
+        if let Some(job) = self.active.as_ref().filter(|job| job.id == id) {
+            return if job.start_query == query {
+                (200, "{}".into())
+            } else {
+                (
+                    409,
+                    r#"{"error":"Search job ID already has a recipe"}"#.into(),
+                )
+            };
+        }
+        let batch_size = match params.recipe {
+            JobRecipe::Fixed { .. } => self.batch_size,
+            JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
+        };
+        let Ok(search) = params.job(batch_size) else {
+            return invalid_job_request();
+        };
+        self.active = Some(LoopbackJob {
+            id: id.into(),
+            start_query: query.into(),
+            search,
+            threads: params.threads,
+            projected_target: params.projected_target,
+            last_batch: None,
+        });
+        (200, "{}".into())
+    }
+
+    fn batch(&mut self, query: &str) -> (u16, String) {
+        let (Some(id), Some(offset)) = (
+            parse_job_id(query),
+            query_value(query, "offset")
+                .and_then(|v| v.parse::<i64>().ok())
+                .filter(|&v| v >= 0),
+        ) else {
+            return invalid_job_request();
+        };
+        let Some(job) = self.active.as_mut().filter(|job| job.id == id) else {
+            return (409, r#"{"error":"Search job is no longer active"}"#.into());
+        };
+        if let Some((_, body)) = job.last_batch.as_ref().filter(|(last, _)| *last == offset) {
+            return (200, body.clone());
+        }
+        let progress = job.search.progress();
+        if offset != progress.scanned || progress.is_complete() {
+            return (
+                409,
+                r#"{"error":"Search batch offset is out of date"}"#.into(),
+            );
+        }
+
+        let started = Instant::now();
+        let batch = job.search.run_next_batch(Some(job.threads)).unwrap();
+        let elapsed = started.elapsed().as_secs_f64();
+        let results = format_results(batch.matches, job.projected_target);
+        let next = batch
+            .progress
+            .next_seed
+            .map_or_else(|| "null".into(), |seed| format!(r#""{seed}""#));
+        let body = format!(
+            r#"{{"startSeed":"{}","requested":{},"scanned":{},"elapsedSeconds":{elapsed},"nextSeed":{next},"results":[{results}]}}"#,
+            batch.start_seed, batch.progress.total, batch.progress.scanned,
+        );
+        // Cache the completed response before writing to the socket, which can fail.
+        job.last_batch = Some((offset, body.clone()));
+        (200, body)
+    }
+}
+
+fn parse_job_id(query: &str) -> Option<&str> {
+    query_value(query, "job").filter(|id| {
+        id.len() == 32
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn invalid_job_request() -> (u16, String) {
+    (400, r#"{"error":"Invalid search job parameters"}"#.into())
+}
+
 fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
     let (status, body) = execute_search_query(query);
     respond(stream, status, "application/json", &body)
 }
 
 fn execute_search_query(query: &str) -> (u16, String) {
-    let invalid = || (400, r#"{"error":"Invalid search parameters"}"#.to_string());
-    let (Some(start_seed), Some(count), Some(recipe), Some(threads)) = (
-        parse_start_seed(query),
-        query_value(query, "count").and_then(|v| v.parse::<i64>().ok()),
-        parse_recipe(query),
-        parse_optional_param(query, "threads", 1_usize),
-    ) else {
+    let invalid = || (400, r#"{"error":"Invalid search parameters"}"#.into());
+    let Some(params) = parse_search(query) else {
         return invalid();
     };
-    let mode = query_value(query, "mode").unwrap_or("quad");
-
-    if last_seed(start_seed, count).is_none() || threads == 0 {
+    let Ok(mut search) = params.job(params.count) else {
         return invalid();
-    }
+    };
 
     let total_start = Instant::now();
-    let body = if mode == "double" {
-        let (pass1, matches) =
-            find_confirmed_double_with_recipe(start_seed, count, recipe, Some(threads));
-        let elapsed = total_start.elapsed().as_secs_f64();
-        format_double_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
-    } else {
-        let (pass1, matches) =
-            find_confirmed_quad_with_recipe(start_seed, count, recipe, Some(threads));
-        let elapsed = total_start.elapsed().as_secs_f64();
-        format_quad_json(start_seed, count, pass1.seeds_scanned, elapsed, &matches)
-    };
+    let batch = search.run_next_batch(Some(params.threads)).unwrap();
+    let elapsed = total_start.elapsed().as_secs_f64();
+    let results = format_results(batch.matches, params.projected_target);
+    let start_seed = batch.start_seed;
+    let count = batch.progress.total;
+    let scanned = batch.progress.scanned;
+    let body = format!(
+        r#"{{"startSeed":"{start_seed}","requested":{count},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
+    );
     (200, body)
 }
 
-fn parse_recipe(query: &str) -> Option<HutSearchRecipe> {
-    let defaults = HutSearchRecipe::default();
-    let target = match (
-        query_value(query, "target_x"),
-        query_value(query, "target_z"),
-    ) {
-        (None, None) => defaults.target,
-        (Some(x), Some(z)) => (parse_target_coordinate(x)?, parse_target_coordinate(z)?),
-        _ => return None,
+struct SearchParameters {
+    start_seed: i64,
+    count: i64,
+    recipe: JobRecipe,
+    projected_target: Option<(f64, f64)>,
+    threads: usize,
+    mode: JobMode,
+    version: JavaVersion,
+}
+
+impl SearchParameters {
+    fn job(&self, batch_size: i64) -> Result<SearchJob, crate::jobs::JobError> {
+        SearchJob::new_with_recipe(
+            self.start_seed,
+            self.count,
+            batch_size,
+            self.recipe,
+            self.mode,
+            self.version,
+        )
+    }
+}
+
+fn parse_search(query: &str) -> Option<SearchParameters> {
+    let start_seed = parse_start_seed(query)?;
+    let count = query_value(query, "count")?.parse().ok()?;
+    last_seed(start_seed, count)?;
+    let threads = parse_optional_param(query, "threads", 1_usize)?;
+    let version = parse_optional_param(query, "version", JavaVersion::default())?;
+    let (recipe, projected_target) = parse_recipe(query, version)?;
+    let mode = if query_value(query, "mode") == Some("double") {
+        JobMode::Double
+    } else {
+        JobMode::Quad
     };
+    (threads > 0).then_some(SearchParameters {
+        start_seed,
+        count,
+        recipe,
+        projected_target,
+        threads,
+        mode,
+        version,
+    })
+}
+
+fn parse_recipe(query: &str, version: JavaVersion) -> Option<(JobRecipe, Option<(f64, f64)>)> {
+    let defaults = HutSearchRecipe::default();
     let target_radius = parse_optional_param(query, "spawn_radius", defaults.target_radius)?;
     let hut_radius = parse_optional_param(query, "hut_radius", defaults.hut_radius)?;
-    let center_biome = query_value(query, "center_biome")
-        .map(str::parse)
+    let center_biome = single_query_value(query, "center_biome")?
+        .map(|name| CenterBiome::parse_for_java_version(name, version))
+        .transpose()
+        .ok()?;
+    let target_biome = single_query_value(query, "target_biome")?
+        .map(|name| CenterBiome::parse_for_java_version(name, version))
         .transpose()
         .ok()?;
 
-    supports_search_area(target, target_radius, hut_radius).then_some(HutSearchRecipe {
-        target,
-        target_radius,
-        hut_radius,
-        center_biome,
-    })
+    let target_x = single_query_value(query, "target_x")?;
+    let target_z = single_query_value(query, "target_z")?;
+    let dimension = single_query_value(query, "target_dimension")?
+        .map(str::parse::<CoordinateDimension>)
+        .transpose()
+        .ok()?;
+    match (
+        single_query_value(query, "target")?,
+        target_x,
+        target_z,
+        dimension,
+    ) {
+        (Some("estimated_spawn"), None, None, None) => Some((
+            JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
+                target_radius,
+                hut_radius,
+                center_biome,
+                target_biome,
+            }),
+            None,
+        )),
+        (None, x, z, dimension) => {
+            let input = match (x, z, dimension) {
+                (None, None, None) => defaults.target,
+                (Some(x), Some(z), _) => (parse_target_coordinate(x)?, parse_target_coordinate(z)?),
+                _ => return None,
+            };
+            let target = dimension.unwrap_or_default().project_to_overworld(input);
+            let projected_target =
+                (dimension == Some(CoordinateDimension::Nether)).then_some(target);
+            supports_search_area(target, target_radius, hut_radius).then_some((
+                JobRecipe::Fixed {
+                    recipe: HutSearchRecipe {
+                        target,
+                        target_radius,
+                        hut_radius,
+                        center_biome,
+                    },
+                    target_biome,
+                },
+                projected_target,
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn parse_target_coordinate(value: &str) -> Option<f64> {
@@ -143,61 +406,77 @@ fn parse_optional_param<T: FromStr>(query: &str, key: &str, default: T) -> Optio
     }
 }
 
-fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|pair| {
+fn query_values<'a>(query: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    query.split('&').filter_map(move |pair| {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         (name == key).then_some(value)
     })
 }
 
-fn format_double_json(
-    start: i64,
-    requested: i64,
-    scanned: i64,
-    elapsed: f64,
-    matches: &[crate::conditions::DoubleHutMatch],
-) -> String {
-    let results = matches
-        .iter()
-        .map(|m| {
-            format!(
-                r#"{{"seed":"{}","afkX":{},"afkZ":{},"huts":[[{},{}],[{},{}]]}}"#,
-                m.seed, m.afk_x, m.afk_z, m.hut1.0, m.hut1.1, m.hut2.0, m.hut2.1
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    format!(
-        r#"{{"startSeed":"{start}","requested":{requested},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
-    )
+fn query_value<'a>(query: &'a str, key: &'a str) -> Option<&'a str> {
+    query_values(query, key).next()
 }
 
-fn format_quad_json(
-    start: i64,
-    requested: i64,
-    scanned: i64,
-    elapsed: f64,
-    matches: &[crate::conditions::QuadHutMatch],
+fn single_query_value<'a>(query: &'a str, key: &'a str) -> Option<Option<&'a str>> {
+    let mut values = query_values(query, key);
+    let first = values.next();
+    values.next().is_none().then_some(first)
+}
+
+fn format_results(matches: JobMatches, projected_target: Option<(f64, f64)>) -> String {
+    let rows: Vec<_> = match matches {
+        JobMatches::Double(hits) => hits
+            .into_iter()
+            .map(|m| format_match(m.seed, m.afk_x, m.afk_z, &m.hut_coords(), projected_target))
+            .collect(),
+        JobMatches::Quad(hits) => hits
+            .into_iter()
+            .map(|m| format_match(m.seed, m.afk_x, m.afk_z, &m.huts, projected_target))
+            .collect(),
+        JobMatches::SpawnDouble(hits) => hits
+            .into_iter()
+            .map(|m| {
+                format_match(
+                    m.hit.seed,
+                    m.hit.afk_x,
+                    m.hit.afk_z,
+                    &m.hit.hut_coords(),
+                    Some((f64::from(m.target.0), f64::from(m.target.1))),
+                )
+            })
+            .collect(),
+        JobMatches::SpawnQuad(hits) => hits
+            .into_iter()
+            .map(|m| {
+                format_match(
+                    m.hit.seed,
+                    m.hit.afk_x,
+                    m.hit.afk_z,
+                    &m.hit.huts,
+                    Some((f64::from(m.target.0), f64::from(m.target.1))),
+                )
+            })
+            .collect(),
+    };
+    rows.join(",")
+}
+
+fn format_match(
+    seed: i64,
+    afk_x: f64,
+    afk_z: f64,
+    huts: &[(f64, f64)],
+    target: Option<(f64, f64)>,
 ) -> String {
-    let results = matches
+    let huts = huts
         .iter()
-        .map(|m| {
-            let huts = m
-                .huts
-                .iter()
-                .map(|(x, z)| format!("[{x},{z}]"))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!(
-                r#"{{"seed":"{}","afkX":{},"afkZ":{},"huts":[{}]}}"#,
-                m.seed, m.afk_x, m.afk_z, huts
-            )
-        })
+        .map(|(x, z)| format!("[{x},{z}]"))
         .collect::<Vec<_>>()
         .join(",");
-    format!(
-        r#"{{"startSeed":"{start}","requested":{requested},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
-    )
+    let target = target.map_or_else(String::new, |(x, z)| {
+        format!(r#","targetX":{x},"targetZ":{z}"#)
+    });
+    format!(r#"{{"seed":"{seed}","afkX":{afk_x},"afkZ":{afk_z},"huts":[{huts}]{target}}}"#)
 }
 
 fn respond(
@@ -206,19 +485,349 @@ fn respond(
     content_type: &str,
     body: &str,
 ) -> std::io::Result<()> {
-    let reason = if status == 200 {
-        "OK"
-    } else if status == 400 {
-        "Bad Request"
-    } else {
-        "Not Found"
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        409 => "Conflict",
+        _ => "Not Found",
     };
     write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::execute_search_query;
+    use super::{bundled_asset, execute_search_query, LoopbackJobs};
+
+    const JOB: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn target_biome_is_independent_of_the_afk_center_biome() {
+        let query = "start_seed=24469&count=1&mode=double&center_biome=forest";
+        let ocean = format!("{query}&target_biome=ocean");
+        let (status, body) = execute_search_query(&ocean);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""afkX":488,"afkZ":24"#), "{body}");
+        let (status, rejected) = execute_search_query(&format!("{query}&target_biome=forest"));
+        assert_eq!(status, 200, "{rejected}");
+        assert!(result_entries(&rejected).is_empty(), "{rejected}");
+
+        let mut jobs = LoopbackJobs::new(1);
+        assert_eq!(jobs.start(&format!("job={JOB}&{ocean}")).0, 200);
+        assert_eq!(
+            jobs.start(&format!("job={JOB}&{query}&target_biome=forest"))
+                .0,
+            409
+        );
+        let (_, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+        assert_eq!(result_entries(&batch), result_entries(&body));
+    }
+
+    #[test]
+    fn target_biome_checks_the_projected_point_and_validates_the_profile() {
+        let query = "start_seed=257&count=1&mode=double&target_x=500&target_z=490&target_dimension=nether&spawn_radius=16";
+        let (status, accepted) = execute_search_query(&format!("{query}&target_biome=swamp"));
+        assert_eq!(status, 200, "{accepted}");
+        assert!(accepted.contains(r#""seed":"257""#), "{accepted}");
+        let (status, rejected) = execute_search_query(&format!("{query}&target_biome=forest"));
+        assert_eq!(status, 200, "{rejected}");
+        assert!(result_entries(&rejected).is_empty(), "{rejected}");
+        for invalid in [
+            "count=1&target_biome=",
+            "count=1&target_biome=unknown",
+            "count=1&version=1.21.1&target_biome=pale_garden",
+            "count=1&target_biome=forest&target_biome=swamp",
+        ] {
+            assert_eq!(execute_search_query(invalid).0, 400, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn target_biome_checks_the_estimate_instead_of_the_wide_origin() {
+        let query = "start_seed=2491&count=1&mode=double&target=estimated_spawn&center_biome=swamp";
+        let (status, accepted) =
+            execute_search_query(&format!("{query}&target_biome=birch_forest"));
+        assert_eq!(status, 200, "{accepted}");
+        assert!(accepted.contains(r#""seed":"2491""#), "{accepted}");
+        assert!(
+            accepted.contains(r#""targetX":536,"targetZ":392"#),
+            "{accepted}"
+        );
+        for wrong in ["ocean", "swamp"] {
+            let (status, rejected) = execute_search_query(&format!("{query}&target_biome={wrong}"));
+            assert_eq!(status, 200, "{rejected}");
+            assert!(result_entries(&rejected).is_empty(), "{rejected}");
+        }
+    }
+
+    #[test]
+    fn nether_custom_target_projects_to_the_same_overworld_recipe() {
+        for (inputs, expected, seed) in [
+            (
+                "target_x=500&target_z=490&spawn_radius=16",
+                (4000, 3920),
+                257,
+            ),
+            (
+                "target_x=-12&target_z=-44.75&spawn_radius=2",
+                (-96, -358),
+                2120,
+            ),
+        ] {
+            let query =
+                format!("start_seed={seed}&count=1&mode=double&{inputs}&target_dimension=nether");
+            let (status, projected) = execute_search_query(&query);
+            let target = format!(r#","targetX":{},"targetZ":{}"#, expected.0, expected.1);
+            assert_eq!(status, 200, "{projected}");
+            assert!(projected.contains(&target), "{projected}");
+            let (_, direct) = execute_search_query(&format!(
+                "start_seed={seed}&count=1&mode=double&target_x={}&target_z={}&{}",
+                expected.0,
+                expected.1,
+                inputs.rsplit('&').next().unwrap(),
+            ));
+            assert_eq!(
+                result_entries(&projected).replace(&target, ""),
+                result_entries(&direct)
+            );
+            let mut jobs = LoopbackJobs::new(1);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+            let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+            assert_eq!(status, 200, "{batch}");
+            assert_eq!(result_entries(&batch), result_entries(&projected));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_nether_coordinate_requests() {
+        for invalid in [
+            "count=1&target_dimension=nether",
+            "count=1&target_dimension=nether&target_x=1",
+            "count=1&target=estimated_spawn&target_dimension=nether",
+            "count=1&target_x=0&target_z=0&target_dimension=end",
+            "count=1&target_x=500&target_x=268435456&target_z=490&target_dimension=nether",
+            "count=1&target_x=500&target_z=490&target_dimension=nether&center_biome=swamp&center_biome=forest",
+            "count=1&target_x=0&target_z=0&target_dimension=nether&target_dimension=overworld",
+            "count=1&target_x=268435456&target_z=0&target_dimension=nether",
+            "count=1&target_x=-1e308&target_z=0&target_dimension=nether",
+        ] {
+            assert_eq!(execute_search_query(invalid).0, 400, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn samples_a_fractional_nether_projection_at_floored_overworld_coordinates() {
+        let query = "start_seed=54382&count=1&mode=quad&target_x=-23.0625&target_z=45.53125&target_dimension=nether&spawn_radius=120&hut_radius=256&center_biome=swamp";
+        let (status, accepted) = execute_search_query(&format!("{query}&target_biome=plains"));
+        assert_eq!(status, 200);
+        assert!(
+            accepted.contains(r#""targetX":-184.5,"targetZ":364.25"#),
+            "{accepted}"
+        );
+        let (status, rejected) = execute_search_query(&format!("{query}&target_biome=swamp"));
+        assert_eq!(status, 200);
+        assert!(result_entries(&rejected).is_empty(), "{rejected}");
+    }
+
+    #[test]
+    fn estimated_spawn_uses_each_seeds_target_and_replays_it() {
+        let (_, distinct) =
+            execute_search_query("start_seed=2491&count=76&mode=double&target=estimated_spawn");
+        for (seed, target) in [
+            (2491, r#""targetX":536,"targetZ":392"#),
+            (2566, r#""targetX":8,"targetZ":-8"#),
+        ] {
+            let (_, row) = distinct.split_once(&format!(r#""seed":"{seed}""#)).unwrap();
+            assert!(row.split('}').next().unwrap().contains(target), "{row}");
+        }
+        let query = "start_seed=1304&count=3&mode=double&target=estimated_spawn";
+        let (status, one_shot) = execute_search_query(query);
+        assert_eq!(status, 200);
+        assert!(one_shot.contains(r#""seed":"1304","afkX":-184,"afkZ":480"#));
+        assert!(one_shot.contains(r#""targetX":8,"targetZ":8"#));
+
+        let mut jobs = LoopbackJobs::new(1);
+        let start = format!("job={JOB}&{query}");
+        assert_eq!(jobs.start(&start).0, 200);
+        let first_query = format!("job={JOB}&offset=0");
+        let first = jobs.batch(&first_query);
+        assert_eq!(first.0, 200);
+        assert!(first.1.contains(r#""targetX":8,"targetZ":8"#));
+        assert_eq!(jobs.batch(&first_query), first);
+        let (_, second) = jobs.batch(&format!("job={JOB}&offset=1"));
+        let (_, last) = jobs.batch(&format!("job={JOB}&offset=2"));
+        assert!(last.contains(r#""nextSeed":null"#));
+        let confirmed = [&first.1, &second, &last]
+            .into_iter()
+            .map(|body| result_entries(body))
+            .filter(|entries| !entries.is_empty())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(confirmed, result_entries(&one_shot));
+    }
+
+    #[test]
+    fn estimated_spawn_quad_and_signed_endpoint() {
+        let (status, quad) = execute_search_query(
+            "start_seed=54382&count=1&mode=quad&target=estimated_spawn&hut_radius=256",
+        );
+        assert_eq!(status, 200);
+        assert!(quad.contains(r#""seed":"54382","afkX":-68,"afkZ":380"#));
+        assert!(quad.contains(r#""targetX":120,"targetZ":8"#));
+
+        let mut jobs = LoopbackJobs::new(1);
+        let start = format!(
+            "job={JOB}&start_seed={}&count=1&target=estimated_spawn",
+            i64::MAX
+        );
+        assert_eq!(jobs.start(&start).0, 200);
+        let query = format!("job={JOB}&offset=0");
+        let final_batch = jobs.batch(&query);
+        assert_eq!(final_batch.0, 200);
+        assert!(final_batch
+            .1
+            .contains(r#""startSeed":"9223372036854775807""#));
+        assert!(final_batch.1.contains(r#""scanned":1"#));
+        assert!(final_batch.1.contains(r#""nextSeed":null"#));
+        assert_eq!(jobs.batch(&query), final_batch);
+    }
+
+    #[test]
+    fn estimated_spawn_rejects_custom_coordinates_and_unrepresentable_bounds() {
+        for invalid in [
+            "count=1&target=estimated_spwn",
+            "count=1&target=estimated_spawn&target=custom",
+            "count=1&target=estimated_spawn&target_x=1",
+            "count=1&target=estimated_spawn&target_x=1&target_z=2",
+            "count=1&target=estimated_spawn&spawn_radius=2147483000",
+        ] {
+            assert_eq!(execute_search_query(invalid).0, 400, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn bundles_the_html_styles_and_both_javascript_modules() {
+        let (content_type, html) = bundled_asset("/app/").unwrap();
+        assert_eq!(content_type, "text/html; charset=utf-8");
+        assert!(html.contains(r#"href="./styles.css""#));
+        assert!(html.contains(r#"src="./app.js""#));
+
+        let (content_type, script) = bundled_asset("/app/app.js").unwrap();
+        assert_eq!(content_type, "text/javascript; charset=utf-8");
+        assert!(script.contains(r#"from "./coordinate-plot.mjs""#));
+        assert_eq!(
+            bundled_asset("/app/coordinate-plot.mjs").unwrap().0,
+            content_type
+        );
+        assert_eq!(
+            bundled_asset("/app/styles.css").unwrap().0,
+            "text/css; charset=utf-8"
+        );
+        assert!(bundled_asset("/app/../Cargo.toml").is_none());
+    }
+
+    #[test]
+    fn accepts_verified_java_versions_and_rejects_mismatched_biomes() {
+        let query = "start_seed=257&count=1&mode=double&target_x=4000&target_z=3920&spawn_radius=16&center_biome=swamp";
+        for version in ["1.21.1", "1.21.4"] {
+            let (status, body) = execute_search_query(&format!("{query}&version={version}"));
+            assert_eq!(status, 200, "{body}");
+            assert!(body.contains(r#""seed":"257""#), "{body}");
+        }
+        for query in [
+            "count=1&version=1.21.2",
+            "count=1&version=1.21.1&center_biome=pale_garden",
+        ] {
+            assert_eq!(execute_search_query(query).0, 400, "{query}");
+        }
+        assert_eq!(
+            execute_search_query("count=1&version=1.21.4&center_biome=pale_garden").0,
+            200
+        );
+        let mut jobs = LoopbackJobs::new(1);
+        assert_eq!(
+            jobs.start(&format!("job={JOB}&{query}&version=1.21.1")).0,
+            200
+        );
+        assert_eq!(
+            jobs.start(&format!("job={JOB}&{query}&version=1.21.4")).0,
+            409
+        );
+        let (status, body) = jobs.batch(&format!("job={JOB}&offset=0"));
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""seed":"257""#), "{body}");
+    }
+
+    #[test]
+    fn loopback_retry_and_resume_match_the_uninterrupted_search() {
+        let params = "mode=double&start_seed=0&count=10000&threads=2";
+        let start = format!("job={JOB}&{params}");
+        let mut jobs = LoopbackJobs::new(3000);
+        assert_eq!(jobs.start(&start), (200, "{}".into()));
+
+        let first_query = format!("job={JOB}&offset=0");
+        let first = jobs.batch(&first_query);
+        assert_eq!(first.0, 200);
+        assert!(first.1.contains(r#""nextSeed":"3000""#));
+        assert!(first.1.contains(r#""seed":"2120""#));
+        assert_eq!(jobs.start(&start), (200, "{}".into()));
+        assert_eq!(jobs.batch(&first_query), first);
+        assert_eq!(jobs.start(&format!("{start}&center_biome=forest")).0, 409);
+        assert_eq!(jobs.batch(&format!("job={JOB}&offset=6000")).0, 409);
+
+        let mut results = vec![result_entries(&first.1).to_string()];
+        for offset in [3000, 6000, 9000] {
+            let (status, body) = jobs.batch(&format!("job={JOB}&offset={offset}"));
+            assert_eq!(status, 200, "{body}");
+            assert!(body.contains(&format!(r#""startSeed":"{offset}""#)));
+            if !result_entries(&body).is_empty() {
+                results.push(result_entries(&body).into());
+            }
+        }
+        let (_, uninterrupted) = execute_search_query(params);
+        assert_eq!(results.join(","), result_entries(&uninterrupted));
+        assert_eq!(jobs.batch(&first_query).0, 409);
+    }
+
+    #[test]
+    fn final_batch_replays_at_signed_seed_limit() {
+        let mut jobs = LoopbackJobs::new(2);
+        let start = format!("job={JOB}&start_seed={}&count=3", i64::MAX - 2);
+        assert_eq!(jobs.start(&start).0, 200);
+        let (_, first) = jobs.batch(&format!("job={JOB}&offset=0"));
+        assert!(first.contains(&format!(r#""nextSeed":"{}""#, i64::MAX)));
+        let final_query = format!("job={JOB}&offset=2");
+        let final_batch = jobs.batch(&final_query);
+        assert_eq!(final_batch.0, 200);
+        assert!(final_batch
+            .1
+            .contains(&format!(r#""startSeed":"{}""#, i64::MAX)));
+        assert!(final_batch.1.contains(r#""scanned":3"#));
+        assert!(final_batch.1.contains(r#""nextSeed":null"#));
+        assert_eq!(jobs.batch(&final_query), final_batch);
+        assert_eq!(jobs.batch(&format!("job={JOB}&offset=3")).0, 409);
+    }
+
+    #[test]
+    fn validates_job_requests_and_rejects_replaced_jobs() {
+        let mut jobs = LoopbackJobs::new(2);
+        assert_eq!(jobs.start("job=invalid&count=1").0, 400);
+        assert_eq!(jobs.start(&format!("job={JOB}&count=0")).0, 400);
+        assert_eq!(jobs.batch(&format!("job={JOB}&offset=-1")).0, 400);
+        assert_eq!(jobs.batch(&format!("job={JOB}&offset=0")).0, 409);
+        assert_eq!(jobs.start(&format!("job={JOB}&count=1")).0, 200);
+        let replacement = "11111111111111111111111111111111";
+        assert_eq!(jobs.start(&format!("job={replacement}&count=1")).0, 200);
+        assert_eq!(jobs.batch(&format!("job={JOB}&offset=0")).0, 409);
+    }
+
+    fn result_entries(body: &str) -> &str {
+        body.split_once(r#""results":["#)
+            .unwrap()
+            .1
+            .strip_suffix("]}")
+            .unwrap()
+    }
 
     #[test]
     fn off_origin_query_filters_the_center_biome() {

@@ -7,9 +7,10 @@ pub mod placement;
 pub mod rng;
 pub mod search;
 pub mod server;
+pub mod spawn;
 pub mod structures;
 
-use biome::{BiomeOracle, CenterBiome};
+use biome::{BiomeOracle, CenterBiome, JavaVersion};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
 
@@ -26,7 +27,7 @@ pub const QUAD_HUT_CONDITION: QuadHutCondition = QuadHutCondition {
     max_afk_radius: 128.0,
 };
 
-/// Block-space geometry and optional center biome for a Java 1.21.4 hut search.
+/// Block-space geometry and optional center biome for a Java Overworld hut search.
 #[derive(Clone, Copy, Debug)]
 pub struct HutSearchRecipe {
     pub target: (f64, f64),
@@ -47,10 +48,7 @@ impl HutSearchRecipe {
     }
 
     fn accepts_center(&self, oracle: &BiomeOracle, x: f64, z: f64) -> bool {
-        match self.center_biome {
-            Some(biome) => oracle.matches_center_biome(x, z, biome),
-            None => true,
-        }
+        oracle.matches_biome_filter((x, z), self.center_biome)
     }
 }
 
@@ -163,6 +161,32 @@ pub fn find_confirmed_double_with_recipe(
     recipe: HutSearchRecipe,
     threads: Option<usize>,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    find_confirmed_double_for_java(start_seed, count, recipe, JavaVersion::default(), threads)
+}
+
+/// Searches with the selected Java Overworld profile.
+/// Parse the optional center biome for this profile with
+/// `CenterBiome::parse_for_java_version`.
+pub fn find_confirmed_double_for_java(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    threads: Option<usize>,
+) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    find_confirmed_double_with_target_biome(start_seed, count, recipe, version, None, threads)
+}
+
+/// Searches for doubles with an optional biome requirement at the floored target X/Z and Y=64.
+/// Parse the biome filters for the selected Java profile.
+pub fn find_confirmed_double_with_target_biome(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    target_biome: Option<CenterBiome>,
+    threads: Option<usize>,
+) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
     let condition = DoubleHutCondition {
         max_spawn_dist: recipe.target_radius,
         max_afk_radius: recipe.hut_radius,
@@ -172,12 +196,15 @@ pub fn find_confirmed_double_with_recipe(
         Some(workers) => scan_geometry_from_with_threads(start_seed, count, workers, evaluate),
         None => scan_geometry_from(start_seed, count, evaluate),
     };
-    let mut oracle = BiomeOracle::new();
+    let mut oracle = BiomeOracle::for_java_version(version);
     let confirmed = pass1
         .matches
         .iter()
         .filter_map(|first| {
             oracle.apply_seed(first.seed);
+            if !oracle.matches_biome_filter(recipe.target, target_biome) {
+                return None;
+            }
             condition.find_at(first.seed, recipe.target, |m| {
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
@@ -195,6 +222,32 @@ pub fn find_confirmed_quad_with_recipe(
     recipe: HutSearchRecipe,
     threads: Option<usize>,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    find_confirmed_quad_for_java(start_seed, count, recipe, JavaVersion::default(), threads)
+}
+
+/// Searches with the selected Java Overworld profile.
+/// Parse the optional center biome for this profile with
+/// `CenterBiome::parse_for_java_version`.
+pub fn find_confirmed_quad_for_java(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    threads: Option<usize>,
+) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    find_confirmed_quad_with_target_biome(start_seed, count, recipe, version, None, threads)
+}
+
+/// Searches for quads with an optional biome requirement at the floored target X/Z and Y=64.
+/// Parse the biome filters for the selected Java profile.
+pub fn find_confirmed_quad_with_target_biome(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    target_biome: Option<CenterBiome>,
+    threads: Option<usize>,
+) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
     let condition = QuadHutCondition {
         max_spawn_dist: recipe.target_radius,
         max_afk_radius: recipe.hut_radius,
@@ -204,12 +257,15 @@ pub fn find_confirmed_quad_with_recipe(
         Some(workers) => scan_geometry_from_with_threads(start_seed, count, workers, evaluate),
         None => scan_geometry_from(start_seed, count, evaluate),
     };
-    let mut oracle = BiomeOracle::new();
+    let mut oracle = BiomeOracle::for_java_version(version);
     let confirmed = pass1
         .matches
         .iter()
         .filter_map(|first| {
             oracle.apply_seed(first.seed);
+            if !oracle.matches_biome_filter(recipe.target, target_biome) {
+                return None;
+            }
             condition.find_at(first.seed, recipe.target, |m| {
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)

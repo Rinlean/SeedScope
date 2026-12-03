@@ -1,0 +1,94 @@
+# Java 1.21.1 swamp hut fixtures
+
+These checks use Mojang's [Java 1.21.1 server jar][server], SHA-1
+`59353fb40c36d304f2035d51e7d6e6baa98dc05c`, and the obfuscated names from
+its [official server mappings][mappings], SHA-1
+`03f8985492bda0afc0898465341eb0acef35f570`. Both artifacts are listed in
+Mojang's [release metadata][metadata].
+
+## Vanilla results
+
+The probe runs the vanilla structure-start stage on fresh Normal Overworld
+chunks with the built-in vanilla data pack, structures enabled, bonus chest
+disabled, and build height `[-64, 320)`. Vanilla reported linear spread,
+spacing 32 chunks, separation 8 chunks, and salt 14357620. The bundled
+`swamp_huts` structure set, `swamp_hut` structure, and `has_structure/swamp_hut`
+biome tag were byte-for-byte identical to the bundled 1.21.4 files.
+
+All eleven candidate chunks, their `WORLD_SURFACE_WG` biome sample coordinates
+and values, and their start outcomes matched the [Java 1.21.4 fixture
+rows](java-1.21.4.md#observed-structure-starts). Every present start serialized
+with `id:"minecraft:swamp_hut"`, the expected `ChunkX` and `ChunkZ`, and one
+`minecraft:tesh` child. The rejected candidate for seed `2120` in region
+(-1, 0) sampled plains at (-504, 63, 40) and had no valid start.
+
+The four [cluster center biome samples](java-1.21.4.md#cluster-center-biomes)
+also matched, including seed `257` at (4000, 64, 3920) and seed `54382` at
+(-68, 64, 380), both `minecraft:swamp`. Separately, at seed `257` and block
+(-4320, 64, -11200), vanilla's block-biome lookup returned
+`minecraft:dark_forest` in 1.21.1 and `minecraft:pale_garden` in 1.21.4.
+Cubiomes identified the location for this comparison and both Mojang jars
+confirmed their own biome there. The point is a standalone biome sample.
+The structure checks cover starts before full chunk decoration.
+
+## Reproduce the vanilla checks
+
+Place the [official server jar][server] at `target/vanilla-1.21.1/server.jar`.
+Run from the repository root with Python 3 and a Java 21 JDK on `PATH`.
+
+```powershell
+$fixtureDir = 'target/vanilla-1.21.1'
+$expectedSha1 = '59353fb40c36d304f2035d51e7d6e6baa98dc05c'
+if ((Get-FileHash "$fixtureDir/server.jar" -Algorithm SHA1).Hash -ne $expectedSha1) {
+    throw 'Unexpected Minecraft 1.21.1 server checksum'
+}
+
+@'
+import zipfile
+from pathlib import Path
+
+root = Path('target/vanilla-1.21.1')
+with zipfile.ZipFile(root / 'server.jar') as bundle:
+    for name in bundle.namelist():
+        if name.endswith('.jar'):
+            bundle.extract(name, root)
+with zipfile.ZipFile(root / 'META-INF/versions/1.21.1/server-1.21.1.jar') as server:
+    for name in server.namelist():
+        if not name.startswith('META-INF/'):
+            server.extract(name, root / 'classes')
+'@ | python -
+if ($LASTEXITCODE -ne 0) { throw 'Could not extract the server classes' }
+
+Push-Location $fixtureDir
+try {
+    $jars = (Get-ChildItem META-INF/libraries -Recurse -Filter '*.jar').FullName
+    $classpath = (@('.', 'classes') + $jars) -join [IO.Path]::PathSeparator
+    javac -proc:none -cp $classpath -d . ../../tests/known_seeds/VanillaHutStarts1211.java
+    if ($LASTEXITCODE -ne 0) { throw 'Could not compile the vanilla fixture probe' }
+
+    $fixtures = @(
+        @('2120', '-1', '-1', '0', '-1', '-1', '0'),
+        @('54382', '-1', '0', '-1', '1', '0', '0', '0', '1'),
+        @('257', '7', '7', '8', '7'),
+        @('-9007199254754573', '-1', '-1', '0', '-1'),
+        @('--center-biomes', '257', '4000', '3920', '-4320', '-11200'),
+        @('--center-biomes', '24469', '448', '-80', '488', '24'),
+        @('--center-biomes', '54382', '-68', '380')
+    )
+    foreach ($fixture in $fixtures) {
+        java -cp $classpath VanillaHutStarts1211 @fixture
+        if ($LASTEXITCODE -ne 0) { throw 'Vanilla fixture probe failed' }
+    }
+} finally {
+    Pop-Location
+}
+```
+
+For the comparison, use the [Java 1.21.4 setup](java-1.21.4.md#reproduce-the-vanilla-checks)
+and run `java -cp $classpath VanillaHutStarts --center-biomes 257 -4320 -11200`
+inside that setup. The loose classes let the unsigned probes and Mojang's
+classes share the default Java package.
+
+[metadata]: https://piston-meta.mojang.com/v1/packages/ff28881989ffb510d0a02b605b0aeff6aebc314b/1.21.1.json
+[mappings]: https://piston-data.mojang.com/v1/objects/03f8985492bda0afc0898465341eb0acef35f570/server.txt
+[server]: https://piston-data.mojang.com/v1/objects/59353fb40c36d304f2035d51e7d6e6baa98dc05c/server.jar

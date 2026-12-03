@@ -23,17 +23,57 @@ extern "C" {
     #[cfg(target_arch = "wasm32")]
     fn oracle_new(mc: c_int) -> *mut c_void;
     #[cfg(not(target_arch = "wasm32"))]
-    fn oracle_new_java_1_21_4() -> *mut c_void;
+    fn oracle_new_java(patch: c_int) -> *mut c_void;
     fn oracle_apply_seed(handle: *mut c_void, seed: c_longlong);
+    #[cfg(not(target_arch = "wasm32"))]
+    fn oracle_estimate_spawn(handle: *const c_void, x: *mut c_int, z: *mut c_int);
     fn oracle_is_swamp_hut_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
     fn oracle_biome_at(handle: *const c_void, x: c_int, y: c_int, z: c_int) -> c_int;
     #[cfg(not(target_arch = "wasm32"))]
-    fn oracle_java_1_21_4_overworld_biome(name: *const c_char) -> c_int;
+    fn oracle_java_overworld_biome(name: *const c_char, patch: c_int) -> c_int;
     fn oracle_free(handle: *mut c_void);
 }
 
-/// A generating Java 1.21.4 Overworld biome. Parse a canonical unqualified
-/// name such as `swamp`, `forest`, or `pale_garden` on native targets.
+/// Verified native Java Overworld profiles. The default preserves existing searches.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JavaVersion {
+    V1_21_1,
+    #[default]
+    V1_21_4,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl JavaVersion {
+    fn patch(self) -> c_int {
+        match self {
+            Self::V1_21_1 => 1,
+            Self::V1_21_4 => 4,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl fmt::Display for JavaVersion {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "1.21.{}", self.patch())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FromStr for JavaVersion {
+    type Err = &'static str;
+
+    fn from_str(version: &str) -> Result<Self, Self::Err> {
+        match version {
+            "1.21.1" => Ok(Self::V1_21_1),
+            "1.21.4" => Ok(Self::V1_21_4),
+            _ => Err("expected Java 1.21.1 or 1.21.4"),
+        }
+    }
+}
+
+/// A generating Java Overworld biome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CenterBiome(c_int);
 
@@ -44,7 +84,7 @@ pub struct ParseCenterBiomeError;
 #[cfg(not(target_arch = "wasm32"))]
 impl fmt::Display for ParseCenterBiomeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("expected a Java 1.21.4 Overworld biome name")
+        formatter.write_str("expected an Overworld biome name for the selected Java version")
     }
 }
 
@@ -56,9 +96,19 @@ impl FromStr for CenterBiome {
     type Err = ParseCenterBiomeError;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::parse_for_java_version(name, JavaVersion::default())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CenterBiome {
+    pub fn parse_for_java_version(
+        name: &str,
+        version: JavaVersion,
+    ) -> Result<Self, ParseCenterBiomeError> {
         let name = CString::new(name).map_err(|_| ParseCenterBiomeError)?;
         // The C lookup reads the null-terminated name only during this call.
-        let id = unsafe { oracle_java_1_21_4_overworld_biome(name.as_ptr()) };
+        let id = unsafe { oracle_java_overworld_biome(name.as_ptr(), version.patch()) };
         (id >= 0).then_some(Self(id)).ok_or(ParseCenterBiomeError)
     }
 }
@@ -75,7 +125,12 @@ impl BiomeOracle {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn java_1_21_4() -> Self {
-        Self::from_handle(unsafe { oracle_new_java_1_21_4() })
+        Self::for_java_version(JavaVersion::V1_21_4)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn for_java_version(version: JavaVersion) -> Self {
+        Self::from_handle(unsafe { oracle_new_java(version.patch()) })
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -99,6 +154,14 @@ impl BiomeOracle {
         unsafe { oracle_apply_seed(self.handle, seed) };
     }
 
+    /// Returns Cubiomes' climate-based estimate for the applied seed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn estimate_spawn(&self) -> (i32, i32) {
+        let (mut x, mut z) = (0, 0);
+        unsafe { oracle_estimate_spawn(self.handle, &mut x, &mut z) };
+        (x, z)
+    }
+
     pub(crate) fn all_swamp(&self, coords: &[(f64, f64)]) -> bool {
         coords.iter().all(|&(x, z)| {
             let viable = unsafe { oracle_is_swamp_hut_viable(self.handle, x as i32, z as i32) };
@@ -106,9 +169,16 @@ impl BiomeOracle {
         })
     }
 
-    pub(crate) fn matches_center_biome(&self, x: f64, z: f64, biome: CenterBiome) -> bool {
+    pub(crate) fn matches_biome_filter(
+        &self,
+        (x, z): (f64, f64),
+        biome: Option<CenterBiome>,
+    ) -> bool {
         const SAMPLE_Y: c_int = 64;
-        // The seed has been applied and the center lies within the bounded search area.
+        let Some(biome) = biome else {
+            return true;
+        };
+        // The seed has been applied and the point lies within the bounded search area.
         let sampled =
             unsafe { oracle_biome_at(self.handle, x.floor() as i32, SAMPLE_Y, z.floor() as i32) };
         sampled == biome.0
@@ -127,10 +197,29 @@ impl Drop for BiomeOracle {
     }
 }
 
-// The Generator this handle points to is only ever touched from one
-// thread at a time in this codebase (search runs Pass 1 in parallel,
-// then biome-checks the small surviving set sequentially on one
-// BiomeOracle) — Send is safe under that usage, but this type is
-// intentionally NOT Sync, so sharing one instance across threads
-// without synchronization won't silently compile.
+// Each handle owns its Generator and may move between threads. The modern
+// Overworld path uses read-only shared tables and generator-local seed state.
+// BiomeOracle is not Sync, so concurrent checks use separate generators.
 unsafe impl Send for BiomeOracle {}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_profiles_match_the_version_specific_vanilla_biome() {
+        // Vanilla's Y=64 sample for seed 257 differs at this block.
+        for (version, name) in [
+            (JavaVersion::V1_21_1, "dark_forest"),
+            (JavaVersion::V1_21_4, "pale_garden"),
+        ] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+            oracle.apply_seed(257);
+            let expected = CenterBiome::parse_for_java_version(name, version).unwrap();
+            assert!(
+                oracle.matches_biome_filter((-4320.0, -11200.0), Some(expected)),
+                "{version}"
+            );
+        }
+    }
+}

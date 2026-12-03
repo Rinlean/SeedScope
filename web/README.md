@@ -1,6 +1,8 @@
 # Local web UI
 
-This folder contains the HTML, CSS, and JavaScript for the native-backed app. The browser uses the loopback Rust API to search seeds and exports completed results as CSV.
+This folder contains the HTML, CSS, and JavaScript for the native-backed app. The browser uses the loopback Rust API to run, pause, and continue seed searches. Confirmed matches can be inspected on a coordinate plot or exported as CSV as soon as they arrive.
+
+The release executable bundles these files at `/app/`. The user guide also describes serving them through Python when editing the UI.
 
 - [Start the API and web server](../docs/usage.md#local-web-app)
 - [Check the known seed and troubleshoot setup](../docs/usage.md#troubleshooting)

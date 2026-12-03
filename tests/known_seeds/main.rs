@@ -1,6 +1,6 @@
 //! Verifies output against seeds with known structure locations.
 //!
-//! See java-1.21.4.md for the vanilla structure-start evidence.
+//! See java-1.21.1.md and java-1.21.4.md for the vanilla structure-start evidence.
 
 mod recipe;
 
@@ -39,14 +39,14 @@ fn tighter_radius_rejects_seed_2120() {
     assert!(tight.evaluate(2120).is_none());
 }
 use mc_seed_finder::{
-    biome::BiomeOracle,
+    biome::{BiomeOracle, JavaVersion},
     placement::{chunk_to_block_center, get_structure_chunk},
     structures::SWAMP_HUT,
 };
 
 #[test]
-fn native_placement_and_viability_match_vanilla_1_21_4_starts() {
-    // Region, observed start chunk, and presence from java-1.21.4.md.
+fn native_placement_and_viability_match_both_vanilla_profiles() {
+    // Both vanilla releases produced identical candidates and start outcomes.
     let fixtures = [
         (2120, (-1, -1), (-13, -25), true),
         (2120, (0, -1), (0, -21), true),
@@ -60,19 +60,21 @@ fn native_placement_and_viability_match_vanilla_1_21_4_starts() {
         (-9_007_199_254_754_573, (-1, -1), (-9, -29), true),
         (-9_007_199_254_754_573, (0, -1), (5, -27), true),
     ];
-    let mut oracle = BiomeOracle::java_1_21_4();
-    for (seed, (rx, rz), chunk, present) in fixtures {
-        assert_eq!(
-            get_structure_chunk(seed, rx, rz, &SWAMP_HUT),
-            chunk,
-            "seed {seed}, region ({rx}, {rz})"
-        );
-        let center = chunk_to_block_center(chunk.0, chunk.1);
-        assert_eq!(
-            oracle.check_all_swamp(seed, &[center]),
-            present,
-            "seed {seed}, chunk {chunk:?}"
-        );
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        for (seed, (rx, rz), chunk, present) in fixtures {
+            assert_eq!(
+                get_structure_chunk(seed, rx, rz, &SWAMP_HUT),
+                chunk,
+                "seed {seed}, region ({rx}, {rz})"
+            );
+            let center = chunk_to_block_center(chunk.0, chunk.1);
+            assert_eq!(
+                oracle.check_all_swamp(seed, &[center]),
+                present,
+                "Java {version}, seed {seed}, chunk {chunk:?}"
+            );
+        }
     }
 }
 

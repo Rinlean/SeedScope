@@ -1,9 +1,14 @@
 //! Native hut searches advanced one bounded batch at a time by the caller.
 
 use crate::{
+    biome::{CenterBiome, JavaVersion},
     conditions::{DoubleHutMatch, QuadHutMatch},
-    find_confirmed_double_with_recipe, find_confirmed_quad_with_recipe,
+    find_confirmed_double_with_target_biome, find_confirmed_quad_with_target_biome,
     search::last_seed,
+    spawn::{
+        find_confirmed_double_near_spawn, find_confirmed_quad_near_spawn, EstimatedSpawnMatch,
+        EstimatedSpawnRecipe,
+    },
     HutSearchRecipe,
 };
 use std::fmt;
@@ -18,6 +23,7 @@ pub enum JobMode {
 pub enum JobError {
     InvalidSeedInterval,
     InvalidBatchSize,
+    InvalidEstimatedSpawnArea,
 }
 
 impl fmt::Display for JobError {
@@ -27,6 +33,7 @@ impl fmt::Display for JobError {
                 "seed count must be positive and the last seed must fit in i64"
             }
             Self::InvalidBatchSize => "batch size must be positive",
+            Self::InvalidEstimatedSpawnArea => "estimated-spawn search area is out of bounds",
         })
     }
 }
@@ -51,6 +58,17 @@ impl JobProgress {
 pub enum JobMatches {
     Double(Vec<DoubleHutMatch>),
     Quad(Vec<QuadHutMatch>),
+    SpawnDouble(Vec<EstimatedSpawnMatch<DoubleHutMatch>>),
+    SpawnQuad(Vec<EstimatedSpawnMatch<QuadHutMatch>>),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum JobRecipe {
+    Fixed {
+        recipe: HutSearchRecipe,
+        target_biome: Option<CenterBiome>,
+    },
+    EstimatedSpawn(EstimatedSpawnRecipe),
 }
 
 #[derive(Debug)]
@@ -65,7 +83,8 @@ pub struct JobBatch {
 /// this object between calls and resume with the next call to `run_next_batch`.
 #[derive(Debug)]
 pub struct SearchJob {
-    recipe: HutSearchRecipe,
+    recipe: JobRecipe,
+    version: JavaVersion,
     mode: JobMode,
     batch_size: i64,
     progress: JobProgress,
@@ -79,12 +98,59 @@ impl SearchJob {
         recipe: HutSearchRecipe,
         mode: JobMode,
     ) -> Result<Self, JobError> {
+        Self::new_for_java(
+            start_seed,
+            count,
+            batch_size,
+            recipe,
+            mode,
+            JavaVersion::default(),
+        )
+    }
+
+    /// Keeps an explicit Java profile for every batch. Parse the optional
+    /// center biome with `CenterBiome::parse_for_java_version` for this profile.
+    pub fn new_for_java(
+        start_seed: i64,
+        count: i64,
+        batch_size: i64,
+        recipe: HutSearchRecipe,
+        mode: JobMode,
+        version: JavaVersion,
+    ) -> Result<Self, JobError> {
+        Self::new_with_recipe(
+            start_seed,
+            count,
+            batch_size,
+            JobRecipe::Fixed {
+                recipe,
+                target_biome: None,
+            },
+            mode,
+            version,
+        )
+    }
+
+    pub(crate) fn new_with_recipe(
+        start_seed: i64,
+        count: i64,
+        batch_size: i64,
+        recipe: JobRecipe,
+        mode: JobMode,
+        version: JavaVersion,
+    ) -> Result<Self, JobError> {
         last_seed(start_seed, count).ok_or(JobError::InvalidSeedInterval)?;
         if batch_size <= 0 {
             return Err(JobError::InvalidBatchSize);
         }
+        if let JobRecipe::EstimatedSpawn(recipe) = recipe {
+            if !recipe.is_supported() {
+                return Err(JobError::InvalidEstimatedSpawnArea);
+            }
+        }
         Ok(Self {
             recipe,
+            version,
             mode,
             batch_size,
             progress: JobProgress {
@@ -106,16 +172,60 @@ impl SearchJob {
         let count = self
             .batch_size
             .min(self.progress.total - self.progress.scanned);
-        let matches = match self.mode {
-            JobMode::Double => {
-                let (_, hits) =
-                    find_confirmed_double_with_recipe(start_seed, count, self.recipe, threads);
+        let matches = match (self.mode, self.recipe) {
+            (
+                JobMode::Double,
+                JobRecipe::Fixed {
+                    recipe,
+                    target_biome,
+                },
+            ) => {
+                let (_, hits) = find_confirmed_double_with_target_biome(
+                    start_seed,
+                    count,
+                    recipe,
+                    self.version,
+                    target_biome,
+                    threads,
+                );
                 JobMatches::Double(hits)
             }
-            JobMode::Quad => {
-                let (_, hits) =
-                    find_confirmed_quad_with_recipe(start_seed, count, self.recipe, threads);
+            (
+                JobMode::Quad,
+                JobRecipe::Fixed {
+                    recipe,
+                    target_biome,
+                },
+            ) => {
+                let (_, hits) = find_confirmed_quad_with_target_biome(
+                    start_seed,
+                    count,
+                    recipe,
+                    self.version,
+                    target_biome,
+                    threads,
+                );
                 JobMatches::Quad(hits)
+            }
+            (JobMode::Double, JobRecipe::EstimatedSpawn(recipe)) => {
+                let (_, hits) = find_confirmed_double_near_spawn(
+                    start_seed,
+                    count,
+                    recipe,
+                    self.version,
+                    threads,
+                );
+                JobMatches::SpawnDouble(hits)
+            }
+            (JobMode::Quad, JobRecipe::EstimatedSpawn(recipe)) => {
+                let (_, hits) = find_confirmed_quad_near_spawn(
+                    start_seed,
+                    count,
+                    recipe,
+                    self.version,
+                    threads,
+                );
+                JobMatches::SpawnQuad(hits)
             }
         };
 
@@ -135,6 +245,7 @@ impl SearchJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::find_confirmed_double_with_recipe;
 
     #[test]
     fn resumed_double_batches_match_uninterrupted_search() {
@@ -171,7 +282,7 @@ mod tests {
             .into_iter()
             .flat_map(|batch| match batch.matches {
                 JobMatches::Double(hits) => hits,
-                JobMatches::Quad(_) => panic!("expected double matches"),
+                _ => panic!("expected fixed double matches"),
             })
             .map(coordinates)
             .collect();
