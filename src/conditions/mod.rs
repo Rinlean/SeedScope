@@ -6,6 +6,45 @@ use std::ops::RangeInclusive;
 
 type Point = (f64, f64);
 
+/// The coordinate system used for a custom Overworld search target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CoordinateDimension {
+    #[default]
+    Overworld,
+    Nether,
+}
+
+impl CoordinateDimension {
+    /// Converts input X/Z to Overworld blocks before validating the search area.
+    pub fn project_to_overworld(self, (x, z): (f64, f64)) -> (f64, f64) {
+        match self {
+            Self::Overworld => (x, z),
+            Self::Nether => (x * 8.0, z * 8.0),
+        }
+    }
+}
+
+impl std::str::FromStr for CoordinateDimension {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "overworld" => Ok(Self::Overworld),
+            "nether" => Ok(Self::Nether),
+            _ => Err("expected overworld or nether coordinates"),
+        }
+    }
+}
+
+impl std::fmt::Display for CoordinateDimension {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Overworld => "overworld",
+            Self::Nether => "nether",
+        })
+    }
+}
+
 struct SearchArea {
     x: RangeInclusive<i32>,
     z: RangeInclusive<i32>,
@@ -193,10 +232,21 @@ impl QuadHutCondition {
         mut accepts: impl FnMut(&QuadHutMatch) -> bool,
     ) -> Option<QuadHutMatch> {
         let area = SearchArea::new(target, self.max_spawn_dist, self.max_afk_radius)?;
+        let first_z = *area.z.start();
+        let end_z = *area.z.end();
+        if first_z == end_z {
+            return None;
+        }
         for x in *area.x.start()..*area.x.end() {
-            for z in *area.z.start()..*area.z.end() {
-                let huts = [(x, z), (x, z + 1), (x + 1, z), (x + 1, z + 1)]
-                    .map(|(rx, rz)| hut_center(seed, rx, rz));
+            let mut near = [
+                hut_center(seed, x, first_z),
+                hut_center(seed, x + 1, first_z),
+            ];
+            for z in first_z..end_z {
+                let far = [hut_center(seed, x, z + 1), hut_center(seed, x + 1, z + 1)];
+                // The next square in Z starts with the same two hut placements.
+                let huts = [near[0], far[0], near[1], far[1]];
+                near = far;
                 let center = centroid(&huts);
                 if area.contains_cluster(center, &huts) {
                     let candidate = QuadHutMatch {
@@ -212,5 +262,45 @@ impl QuadHutCondition {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quad_candidates_keep_coordinates_and_order_across_region_windows() {
+        let target = (-590.5, 308.25);
+        let condition = QuadHutCondition {
+            max_spawn_dist: 980.0,
+            max_afk_radius: 360.0,
+        };
+        let area =
+            SearchArea::new(target, condition.max_spawn_dist, condition.max_afk_radius).unwrap();
+        let mut compared_multiple_clusters = false;
+        for seed in [i64::MIN, -54382, -1, 0, 2120, 54382, i64::MAX] {
+            let mut expected = Vec::new();
+            for x in *area.x.start()..*area.x.end() {
+                for z in *area.z.start()..*area.z.end() {
+                    let huts = [(x, z), (x, z + 1), (x + 1, z), (x + 1, z + 1)]
+                        .map(|(rx, rz)| hut_center(seed, rx, rz));
+                    let center = centroid(&huts);
+                    if area.contains_cluster(center, &huts) {
+                        expected.push((center, huts));
+                    }
+                }
+            }
+            let mut actual = Vec::new();
+            assert!(condition
+                .find_at(seed, target, |candidate| {
+                    actual.push(((candidate.afk_x, candidate.afk_z), candidate.huts));
+                    false
+                })
+                .is_none());
+            assert_eq!(actual, expected, "seed {seed}");
+            compared_multiple_clusters |= expected.len() > 1;
+        }
+        assert!(compared_multiple_clusters);
     }
 }

@@ -1,11 +1,13 @@
 mod cli;
 
 use clap::Parser;
-use cli::{Cli, Command, Mode};
+use cli::{Cli, Command, Mode, SearchRecipe};
 use mc_seed_finder::{
-    find_confirmed_double_with_recipe, find_confirmed_quad_with_recipe, search,
+    find_confirmed_double_with_target_biome, find_confirmed_quad_with_target_biome, search,
+    spawn::{find_confirmed_double_near_spawn, find_confirmed_quad_near_spawn},
     DOUBLE_HUT_CONDITION, QUAD_HUT_CONDITION,
 };
+use std::time::{Duration, Instant};
 
 fn main() {
     let cli = Cli::parse();
@@ -53,58 +55,151 @@ fn main() {
             start_seed,
             threads,
             mode,
+            java_version,
             area,
         } => {
             let last_seed = validate_interval(start_seed, count);
-            let recipe = area.recipe().unwrap_or_else(|error| {
+            let recipe = area.recipe(java_version).unwrap_or_else(|error| {
                 eprintln!("error: {error}");
                 std::process::exit(2);
             });
-            let center_requirement = if recipe.center_biome.is_some() {
-                " and match the required AFK center biome"
-            } else {
-                ""
+            let estimated_spawn = matches!(recipe, SearchRecipe::EstimatedSpawn(_));
+            let (center_biome, target_biome) = match &recipe {
+                SearchRecipe::Fixed {
+                    recipe,
+                    target_biome,
+                    ..
+                } => (recipe.center_biome, *target_biome),
+                SearchRecipe::EstimatedSpawn(recipe) => (recipe.center_biome, recipe.target_biome),
+            };
+            let biome_requirements = match (center_biome.is_some(), target_biome.is_some()) {
+                (true, true) => " and match the required Overworld target and AFK center biomes",
+                (true, false) => " and match the required AFK center biome",
+                (false, true) => " and match the required Overworld target biome",
+                (false, false) => "",
             };
             configure_threads(threads);
             println!("Threads: {} (Rayon)", rayon::current_num_threads());
-            println!(
-                "Pass 1: scanning seeds {start_seed}..={last_seed} for geometry-only {mode:?} hut clusters..."
-            );
-            let total_start = std::time::Instant::now();
-            match mode {
-                Mode::Double => {
-                    let (pass1, confirmed) =
-                        find_confirmed_double_with_recipe(start_seed, count, recipe, None);
-                    print_pass1_summary(pass1.matches.len(), pass1.seeds_scanned, pass1.elapsed);
-                    print_total_summary(total_start.elapsed(), pass1.elapsed, count);
-                    println!(
-                        "\n=== CONFIRMED (geometry + real biome check) ===\n{} of {} candidates are actual swamp at every hut{center_requirement}.",
+            println!("Minecraft Java Edition {java_version} Overworld");
+            if let SearchRecipe::Fixed {
+                recipe,
+                nether_target: Some((x, z)),
+                ..
+            } = &recipe
+            {
+                let (overworld_x, overworld_z) = recipe.target;
+                println!("Nether input: X: {x}, Z: {z}");
+                println!("Overworld search target: X: {overworld_x}, Z: {overworld_z}");
+                println!("Search radii are measured in Overworld blocks.");
+            }
+            if estimated_spawn {
+                println!("Estimated spawn uses Overworld climate and snaps to chunk centers. Actual world spawn also depends on terrain.");
+                println!("Pass 1: scanning seeds {start_seed}..={last_seed} for {mode:?} hut clusters with a widened origin-centered geometry prefilter...");
+            } else {
+                println!("Pass 1: scanning seeds {start_seed}..={last_seed} for geometry-only {mode:?} hut clusters...");
+            }
+            let total_start = Instant::now();
+            let print_summary = |candidates, matches, scanned, elapsed| {
+                print_pass1_summary(candidates, scanned, elapsed);
+                let pass2 = if estimated_spawn {
+                    "spawn estimation and biome validation"
+                } else {
+                    "biome validation"
+                };
+                print_total_summary(total_start.elapsed(), elapsed, count, pass2);
+                if estimated_spawn {
+                    println!("\n=== CONFIRMED (geometry + real biome check) ===\n{matches} of {candidates} prefiltered seeds qualify around their estimated spawn and have actual swamp at every hut{biome_requirements}.");
+                } else {
+                    println!("\n=== CONFIRMED (geometry + real biome check) ===\n{matches} of {candidates} candidates are actual swamp at every hut{biome_requirements}.");
+                }
+            };
+            match (mode, recipe) {
+                (Mode::Double, SearchRecipe::Fixed { recipe, .. }) => {
+                    let (pass1, confirmed) = find_confirmed_double_with_target_biome(
+                        start_seed,
+                        count,
+                        recipe,
+                        java_version,
+                        target_biome,
+                        None,
+                    );
+                    print_summary(
+                        pass1.matches.len(),
                         confirmed.len(),
-                        pass1.matches.len()
+                        pass1.seeds_scanned,
+                        pass1.elapsed,
                     );
                     for (i, m) in confirmed.iter().take(10).enumerate() {
-                        println!("\nMatch #{}: seed {}", i + 1, m.seed);
-                        println!("  AFK spot : X: {:.1}, Z: {:.1}", m.afk_x, m.afk_z);
-                        println!("  Hut 1    : X: {:.1}, Z: {:.1}", m.hut1.0, m.hut1.1);
-                        println!("  Hut 2    : X: {:.1}, Z: {:.1}", m.hut2.0, m.hut2.1);
+                        print_match(i, m.seed, None, (m.afk_x, m.afk_z), &m.hut_coords());
                     }
                 }
-                Mode::Quad => {
-                    let (pass1, confirmed) =
-                        find_confirmed_quad_with_recipe(start_seed, count, recipe, None);
-                    print_pass1_summary(pass1.matches.len(), pass1.seeds_scanned, pass1.elapsed);
-                    print_total_summary(total_start.elapsed(), pass1.elapsed, count);
-                    println!(
-                        "\n=== CONFIRMED (geometry + real biome check) ===\n{} of {} candidates are actual swamp at every hut{center_requirement}.",
+                (Mode::Quad, SearchRecipe::Fixed { recipe, .. }) => {
+                    let (pass1, confirmed) = find_confirmed_quad_with_target_biome(
+                        start_seed,
+                        count,
+                        recipe,
+                        java_version,
+                        target_biome,
+                        None,
+                    );
+                    print_summary(
+                        pass1.matches.len(),
                         confirmed.len(),
-                        pass1.matches.len()
+                        pass1.seeds_scanned,
+                        pass1.elapsed,
                     );
                     for (i, m) in confirmed.iter().take(10).enumerate() {
-                        println!("\nMatch #{}: seed {}", i + 1, m.seed);
-                        println!("  AFK spot : X: {:.1}, Z: {:.1}", m.afk_x, m.afk_z);
-                        for (j, (x, z)) in m.huts.iter().enumerate() {
-                            println!("  Hut {}    : X: {:.1}, Z: {:.1}", j + 1, x, z);
-                        }
+                        print_match(i, m.seed, None, (m.afk_x, m.afk_z), &m.huts);
+                    }
+                }
+                (Mode::Double, SearchRecipe::EstimatedSpawn(recipe)) => {
+                    let (pass1, confirmed) = find_confirmed_double_near_spawn(
+                        start_seed,
+                        count,
+                        recipe,
+                        java_version,
+                        None,
+                    );
+                    print_summary(
+                        pass1.matches.len(),
+                        confirmed.len(),
+                        pass1.seeds_scanned,
+                        pass1.elapsed,
+                    );
+                    for (i, m) in confirmed.iter().take(10).enumerate() {
+                        let hit = &m.hit;
+                        print_match(
+                            i,
+                            hit.seed,
+                            Some(m.target),
+                            (hit.afk_x, hit.afk_z),
+                            &hit.hut_coords(),
+                        );
+                    }
+                }
+                (Mode::Quad, SearchRecipe::EstimatedSpawn(recipe)) => {
+                    let (pass1, confirmed) = find_confirmed_quad_near_spawn(
+                        start_seed,
+                        count,
+                        recipe,
+                        java_version,
+                        None,
+                    );
+                    print_summary(
+                        pass1.matches.len(),
+                        confirmed.len(),
+                        pass1.seeds_scanned,
+                        pass1.elapsed,
+                    );
+                    for (i, m) in confirmed.iter().take(10).enumerate() {
+                        let hit = &m.hit;
+                        print_match(
+                            i,
+                            hit.seed,
+                            Some(m.target),
+                            (hit.afk_x, hit.afk_z),
+                            &hit.huts,
+                        );
                     }
                 }
             }
@@ -119,7 +214,24 @@ fn main() {
     }
 }
 
-fn print_pass1_summary(match_count: usize, seeds_scanned: i64, elapsed: std::time::Duration) {
+fn print_match(
+    index: usize,
+    seed: i64,
+    estimated_spawn: Option<(i32, i32)>,
+    (afk_x, afk_z): (f64, f64),
+    huts: &[(f64, f64)],
+) {
+    println!("\nMatch #{}: seed {seed}", index + 1);
+    if let Some((x, z)) = estimated_spawn {
+        println!("  Estimated spawn: X: {x}, Z: {z}");
+    }
+    println!("  AFK spot : X: {afk_x:.1}, Z: {afk_z:.1}");
+    for (i, (x, z)) in huts.iter().enumerate() {
+        println!("  Hut {}    : X: {x:.1}, Z: {z:.1}", i + 1);
+    }
+}
+
+fn print_pass1_summary(match_count: usize, seeds_scanned: i64, elapsed: Duration) {
     println!(
         "Pass 1 done in {:.2?}: {} geometric candidates ({:.0} seeds/sec)",
         elapsed,
@@ -128,9 +240,9 @@ fn print_pass1_summary(match_count: usize, seeds_scanned: i64, elapsed: std::tim
     );
 }
 
-fn print_total_summary(total: std::time::Duration, pass1: std::time::Duration, seeds_scanned: i64) {
+fn print_total_summary(total: Duration, pass1: Duration, seeds_scanned: i64, pass2_label: &str) {
     let pass2 = total.saturating_sub(pass1);
-    println!("Pass 2 biome validation: {:.2?}", pass2);
+    println!("Pass 2 {pass2_label}: {:.2?}", pass2);
     println!(
         "Total end-to-end: {:.2?} ({:.0} seeds/sec)",
         total,

@@ -5,10 +5,12 @@ import java.util.Arrays;
 class VanillaHutStarts {
     public static void main(String[] args) throws Exception {
         boolean sampleCenters = args.length > 0 && args[0].equals("--center-biomes");
-        String[] fixtureArgs = sampleCenters ? Arrays.copyOfRange(args, 1, args.length) : args;
-        if (fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
+        boolean climateSpawn = args.length > 0 && args[0].equals("--spawn-climate");
+        String[] fixtureArgs = sampleCenters || climateSpawn ? Arrays.copyOfRange(args, 1, args.length) : args;
+        if (climateSpawn ? fixtureArgs.length != 1 : fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
             throw new IllegalArgumentException("Usage: VanillaHutStarts SEED REGION_X REGION_Z ..."
-                + " or VanillaHutStarts --center-biomes SEED BLOCK_X BLOCK_Z ...");
+                + " or VanillaHutStarts --center-biomes SEED BLOCK_X BLOCK_Z ..."
+                + " or VanillaHutStarts --spawn-climate SEED");
         }
         long seed = Long.parseLong(fixtureArgs[0]);
         // Mojang's 1.21.4 mappings name these SharedConstants and Bootstrap.
@@ -24,7 +26,7 @@ class VanillaHutStarts {
             },
             (resources, reloadables, registries, dimensions) -> {
                 try (resources) {
-                    inspect(seed, fixtureArgs, resources, registries.a(), dimensions, sampleCenters);
+                    inspect(seed, fixtureArgs, resources, registries.a(), dimensions, sampleCenters, climateSpawn);
                     return null;
                 } catch (Exception error) {
                     throw new RuntimeException(error);
@@ -33,11 +35,19 @@ class VanillaHutStarts {
     }
 
     static void inspect(long seed, String[] args, auf resources, kf registry, edo dimensions,
-            boolean sampleCenters) throws Exception {
+            boolean sampleCenters, boolean climateSpawn) throws Exception {
         var stem = dimensions.a(eau.b).orElseThrow();
         var generator = dimensions.a();
         var height = dgl.e(stem.a().a().n(), stem.a().a().o());
         var noise = edh.a(registry, ecy.c, seed);
+        if (climateSpawn) {
+            // Climate.Sampler.findSpawnPosition returns the pre-terrain estimate.
+            var point = noise.b().a();
+            System.out.printf("seed=%d climate=(%d,%d) chunkCenter=(%d,%d)%n",
+                seed, point.u(), point.w(),
+                Math.floorDiv(point.u(), 16) * 16 + 8, Math.floorDiv(point.w(), 16) * 16 + 8);
+            return;
+        }
         if (sampleCenters) {
             inspectCenterBiomes(seed, args, generator, noise);
             return;

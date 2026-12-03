@@ -21,10 +21,6 @@ void *oracle_new(int mc) {
     return (void *)g;
 }
 
-void *oracle_new_java_1_21_4(void) {
-    return oracle_new(MC_1_21_WD);
-}
-
 void oracle_apply_seed(void *handle, long long seed) {
     applySeed((Generator *)handle, DIM_OVERWORLD, (unsigned long long)seed);
 }
@@ -39,10 +35,31 @@ int oracle_biome_at(const void *handle, int x, int y, int z) {
 }
 
 #ifndef __wasm32__
-int oracle_java_1_21_4_overworld_biome(const char *name) {
+static int java_profile(int patch) {
+    switch (patch) {
+        case 1: return MC_1_21_1;
+        case 4: return MC_1_21_WD;
+        default: return 0;
+    }
+}
+
+void *oracle_new_java(int patch) {
+    int mc = java_profile(patch);
+    return mc ? oracle_new(mc) : NULL;
+}
+
+void oracle_estimate_spawn(const void *handle, int *x, int *z) {
+    Pos spawn = estimateSpawn((const Generator *)handle, NULL);
+    *x = spawn.x;
+    *z = spawn.z;
+}
+
+int oracle_java_overworld_biome(const char *name, int patch) {
+    int mc = java_profile(patch);
+    if (!mc) return none;
     for (int id = ocean; id <= pale_garden; ++id) {
-        if (!isOverworld(MC_1_21_WD, id)) continue;
-        const char *canonical = biome2str(MC_1_21_WD, id);
+        if (!isOverworld(mc, id)) continue;
+        const char *canonical = biome2str(mc, id);
         if (canonical && strcmp(canonical, name) == 0) return id;
     }
     return none;

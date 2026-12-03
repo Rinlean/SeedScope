@@ -1,7 +1,29 @@
 use mc_seed_finder::{
-    biome::{CenterBiome, ParseCenterBiomeError},
-    find_confirmed_double_with_recipe, find_confirmed_quad_with_recipe, HutSearchRecipe,
+    biome::{CenterBiome, JavaVersion, ParseCenterBiomeError},
+    find_confirmed_double_for_java, find_confirmed_double_with_recipe,
+    find_confirmed_quad_for_java, find_confirmed_quad_with_recipe, HutSearchRecipe,
 };
+
+#[test]
+fn quad_center_radius_includes_match_outside_vendor_farm_filter() {
+    // Cubiomes rejects the farm enclosure at 131.427 blocks.
+    // SeedScope's horizontal hut centers are all within 128 blocks.
+    let seed = 26_298_249_187_672_994;
+    let (_, hits) = find_confirmed_quad_with_recipe(seed, 1, HutSearchRecipe::default(), Some(1));
+    let [hit] = hits.as_slice() else {
+        panic!("expected one confirmed quad");
+    };
+    assert_eq!((hit.afk_x, hit.afk_z), (-68.0, -56.0));
+    assert_eq!(
+        hit.huts,
+        [
+            (-152.0, -152.0),
+            (-152.0, 40.0),
+            (8.0, -136.0),
+            (24.0, 24.0),
+        ]
+    );
+}
 
 #[test]
 fn off_origin_double_filters_the_center_biome() {
@@ -33,14 +55,16 @@ fn forest_center_selects_a_later_viable_double() {
         center_biome: Some("forest".parse().unwrap()),
         ..HutSearchRecipe::default()
     };
-    let (geometry, confirmed) = find_confirmed_double_with_recipe(24469, 1, recipe, None);
-    assert_eq!(
-        geometry.matches[0].hut_coords(),
-        [(376.0, 8.0), (520.0, -168.0)]
-    );
-    assert_eq!(confirmed.len(), 1);
-    assert_eq!(confirmed[0].hut_coords(), [(376.0, 8.0), (600.0, 40.0)]);
-    assert_eq!((confirmed[0].afk_x, confirmed[0].afk_z), (488.0, 24.0));
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let (geometry, confirmed) = find_confirmed_double_for_java(24469, 1, recipe, version, None);
+        assert_eq!(
+            geometry.matches[0].hut_coords(),
+            [(376.0, 8.0), (520.0, -168.0)]
+        );
+        assert_eq!(confirmed.len(), 1);
+        assert_eq!(confirmed[0].hut_coords(), [(376.0, 8.0), (600.0, 40.0)]);
+        assert_eq!((confirmed[0].afk_x, confirmed[0].afk_z), (488.0, 24.0));
+    }
 }
 
 #[test]
@@ -51,26 +75,28 @@ fn quad_filters_the_centroid_biome() {
         hut_radius: 256.0,
         center_biome: Some("swamp".parse().unwrap()),
     };
-    let (_, confirmed) = find_confirmed_quad_with_recipe(54382, 1, recipe, None);
-    assert_eq!(confirmed.len(), 1);
-    assert_eq!((confirmed[0].afk_x, confirmed[0].afk_z), (-68.0, 380.0));
-    assert_eq!(
-        confirmed[0].hut_coords(),
-        [
-            (-184.0, 168.0),
-            (-184.0, 584.0),
-            (72.0, 168.0),
-            (24.0, 600.0)
-        ]
-    );
-
     let forest = HutSearchRecipe {
         center_biome: Some("forest".parse().unwrap()),
         ..recipe
     };
-    let (geometry, confirmed) = find_confirmed_quad_with_recipe(54382, 1, forest, Some(1));
-    assert_eq!(geometry.matches.len(), 1);
-    assert!(confirmed.is_empty());
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let (_, confirmed) = find_confirmed_quad_for_java(54382, 1, recipe, version, None);
+        assert_eq!(confirmed.len(), 1);
+        assert_eq!((confirmed[0].afk_x, confirmed[0].afk_z), (-68.0, 380.0));
+        assert_eq!(
+            confirmed[0].hut_coords(),
+            [
+                (-184.0, 168.0),
+                (-184.0, 584.0),
+                (72.0, 168.0),
+                (24.0, 600.0)
+            ]
+        );
+        let (geometry, confirmed) =
+            find_confirmed_quad_for_java(54382, 1, forest, version, Some(1));
+        assert_eq!(geometry.matches.len(), 1);
+        assert!(confirmed.is_empty());
+    }
 }
 
 #[test]

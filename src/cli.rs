@@ -6,7 +6,10 @@
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mc_seed_finder::{
-    biome::CenterBiome, conditions::supports_search_area, HutSearchRecipe, DOUBLE_HUT_CONDITION,
+    biome::{CenterBiome, JavaVersion},
+    conditions::{supports_search_area, CoordinateDimension},
+    spawn::EstimatedSpawnRecipe,
+    HutSearchRecipe, DOUBLE_HUT_CONDITION,
 };
 
 /// Default number of seeds to scan when `count` is omitted.
@@ -59,9 +62,8 @@ pub enum Command {
     /// Pass-1 geometry scan, then a real biome check (via cubiomes) on the
     /// survivors. Prints confirmed matches with block coordinates.
     Search {
-        /// Number of seeds to scan, starting from 0. Fits comfortably up to
-        /// 1_000_000_000+.
-        #[arg(default_value_t = DEFAULT_COUNT)]
+        /// Number of seeds to scan. Defaults to 10,000 for estimated spawn.
+        #[arg(default_value_t = DEFAULT_COUNT, default_value_if("estimated_spawn", "true", "10000"))]
         count: i64,
 
         /// First seed in the scanned interval.
@@ -76,11 +78,15 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = Mode::Double)]
         mode: Mode,
 
+        /// Java Overworld profile (1.21.1 or 1.21.4).
+        #[arg(long, default_value_t = JavaVersion::default())]
+        java_version: JavaVersion,
+
         #[command(flatten)]
         area: SearchAreaArgs,
     },
 
-    /// Start the local HTTP API used by the web frontend.
+    /// Start the local web app and HTTP API.
     Serve {
         /// Port for the local API server.
         #[arg(long, default_value_t = 7878)]
@@ -93,6 +99,10 @@ pub enum Command {
 
 #[derive(Args, Debug)]
 pub struct SearchAreaArgs {
+    /// Target each seed's estimated Overworld spawn using climate data.
+    #[arg(long, conflicts_with_all = ["target_x", "target_z", "target_dimension"])]
+    estimated_spawn: bool,
+
     /// Target X block coordinate. Defaults to 0 with target Z omitted.
     #[arg(long, requires = "target_z", allow_negative_numbers = true)]
     target_x: Option<f64>,
@@ -101,38 +111,253 @@ pub struct SearchAreaArgs {
     #[arg(long, requires = "target_x", allow_negative_numbers = true)]
     target_z: Option<f64>,
 
-    /// Maximum horizontal AFK distance from the target.
+    /// Coordinate dimension for a custom target (overworld or nether).
+    /// Nether coordinates are multiplied by 8 for the Overworld search.
+    #[arg(long, requires_all = ["target_x", "target_z"])]
+    target_dimension: Option<CoordinateDimension>,
+
+    /// Maximum horizontal AFK distance from the target in Overworld blocks.
     #[arg(long, default_value_t = DOUBLE_HUT_CONDITION.max_spawn_dist)]
     spawn_radius: f64,
 
-    /// Maximum horizontal distance from the AFK spot to each hut.
+    /// Maximum horizontal distance from the AFK spot to each hut in Overworld blocks.
     #[arg(long, default_value_t = DOUBLE_HUT_CONDITION.max_afk_radius)]
     hut_radius: f64,
 
-    /// Canonical Java 1.21.4 Overworld biome name at the AFK spot, sampled at Y=64.
+    /// Canonical Overworld biome name at the AFK spot, sampled at Y=64.
     #[arg(long)]
-    center_biome: Option<CenterBiome>,
+    center_biome: Option<String>,
+
+    /// Canonical biome name at the evaluated Overworld target, sampled at Y=64.
+    /// Applies independently of --center-biome.
+    #[arg(long)]
+    target_biome: Option<String>,
+}
+
+pub enum SearchRecipe {
+    Fixed {
+        recipe: HutSearchRecipe,
+        nether_target: Option<(f64, f64)>,
+        target_biome: Option<CenterBiome>,
+    },
+    EstimatedSpawn(EstimatedSpawnRecipe),
 }
 
 impl SearchAreaArgs {
-    pub fn recipe(self) -> Result<HutSearchRecipe, &'static str> {
-        let target = (self.target_x.unwrap_or(0.0), self.target_z.unwrap_or(0.0));
-        if !supports_search_area(target, self.spawn_radius, self.hut_radius) {
-            return Err("search area must fit within signed 32-bit block coordinates and use positive radii");
-        }
+    pub fn recipe(self, version: JavaVersion) -> Result<SearchRecipe, &'static str> {
+        const INVALID_AREA: &str =
+            "search area must fit within signed 32-bit block coordinates and use positive radii";
 
-        Ok(HutSearchRecipe {
-            target,
+        let input_target = (self.target_x.unwrap_or(0.0), self.target_z.unwrap_or(0.0));
+        let dimension = self
+            .target_dimension
+            .unwrap_or(CoordinateDimension::Overworld);
+        let target = dimension.project_to_overworld(input_target);
+        let mut spawn_recipe = EstimatedSpawnRecipe {
             target_radius: self.spawn_radius,
             hut_radius: self.hut_radius,
-            center_biome: self.center_biome,
-        })
+            center_biome: None,
+            target_biome: None,
+        };
+        let supported = if self.estimated_spawn {
+            spawn_recipe.is_supported()
+        } else {
+            supports_search_area(target, self.spawn_radius, self.hut_radius)
+        };
+        if !supported {
+            return Err(INVALID_AREA);
+        }
+
+        let center_biome = self
+            .center_biome
+            .as_deref()
+            .map(|name| CenterBiome::parse_for_java_version(name, version))
+            .transpose()
+            .map_err(|_| "expected an Overworld biome name for the selected Java version")?;
+        let target_biome = self
+            .target_biome
+            .as_deref()
+            .map(|name| CenterBiome::parse_for_java_version(name, version))
+            .transpose()
+            .map_err(|_| {
+                "--target-biome requires an Overworld biome name for the selected Java version"
+            })?;
+        if self.estimated_spawn {
+            spawn_recipe.center_biome = center_biome;
+            spawn_recipe.target_biome = target_biome;
+            Ok(SearchRecipe::EstimatedSpawn(spawn_recipe))
+        } else {
+            Ok(SearchRecipe::Fixed {
+                recipe: HutSearchRecipe {
+                    target,
+                    target_radius: self.spawn_radius,
+                    hut_radius: self.hut_radius,
+                    center_biome,
+                },
+                nether_target: matches!(dimension, CoordinateDimension::Nether)
+                    .then_some(input_target),
+                target_biome,
+            })
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_biome_is_validated_for_the_selected_java_profile() {
+        let args = [
+            "mc-seed-finder",
+            "search",
+            "--estimated-spawn",
+            "--center-biome",
+            "forest",
+            "--target-biome",
+            "pale_garden",
+            "--java-version",
+        ];
+        for (version, valid) in [("1.21.1", false), ("1.21.4", true)] {
+            let cli = Cli::try_parse_from(args.into_iter().chain([version])).unwrap();
+            let Command::Search {
+                area, java_version, ..
+            } = cli.command
+            else {
+                panic!("expected Search");
+            };
+            match (area.recipe(java_version), valid) {
+                (Ok(SearchRecipe::EstimatedSpawn(recipe)), true) => {
+                    assert_eq!(recipe.center_biome, Some("forest".parse().unwrap()));
+                    assert_eq!(recipe.target_biome, Some("pale_garden".parse().unwrap()));
+                }
+                (Err(error), false) => assert!(error.starts_with("--target-biome")),
+                _ => panic!("unexpected recipe for Java {version}"),
+            }
+        }
+    }
+
+    #[test]
+    fn projects_nether_targets_before_search_validation() {
+        for (x, z, expected) in [
+            ("500", "490", Some((4000.0, 3920.0))),
+            ("-500.125", "0.25", Some((-4001.0, 2.0))),
+            ("268435456", "0", None),
+            ("NaN", "0", None),
+        ] {
+            let cli = Cli::try_parse_from([
+                "mc-seed-finder",
+                "search",
+                "--target-dimension",
+                "nether",
+                "--target-x",
+                x,
+                "--target-z",
+                z,
+                "--spawn-radius",
+                "16",
+            ])
+            .unwrap();
+            let Command::Search {
+                area, java_version, ..
+            } = cli.command
+            else {
+                panic!("expected Search");
+            };
+            assert_eq!(
+                area.recipe(java_version).ok().map(|recipe| match recipe {
+                    SearchRecipe::Fixed {
+                        recipe,
+                        nether_target,
+                        ..
+                    } => {
+                        assert_eq!(
+                            nether_target,
+                            Some((x.parse().unwrap(), z.parse().unwrap()))
+                        );
+                        recipe.target
+                    }
+                    SearchRecipe::EstimatedSpawn(_) => panic!("expected fixed search target"),
+                }),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn dimension_requires_coordinates_and_conflicts_with_estimated_spawn() {
+        let args = ["mc-seed-finder", "search", "--target-dimension", "nether"];
+        for coordinate in ["--target-x", "--target-z"] {
+            let error = Cli::try_parse_from(args.into_iter().chain([coordinate, "0"])).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument
+            );
+        }
+        let error = Cli::try_parse_from(args.into_iter().chain(["--estimated-spawn"])).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn estimated_spawn_search_uses_a_smaller_default_count() {
+        for (args, expected_count) in [
+            (vec!["--estimated-spawn"], 10_000),
+            (vec!["--estimated-spawn", "42"], 42),
+        ] {
+            let cli =
+                Cli::try_parse_from(["mc-seed-finder", "search"].into_iter().chain(args)).unwrap();
+            let Command::Search {
+                count,
+                area,
+                java_version,
+                ..
+            } = cli.command
+            else {
+                panic!("expected Search");
+            };
+            assert_eq!(count, expected_count);
+            let SearchRecipe::EstimatedSpawn(recipe) = area.recipe(java_version).unwrap() else {
+                panic!("expected estimated-spawn search target");
+            };
+            assert_eq!(recipe.target_radius, 512.0);
+            assert_eq!(recipe.hut_radius, 128.0);
+        }
+    }
+
+    #[test]
+    fn estimated_spawn_conflicts_with_either_fixed_coordinate() {
+        for coordinate in ["--target-x", "--target-z"] {
+            let error = Cli::try_parse_from([
+                "mc-seed-finder",
+                "search",
+                "--estimated-spawn",
+                coordinate,
+                "0",
+            ])
+            .unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+    }
+
+    #[test]
+    fn estimated_spawn_validates_the_recipe() {
+        for radius in ["0", "NaN", "2147483647"] {
+            let cli = Cli::parse_from([
+                "mc-seed-finder",
+                "search",
+                "--estimated-spawn",
+                "--spawn-radius",
+                radius,
+            ]);
+            let Command::Search {
+                area, java_version, ..
+            } = cli.command
+            else {
+                panic!("expected Search");
+            };
+            assert!(area.recipe(java_version).is_err());
+        }
+    }
 
     #[test]
     fn parses_custom_search_recipe() {
@@ -153,10 +378,20 @@ mod tests {
             "--center-biome",
             "swamp",
         ]);
-        let Command::Search { area, .. } = cli.command else {
+        let Command::Search {
+            area, java_version, ..
+        } = cli.command
+        else {
             panic!("expected Search");
         };
-        let recipe = area.recipe().unwrap();
+        let SearchRecipe::Fixed {
+            recipe,
+            nether_target: None,
+            ..
+        } = area.recipe(java_version).unwrap()
+        else {
+            panic!("expected fixed search target");
+        };
         assert_eq!(recipe.target, (-4000.0, 3920.0));
         assert_eq!(recipe.target_radius, 16.0);
         assert_eq!(recipe.hut_radius, 128.0);
@@ -172,13 +407,22 @@ mod tests {
                 start_seed,
                 threads,
                 mode,
+                java_version,
                 area,
             } => {
                 assert_eq!(count, DEFAULT_COUNT);
                 assert_eq!(start_seed, 0);
                 assert_eq!(threads, default_threads());
                 assert_eq!(mode, Mode::Double);
-                let recipe = area.recipe().unwrap();
+                assert_eq!(java_version, JavaVersion::V1_21_4);
+                let SearchRecipe::Fixed {
+                    recipe,
+                    nether_target: None,
+                    target_biome: None,
+                } = area.recipe(java_version).unwrap()
+                else {
+                    panic!("expected fixed search target");
+                };
                 assert_eq!(recipe.target, (0.0, 0.0));
                 assert_eq!(recipe.target_radius, 512.0);
                 assert_eq!(recipe.hut_radius, 128.0);

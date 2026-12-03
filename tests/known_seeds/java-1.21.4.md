@@ -77,6 +77,17 @@ Seed `24469` has two viable hut pairs in the default origin recipe. Its
 first pair is [(376, 8), (520, -168)]. A forest center condition skips that
 pair and selects [(376, 8), (600, 40)].
 
+## Target biome samples
+
+The block sampler also verified these independent target and center cases.
+
+| Seed | Block (X, Y, Z) | Role | Vanilla biome |
+| ---: | --- | --- | --- |
+| `24469` | (0, 64, 0) | Origin target | `minecraft:ocean` |
+| `2491` | (0, 64, 0) | Origin of the estimated-spawn prefilter | `minecraft:ocean` |
+| `2491` | (536, 64, 392) | Estimated-spawn target | `minecraft:birch_forest` |
+| `2491` | (784, 64, 432) | Candidate AFK point | `minecraft:swamp` |
+
 ## Reproduce the vanilla checks
 
 Download the [official server jar][server] to
@@ -121,6 +132,8 @@ try {
     java -cp $classpath VanillaHutStarts --center-biomes 257 4000 3920
     java -cp $classpath VanillaHutStarts --center-biomes 24469 448 -80 488 24
     java -cp $classpath VanillaHutStarts --center-biomes 54382 -68 380
+    java -cp $classpath VanillaHutStarts --center-biomes 24469 0 0
+    java -cp $classpath VanillaHutStarts --center-biomes 2491 0 0 536 392 784 432
 } finally {
     Pop-Location
 }

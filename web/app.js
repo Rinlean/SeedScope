@@ -1,6 +1,15 @@
+import { renderCoordinatePlot } from "./coordinate-plot.mjs";
+
 const $ = (id) => document.getElementById(id);
-const state = { results: [], running: false, resultMode: null, customTarget: false };
-const API_BASE = new URLSearchParams(window.location.search).get("api") || "http://127.0.0.1:7878";
+const targetButtons = { spawn: $("target-spawn"), origin: $("target-origin"), custom: $("target-custom") };
+const spawnEstimateNote = "The estimate uses the climate-selected chunk center. Actual spawn depends on terrain.";
+const biomeName = /^[a-z][a-z0-9_]*$/;
+const state = {
+  results: [], job: null, running: false, stopping: false, resultConfig: null,
+  targetKind: "origin", seedCountEdited: false, selectedButton: null,
+};
+const defaultApi = window.location.pathname === "/app/" ? window.location.origin : "http://127.0.0.1:7878";
+const API_BASE = new URLSearchParams(window.location.search).get("api") || defaultApi;
 
 function readConfig() {
   const rawStartSeed = $("start-seed").value.trim();
@@ -45,7 +54,7 @@ function readConfig() {
   }
 
   let target = null;
-  if (state.customTarget) {
+  if (state.targetKind === "custom") {
     const rawX = $("target-x").value.trim();
     const rawZ = $("target-z").value.trim();
     const x = Number(rawX);
@@ -53,29 +62,42 @@ function readConfig() {
     if (!rawX || !rawZ || !Number.isFinite(x) || !Number.isFinite(z)) {
       throw new Error("Enter finite X and Z coordinates for the custom target.");
     }
-    target = { x, z };
+    target = { x, z, dimension: $("target-dimension").value };
   }
 
+  const targetBiome = $("target-biome").value.trim();
+  if (targetBiome && !biomeName.test(targetBiome)) {
+    throw new Error("Enter a lowercase target biome name such as ocean or dark_forest.");
+  }
   const centerBiome = $("center-biome").value.trim();
-  if (centerBiome && !/^[a-z][a-z0-9_]*$/.test(centerBiome)) {
+  if (centerBiome && !biomeName.test(centerBiome)) {
     throw new Error("Enter a lowercase biome name such as swamp or dark_forest.");
   }
 
   return {
     mode,
+    version: $("version").value,
     startSeed: startSeed.toString(),
     count,
     spawnRadius,
     hutRadius,
     threads,
+    targetKind: state.targetKind,
     target,
+    targetBiome,
     centerBiome,
   };
 }
 
 function syncTargetLabel() {
+  const nether = state.targetKind === "custom" && $("target-dimension").value === "nether";
+  $("target-nether-hint").hidden = !nether;
   let label = "Origin (0, 0)";
-  if (state.customTarget) {
+  if (state.targetKind === "spawn") {
+    label = "Estimated spawn";
+  } else if (nether) {
+    label = "the projected Overworld target";
+  } else if (state.targetKind === "custom") {
     const x = $("target-x").value;
     const z = $("target-z").value;
     label = x && z ? `Custom (${x}, ${z})` : "the custom target";
@@ -83,26 +105,34 @@ function syncTargetLabel() {
   $("search-target-label").textContent = label;
 }
 
-function selectTarget(custom) {
-  state.customTarget = custom;
-  $("target-origin").classList.toggle("active", !custom);
-  $("target-origin").setAttribute("aria-pressed", String(!custom));
-  $("target-custom").classList.toggle("active", custom);
-  $("target-custom").setAttribute("aria-pressed", String(custom));
+function selectTarget(kind) {
+  state.targetKind = kind;
+  for (const [target, button] of Object.entries(targetButtons)) {
+    button.classList.toggle("active", target === kind);
+    button.setAttribute("aria-pressed", String(target === kind));
+  }
+  const custom = kind === "custom";
   $("target-coordinates").hidden = !custom;
+  $("target-dimension").disabled = !custom;
   $("target-x").disabled = !custom;
   $("target-z").disabled = !custom;
+  $("target-spawn-hint").hidden = kind !== "spawn";
+  if (!state.seedCountEdited) {
+    const count = $("seed-count");
+    count.value = kind === "spawn" ? "10000" : count.defaultValue;
+  }
   syncTargetLabel();
 }
 
 function syncConditionCount() {
-  $("overworld-count").textContent = $("center-biome").value.trim()
-    ? "2 required conditions"
-    : "1 required condition";
+  let count = 1;
+  if ($("target-biome").value.trim()) count += 1;
+  if ($("center-biome").value.trim()) count += 1;
+  $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
 }
 
 function syncModeLabel() {
-  const mode = state.resultMode ?? $("mode").value;
+  const mode = state.resultConfig?.mode ?? $("mode").value;
   $("mode-label").textContent = mode === "double" ? "Double hut" : "Quad hut";
 }
 
@@ -114,95 +144,305 @@ function setProgress(scanned, total, rate = null) {
   if (rate !== null) $("rate-label").textContent = `${Math.round(rate).toLocaleString()} seeds/sec`;
 }
 
-function renderResults() {
-  $("matches-label").textContent = state.results.length.toLocaleString();
-  $("result-count").textContent = state.results.length.toLocaleString();
-  $("export-results").disabled = state.results.length === 0;
-  $("empty-state").hidden = state.results.length !== 0;
-  $("results-table-wrap").hidden = state.results.length === 0;
+function appendResults(results) {
+  if (results.length === 0) return;
   const rows = document.createDocumentFragment();
-  for (const result of state.results) {
+  for (const [index, result] of results.entries()) {
     const row = document.createElement("tr");
     const huts = result.huts.map(([x, z]) => `(${x}, ${z})`).join(" · ");
     for (const value of [result.seed, result.afkX, result.afkZ, huts]) {
       row.insertCell().textContent = value;
     }
+    const resultIndex = state.results.length + index;
+    const inspect = document.createElement("button");
+    inspect.type = "button";
+    inspect.id = "inspect-seed-" + resultIndex;
+    inspect.dataset.resultIndex = resultIndex;
+    inspect.className = "inspect-result";
+    inspect.textContent = "Inspect";
+    inspect.setAttribute("aria-label", "Inspect seed " + result.seed);
+    inspect.setAttribute("aria-controls", "result-inspection");
+    inspect.setAttribute("aria-pressed", "false");
+    row.insertCell().append(inspect);
     rows.append(row);
   }
-  $("results-body").replaceChildren(rows);
+  $("results-body").append(rows);
+  for (const result of results) state.results.push(result);
+  updateResultCount();
+}
+
+function inspectResult(button) {
+  const result = state.results[Number(button.dataset.resultIndex)];
+  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome } = state.resultConfig;
+  state.selectedButton?.setAttribute("aria-pressed", "false");
+  state.selectedButton = button;
+  button.setAttribute("aria-pressed", "true");
+  $("inspection-seed").textContent = result.seed;
+  $("inspection-back").href = "#" + button.id;
+  $("copy-seed-status").textContent = "";
+  const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
+  const targetBiomeLabel = targetBiome ? ` · Target biome ${targetBiome} at Y=64` : "";
+  const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
+  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}`;
+  const estimatedSpawn = targetKind === "spawn";
+  const nether = target?.dimension === "nether";
+  const targetDetail = $("inspection-target");
+  targetDetail.hidden = !estimatedSpawn && !nether;
+  if (estimatedSpawn) {
+    targetDetail.textContent = `Evaluated target: Estimated spawn. ${spawnEstimateNote}`;
+  } else if (nether) {
+    targetDetail.textContent = `Nether input (X ${target.x}, Z ${target.z}). Evaluated Overworld target (X ${result.targetX}, Z ${result.targetZ}).`;
+  }
+  let targetCoordinates = target ? [target.x, target.z] : [0, 0];
+  if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
+  renderCoordinatePlot($("coordinate-plot"), {
+    target: targetCoordinates,
+    afk: [result.afkX, result.afkZ],
+    huts: result.huts,
+  });
+  $("inspection-empty").hidden = true;
+  $("inspection-details").hidden = false;
+  $("result-inspection-heading").focus();
+}
+
+async function copySelectedSeed() {
+  const button = state.selectedButton;
+  if (!button) return;
+  const { seed } = state.results[Number(button.dataset.resultIndex)];
+  let message = "Seed copied.";
+  try {
+    await navigator.clipboard.writeText(seed);
+  } catch {
+    message = "Clipboard unavailable. Select the seed text to copy it.";
+  }
+  if (state.selectedButton === button) $("copy-seed-status").textContent = message;
+}
+
+function updateResultCount() {
+  $("matches-label").textContent = state.results.length.toLocaleString();
+  $("result-count").textContent = state.results.length.toLocaleString();
+  $("export-results").disabled = state.results.length === 0;
+  $("empty-state").hidden = state.results.length !== 0;
+  $("results-table-wrap").hidden = state.results.length === 0;
+}
+
+function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
+  $("engine-notice").textContent = notice;
+  $("results-status").textContent = resultsStatus;
+  $("empty-title").textContent = emptyTitle;
+  $("empty-detail").textContent = emptyDetail;
+}
+
+function syncSearchButtons() {
+  const toggle = $("toggle-search");
+  const search = $("start-search");
+  const focused = document.activeElement;
+  search.disabled = state.running;
+  $("reset-search").disabled = state.running;
+  toggle.hidden = state.job === null;
+  toggle.setAttribute("aria-disabled", String(state.stopping));
+  toggle.textContent = state.stopping ? "Stopping…" : state.running ? "Stop" : "Continue";
+  if (state.running && focused === search) toggle.focus();
+  if (toggle.hidden && focused === toggle) search.focus();
+}
+
+function clearResults(config) {
+  const focus = document.activeElement;
+  const focusWasInResults = $("results-body").contains(focus) || $("inspection-details").contains(focus);
+  state.results = [];
+  state.resultConfig = config;
+  state.selectedButton = null;
+  $("results-body").replaceChildren();
+  $("coordinate-plot").replaceChildren();
+  $("inspection-details").hidden = true;
+  $("inspection-empty").hidden = false;
+  setProgress(0, 0);
+  $("rate-label").textContent = "Waiting to start";
+  updateResultCount();
+  syncModeLabel();
+  if (focusWasInResults) $(state.running ? "toggle-search" : "start-search").focus();
 }
 
 function reset() {
-  state.results = [];
-  state.resultMode = null;
-  setProgress(0, 0);
-  $("rate-label").textContent = "Waiting to start";
-  renderResults();
-  syncModeLabel();
-  $("engine-notice").textContent = "Ready. Searches use the selected target and conditions.";
-  $("start-search").disabled = false;
-  $("start-search").innerHTML = '<span aria-hidden="true">⌕</span> Search';
+  if (state.running) return;
+  state.job = null;
+  clearResults(null);
+  showSearchStatus(
+    "Ready. Searches use the selected target and conditions.",
+    "Confirmed matches from the current search",
+    "No seeds found yet",
+    "Matching seeds will appear as the local search engine reports them."
+  );
+  syncSearchButtons();
 }
 
-async function runSearch(event) {
+function startSearch(event) {
   event.preventDefault();
   if (state.running) return;
+  let config;
   try {
-    const config = readConfig();
-    syncModeLabel();
-    state.running = true;
-    $("start-search").disabled = true;
-    $("reset-search").disabled = true;
-    $("start-search").textContent = "Searching…";
-    setProgress(0, config.count);
-    $("engine-notice").textContent = `Scanning ${config.count.toLocaleString()} seeds with the Rust engine…`;
-    const params = new URLSearchParams({
-      mode: config.mode,
-      start_seed: config.startSeed,
-      count: config.count,
-      spawn_radius: config.spawnRadius,
-      hut_radius: config.hutRadius,
-      threads: config.threads,
-    });
-    if (config.target) {
-      params.set("target_x", config.target.x);
-      params.set("target_z", config.target.z);
-    }
-    if (config.centerBiome) params.set("center_biome", config.centerBiome);
-    const response = await fetch(`${API_BASE}/api/search?${params}`);
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "The local engine rejected this search.");
-    state.results = payload.results;
-    state.resultMode = config.mode;
-    syncModeLabel();
-    setProgress(payload.scanned, payload.requested, payload.elapsedSeconds ? payload.scanned / payload.elapsedSeconds : null);
-    renderResults();
-    $("engine-notice").textContent = `Search complete in ${payload.elapsedSeconds.toFixed(2)}s. ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} found.`;
+    config = readConfig();
   } catch (error) {
-    $("engine-notice").textContent = error instanceof TypeError
-      ? "Could not connect to the Rust engine. Start it with: cargo run -- serve"
+    $("engine-notice").textContent = error.message;
+    return;
+  }
+
+  const id = crypto.randomUUID().replaceAll("-", "");
+  const params = new URLSearchParams({
+    job: id,
+    mode: config.mode,
+    version: config.version,
+    start_seed: config.startSeed,
+    count: config.count,
+    spawn_radius: config.spawnRadius,
+    hut_radius: config.hutRadius,
+    threads: config.threads,
+  });
+  if (config.targetKind === "spawn") {
+    params.set("target", "estimated_spawn");
+  } else if (config.target) {
+    params.set("target_x", config.target.x);
+    params.set("target_z", config.target.z);
+    if (config.target.dimension === "nether") params.set("target_dimension", "nether");
+  }
+  if (config.targetBiome) params.set("target_biome", config.targetBiome);
+  if (config.centerBiome) params.set("center_biome", config.centerBiome);
+
+  const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
+  state.job = {
+    id, params, config, previousJob,
+    started: false, scanned: 0, elapsedSeconds: 0,
+  };
+  runSearch();
+}
+
+async function postJob(endpoint, params) {
+  const response = await fetch(`${API_BASE}/api/jobs/${endpoint}?${params}`, { method: "POST" });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    const error = new Error(payload.error || "The local engine rejected this request.");
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+async function runSearch() {
+  const job = state.job;
+  state.running = true;
+  syncSearchButtons();
+  try {
+    if (!job.started) {
+      $("engine-notice").textContent = "Starting search…";
+      await postJob("start", job.params);
+      job.started = true;
+      job.previousJob = null;
+      clearResults(job.config);
+    }
+    if (!state.stopping) {
+      showSearchStatus(
+        `Scanning ${job.config.count.toLocaleString()} seeds with the Rust engine…`,
+        "Search in progress",
+        "No matches so far",
+        "Matching seeds will appear as the local search engine reports them."
+      );
+    }
+    while (!state.stopping) {
+      const params = new URLSearchParams({ job: job.id, offset: job.scanned });
+      const batch = await postJob("batch", params);
+      appendResults(batch.results);
+      job.scanned = batch.scanned;
+      job.elapsedSeconds += batch.elapsedSeconds;
+      setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
+      if (batch.nextSeed === null) {
+        const matches = state.results.length;
+        state.job = null;
+        showSearchStatus(
+          `Search complete in ${job.elapsedSeconds.toFixed(2)}s. ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`,
+          "Search complete",
+          "No matches found",
+          "The full seed range was scanned without a confirmed match."
+        );
+        return;
+      }
+    }
+    showSearchStatus(
+      `Search paused after ${job.scanned.toLocaleString()} of ${job.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
+      "Search paused",
+      "No matches so far",
+      "Select Continue to scan the rest of the original seed range."
+    );
+  } catch (error) {
+    const rejected = error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+    const reason = error instanceof TypeError
+      ? "Could not connect to the local SeedScope server. Check that it is running."
       : error.message;
+    if (!job.started) {
+      if (rejected) state.job = job.previousJob;
+      const next = !rejected ? " Select Continue to retry."
+        : state.job ? " Select Continue to resume the previous search." : "";
+      $("engine-notice").textContent = reason + next;
+      return;
+    }
+    if (rejected) {
+      state.job = null;
+      const message = error.status === 409 ? "The local engine can no longer resume this search." : reason;
+      showSearchStatus(
+        `${message} Start a new search to try again.`,
+        "Search ended early",
+        "No confirmed matches",
+        "The search ended before the full seed range was scanned."
+      );
+    } else {
+      showSearchStatus(
+        `${reason} Select Continue to retry.`,
+        "Search interrupted",
+        "No matches so far",
+        "Select Continue to retry the search from the last confirmed progress."
+      );
+    }
   } finally {
-    $("start-search").disabled = false;
-    $("reset-search").disabled = false;
-    $("start-search").innerHTML = '<span aria-hidden="true">⌕</span> Search';
     state.running = false;
+    state.stopping = false;
+    syncSearchButtons();
+  }
+}
+
+function toggleSearch() {
+  if (!state.job || state.stopping) return;
+  if (state.running) {
+    state.stopping = true;
+    syncSearchButtons();
+    $("engine-notice").textContent = "Stopping after the current request finishes…";
+  } else {
+    runSearch();
   }
 }
 
 $("mode").addEventListener("change", syncModeLabel);
-$("target-origin").addEventListener("click", () => selectTarget(false));
-$("target-custom").addEventListener("click", () => selectTarget(true));
+for (const [kind, button] of Object.entries(targetButtons)) {
+  button.addEventListener("click", () => selectTarget(kind));
+}
+$("target-spawn-hint").textContent = `${spawnEstimateNote} Estimated spawn searches take longer.`;
+$("seed-count").addEventListener("input", () => { state.seedCountEdited = true; });
+$("target-dimension").addEventListener("change", syncTargetLabel);
 $("target-x").addEventListener("input", syncTargetLabel);
 $("target-z").addEventListener("input", syncTargetLabel);
+$("target-biome").addEventListener("input", syncConditionCount);
 $("center-biome").addEventListener("input", syncConditionCount);
-$("search-form").addEventListener("submit", runSearch);
+$("search-form").addEventListener("submit", startSearch);
+$("toggle-search").addEventListener("click", toggleSearch);
 $("reset-search").addEventListener("click", reset);
+$("results-body").addEventListener("click", (event) => {
+  const button = event.target.closest(".inspect-result");
+  if (button) inspectResult(button);
+});
+$("copy-seed").addEventListener("click", copySelectedSeed);
 $("export-results").addEventListener("click", () => {
   const csv = ["seed,afk_x,afk_z,huts", ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"`)].join("\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  link.download = `${state.resultMode}-hut-results.csv`;
+  link.download = `${state.resultConfig.mode}-hut-results.csv`;
   link.click();
   URL.revokeObjectURL(link.href);
 });

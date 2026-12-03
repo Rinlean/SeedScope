@@ -1,8 +1,7 @@
 //! Parallel loop over candidate seeds. Depends on `conditions`. Generic
 //! over the match type so both DoubleHutMatch and QuadHutMatch (or any
 //! future condition) reuse the same Pass-1 scan. Callers still own the
-//! biome-confirmation step since that's inherently sequential (one
-//! in-process cubiomes generator instance).
+//! biome-confirmation step.
 
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
@@ -82,11 +81,23 @@ where
     M: Send,
     F: Fn(i64) -> Option<M> + Sync + Send,
 {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads.max(1))
-        .build()
-        .expect("thread count must be valid");
-    pool.install(|| scan_geometry_from(start_seed, count, evaluate))
+    with_search_threads(Some(threads), || {
+        scan_geometry_from(start_seed, count, evaluate)
+    })
+}
+
+pub(crate) fn with_search_threads<T: Send>(
+    threads: Option<usize>,
+    search: impl FnOnce() -> T + Send,
+) -> T {
+    match threads {
+        Some(threads) => rayon::ThreadPoolBuilder::new()
+            .num_threads(threads.max(1))
+            .build()
+            .expect("thread count must be valid")
+            .install(search),
+        None => search(),
+    }
 }
 
 #[cfg(test)]

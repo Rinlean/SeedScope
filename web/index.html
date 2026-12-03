@@ -22,40 +22,54 @@
     </header>
 
     <main class="shell" id="finder">
-      <div class="page-intro"><div><p class="eyebrow">Minecraft seed finder</p><h1>Build a <em>seed search.</em></h1><p class="subtitle">Search around the origin or custom coordinates for biome-confirmed double or quad witch-hut clusters.</p></div><div class="intro-stat"><strong id="matches-label">0</strong><span>matches this run</span></div></div>
+      <div class="page-intro"><div><p class="eyebrow">Minecraft seed finder</p><h1>Build a <em>seed search.</em></h1><p class="subtitle">Find biome-confirmed double or quad witch-hut clusters near a selected target.</p></div><div class="intro-stat"><strong id="matches-label">0</strong><span>matches this run</span></div></div>
 
       <form class="finder card" id="search-form" novalidate>
         <div class="finder-top">
-          <label class="field"><span>Version <small>Fixed</small></span><select id="version" disabled><option>Java 1.21.4 (Cubiomes)</option></select></label>
+          <label class="field"><span>Version</span><select id="version"><option value="1.21.4">Java 1.21.4</option><option value="1.21.1">Java 1.21.1</option></select></label>
           <label class="field"><span>Preset <small>Unavailable</small></span><select id="preset" disabled><option value="custom">Presets unavailable</option></select></label>
           <label class="field thread-field"><span>Threads</span><select id="threads"><option value="1">1 thread</option><option value="2">2 threads</option><option value="4">4 threads</option><option value="8" selected>8 threads</option><option value="16">16 threads</option></select></label>
         </div>
         <div class="target-row" role="group" aria-labelledby="target-choice-label">
           <span class="target-label" id="target-choice-label">Target</span>
-          <button type="button" class="target" disabled title="True spawn estimation is not available yet"><span aria-hidden="true">◉</span> Spawn (unavailable)</button>
+          <button type="button" class="target" id="target-spawn" aria-pressed="false" aria-controls="target-spawn-hint" aria-describedby="target-spawn-hint"><span aria-hidden="true">◉</span> Estimated spawn</button>
           <button type="button" class="target active" id="target-origin" aria-pressed="true"><span aria-hidden="true">◉</span> Origin (0, 0)</button>
           <button type="button" class="target" id="target-custom" aria-pressed="false" aria-controls="target-coordinates"><span aria-hidden="true">⌖</span> Custom</button>
         </div>
+        <p class="condition-hint" id="target-spawn-hint" hidden></p>
         <div class="target-coordinates" id="target-coordinates" hidden>
+          <label class="field target-input-dimension">Coordinate dimension <select id="target-dimension" aria-describedby="target-nether-hint" disabled><option value="overworld">Overworld</option><option value="nether">Nether</option></select></label>
           <label class="field">Target X <input id="target-x" type="number" step="any" value="0" required disabled /></label>
           <label class="field">Target Z <input id="target-z" type="number" step="any" value="0" required disabled /></label>
+          <p class="condition-hint" id="target-nether-hint" hidden>Nether X and Z are multiplied by 8 to find the equivalent Overworld coordinates. The search, radii, and results use Overworld blocks.</p>
         </div>
-        <div class="dimension-tabs"><button type="button" class="dimension active" aria-current="true">♧ <span>Overworld<small id="overworld-count">1 required condition</small></span></button><button type="button" class="dimension" disabled title="The Nether is not available yet">♨ <span>The Nether<small>Unavailable</small></span></button></div>
+        <div class="dimension-tabs"><button type="button" class="dimension active" aria-current="true">♧ <span>Overworld<small id="overworld-count">1 required condition</small></span></button><button type="button" class="dimension" disabled title="Nether condition searches are unavailable">♨ <span>The Nether<small>Unavailable</small></span></button></div>
         <div class="condition-section">
           <div class="condition-heading"><strong>Target</strong><span>Conditions at the target</span></div>
-          <div id="target-conditions" class="condition-list"><p class="no-conditions" id="target-empty">Target-point conditions are unavailable in the current engine.</p></div>
-          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Biome</button><button type="button" class="add-condition" data-kind="Island" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Island</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button></div>
+          <div id="target-conditions" class="condition-list">
+            <label class="field biome-condition"><span>Target biome <small>Optional</small></span><input id="target-biome" type="text" placeholder="ocean" autocapitalize="none" spellcheck="false" aria-describedby="target-biome-hint" /></label>
+            <p class="condition-hint" id="target-biome-hint">Use a lowercase biome name. The engine samples the evaluated Overworld target at Y=64, including projected Nether coordinates or each seed’s estimated spawn.</p>
+          </div>
+          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Island" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Island</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button></div>
         </div>
         <div class="condition-section">
           <div class="condition-heading"><strong>Nearby</strong><span>Conditions around the target</span></div>
           <div id="nearby-conditions" class="condition-list">
             <div class="condition-line"><span class="grip" aria-hidden="true">⁙</span> Within <input id="spawn-radius" type="number" value="512" min="1" step="any" aria-label="Target radius in blocks" required /> <span>blocks of <span id="search-target-label">Origin (0, 0)</span>:</span> a cluster of <select id="mode" aria-label="Witch hut cluster size"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option></select> inside a flat radius of <input id="hut-radius" type="number" value="128" min="1" step="any" aria-label="Flat radius in blocks" required /> blocks <span class="condition-required">Required</span></div>
-            <label class="field center-biome"><span>AFK center biome <small>Optional</small></span><input id="center-biome" type="text" placeholder="swamp" autocapitalize="none" spellcheck="false" aria-describedby="center-biome-hint" /></label>
+            <label class="field biome-condition"><span>AFK center biome <small>Optional</small></span><input id="center-biome" type="text" placeholder="swamp" autocapitalize="none" spellcheck="false" aria-describedby="center-biome-hint" /></label>
             <p class="condition-hint" id="center-biome-hint">Use a lowercase biome name. The engine checks the AFK point at Y=64.</p>
           </div>
           <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biomes" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biomes</button><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Feature Cluster" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature Cluster</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
         </div>
-        <div class="finder-footer"><button type="button" class="button secondary" id="reset-search">↶ Clear</button><label class="seed-range">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label><label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /> seeds</label><button type="submit" class="button primary search-button" id="start-search"><span aria-hidden="true">⌕</span> Search</button></div>
+        <div class="finder-footer">
+          <button type="button" class="button secondary" id="reset-search">↶ Clear</button>
+          <label class="seed-range">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
+          <label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /> seeds</label>
+          <div class="search-actions">
+            <button type="button" class="button" id="toggle-search" hidden>Stop</button>
+            <button type="submit" class="button primary search-button" id="start-search"><span aria-hidden="true">⌕</span> Search</button>
+          </div>
+        </div>
         <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
       </form>
 
@@ -69,22 +83,23 @@
           <div class="tip"><span>☀</span><p>Use the target radius to limit how far the candidate AFK point can be from the target. The flat radius limits how far the huts can be from that point.</p></div>
         </aside>
 
-        <section class="map-panel card" aria-label="Seed map preview">
-          <div class="map-toolbar">
-            <div><span class="live-indicator"></span><strong>World preview</strong><span class="toolbar-muted">· placeholder only</span></div>
-            <div class="map-tools"><button type="button" aria-label="Zoom out" disabled title="Map preview is a placeholder">−</button><span>1:1</span><button type="button" aria-label="Zoom in" disabled title="Map preview is a placeholder">+</button></div>
+        <section class="inspection card" id="result-inspection" aria-labelledby="result-inspection-heading">
+          <div class="card-heading">
+            <span class="heading-icon" aria-hidden="true">⌖</span>
+            <h2 id="result-inspection-heading" tabindex="-1">Selected result</h2>
           </div>
-          <div class="map">
-            <div class="map-grid"></div>
-            <div class="map-compass"><b>N</b><span>◆</span><small>S</small></div>
-            <div class="map-center"><span>⌖</span><small>origin (0, 0)</small></div>
-            <div class="map-label label-a">swamp</div>
-            <div class="map-label label-b">river</div>
-            <div class="map-label label-c">plains</div>
-            <div class="map-legend"><span><i class="swamp-dot"></i> Swamp</span><span><i class="spawn-dot"></i> Origin (0, 0)</span></div>
-            <div class="map-empty"><span>⌁</span><strong>Map preview is a placeholder</strong><small>Matching seeds and hut coordinates appear in the results table below. Interactive map plotting is planned.</small></div>
+          <p class="inspection-empty" id="inspection-empty">Inspect a matching seed to see its target, candidate AFK point, and witch hut coordinates.</p>
+          <div id="inspection-details" hidden>
+            <div class="inspection-seed-row">
+              <div class="inspection-seed"><span>Seed</span> <code id="inspection-seed"></code></div>
+              <button type="button" class="button small" id="copy-seed">Copy seed</button>
+              <span id="copy-seed-status" role="status"></span>
+            </div>
+            <p id="inspection-recipe"></p>
+            <p id="inspection-target" hidden></p>
+            <div id="coordinate-plot"></div>
+            <a class="inspection-back" id="inspection-back" href="#results">Back to selected result</a>
           </div>
-          <div class="map-footer"><span>Static placeholder preview — see the results table for exact coordinates</span><span>Powered by Cubiomes</span></div>
         </section>
       </section>
 
@@ -92,13 +107,13 @@
         <div class="results-heading">
           <div class="card-heading">
             <div class="heading-icon result-icon">✦</div>
-            <div><h2>Matching seeds</h2><p>Results from the last completed search</p></div>
+            <div><h2>Matching seeds</h2><p id="results-status">Confirmed matches from the current search</p></div>
           </div>
           <div class="results-actions"><span class="result-count"><strong id="result-count">0</strong> found</span><button class="button small" id="export-results" disabled>↓ Export CSV</button></div>
         </div>
-        <div class="empty-state" id="empty-state"><span class="empty-icon">✦</span><p>No seeds found yet</p><small>Matching seeds will show up here as the local search engine reports them.</small></div>
+        <div class="empty-state" id="empty-state"><span class="empty-icon">✦</span><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
         <div class="table-wrap" hidden id="results-table-wrap">
-          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th></tr></thead><tbody id="results-body"></tbody></table>
+          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th>Inspect</th></tr></thead><tbody id="results-body"></tbody></table>
         </div>
       </section>
 
