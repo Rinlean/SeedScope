@@ -33,3 +33,16 @@ The samples agreed in all four cases. One Windows Ryzen 7 5700X check took
 An eventual search can run the nearby check after cheaper per-seed gates.
 The circle still needs an exact inclusion test after square generation.
 Larger radii increase sample count and cache size.
+
+## Native loopback batches
+
+On a Windows Ryzen 7 5700X, the release build scanned seeds 0–499 with one
+worker for Java 1.21.4 double huts near the origin. The target and hut radii
+were 10,000 and 128 blocks. The baseline had 135 matches. Requiring plains
+within 128 blocks at Y=64 kept 43 matches. Directly sampling the circle for
+each of the 135 baseline matches produced the same 43 ordered seeds and
+coordinates.
+
+Across three filtered runs of five 100-seed batches each, the loopback API
+reported a median batch duration of 793 ms and a maximum of 969 ms. The
+durations include both native search passes.

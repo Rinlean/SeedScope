@@ -73,6 +73,20 @@ function readConfig() {
   if (centerBiome && !biomeName.test(centerBiome)) {
     throw new Error("Enter a lowercase biome name such as swamp or dark_forest.");
   }
+  const nearbyBiome = $("nearby-biome").value.trim();
+  const radiusInput = $("nearby-biome-radius");
+  const radiusText = radiusInput.value;
+  const nearbyRadius = Number(radiusText);
+  if (radiusInput.validity.badInput ||
+      (radiusText && (!/^[0-9]+$/.test(radiusText) || nearbyRadius < 1 || nearbyRadius > 128))) {
+    throw new Error("Enter a nearby radius from 1 to 128 whole blocks.");
+  }
+  if (Boolean(nearbyBiome) !== Boolean(radiusText)) {
+    throw new Error("Enter both a nearby biome and its radius.");
+  }
+  if (nearbyBiome && !biomeName.test(nearbyBiome)) {
+    throw new Error("Enter a lowercase nearby biome name such as plains or dark_forest.");
+  }
 
   return {
     mode,
@@ -86,6 +100,8 @@ function readConfig() {
     target,
     targetBiome,
     centerBiome,
+    nearbyBiome,
+    nearbyRadius,
   };
 }
 
@@ -117,17 +133,22 @@ function selectTarget(kind) {
   $("target-x").disabled = !custom;
   $("target-z").disabled = !custom;
   $("target-spawn-hint").hidden = kind !== "spawn";
-  if (!state.seedCountEdited) {
-    const count = $("seed-count");
-    count.value = kind === "spawn" ? "10000" : count.defaultValue;
-  }
+  syncDefaultSeedCount();
   syncTargetLabel();
+}
+
+function syncDefaultSeedCount() {
+  if (state.seedCountEdited) return;
+  const count = $("seed-count");
+  const nearby = $("nearby-biome").value.trim() || $("nearby-biome-radius").value;
+  count.value = state.targetKind === "spawn" || nearby ? "10000" : count.defaultValue;
 }
 
 function syncConditionCount() {
   let count = 1;
   if ($("target-biome").value.trim()) count += 1;
   if ($("center-biome").value.trim()) count += 1;
+  if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
   $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
 }
 
@@ -173,7 +194,7 @@ function appendResults(results) {
 
 function inspectResult(button) {
   const result = state.results[Number(button.dataset.resultIndex)];
-  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome } = state.resultConfig;
+  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius } = state.resultConfig;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button.setAttribute("aria-pressed", "true");
@@ -183,7 +204,8 @@ function inspectResult(button) {
   const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
   const targetBiomeLabel = targetBiome ? ` · Target biome ${targetBiome} at Y=64` : "";
   const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
-  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}`;
+  const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
+  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}`;
   const estimatedSpawn = targetKind === "spawn";
   const nether = target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -307,6 +329,10 @@ function startSearch(event) {
   }
   if (config.targetBiome) params.set("target_biome", config.targetBiome);
   if (config.centerBiome) params.set("center_biome", config.centerBiome);
+  if (config.nearbyBiome) {
+    params.set("nearby_biome", config.nearbyBiome);
+    params.set("nearby_biome_radius", config.nearbyRadius);
+  }
 
   const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
   state.job = {
@@ -430,6 +456,12 @@ $("target-x").addEventListener("input", syncTargetLabel);
 $("target-z").addEventListener("input", syncTargetLabel);
 $("target-biome").addEventListener("input", syncConditionCount);
 $("center-biome").addEventListener("input", syncConditionCount);
+for (const id of ["nearby-biome", "nearby-biome-radius"]) {
+  $(id).addEventListener("input", () => {
+    syncConditionCount();
+    syncDefaultSeedCount();
+  });
+}
 $("search-form").addEventListener("submit", startSearch);
 $("toggle-search").addEventListener("click", toggleSearch);
 $("reset-search").addEventListener("click", reset);

@@ -8,7 +8,7 @@ The goal is a standalone seed finder with the search and result-inspection capab
 
 | Capability | Status |
 | --- | --- |
-| Java double and quad witch-hut searches | The CLI and local web app support origin, estimated spawn, and custom targets. Independent target and cluster-center biome filters and end-to-end timing are available. See the [coverage limits](architecture.md#accuracy-and-coverage). |
+| Java double and quad witch-hut searches | The CLI and local web app support origin, estimated spawn, and custom targets. Target, cluster-center, and nearby biome conditions and end-to-end timing are available. See the [coverage limits](architecture.md#accuracy-and-coverage). |
 | Public browser delivery | A hosted WASM preview reproduces one double-hut recipe. Desktop Chrome and mobile emulation are verified. Physical phone measurements are pending. |
 | Result inspection | The local web app plots the target, huts, and AFK point and shows the evaluated recipe. Exact seed copy and CSV export are available. |
 | Live results, stop and continue, saved searches | Live results, Stop, and Continue work while the page and engine are open. Saved searches are planned. |
@@ -98,7 +98,7 @@ See the [prototype and reproduction commands](../spikes/estimated-spawn/README.m
 | Area | Work after the first complete Java workflow |
 | --- | --- |
 | Java version and dimension coverage | Java 1.21.1 and 1.21.4 support estimated spawn and Nether-coordinate projection for Overworld searches. The official dimension data in both versions specifies a coordinate scale of 1 for the Overworld and 8 for the Nether. Add verified generation conditions in additional versions and dimensions over time. |
-| Recipe coverage | Target and cluster-center biome filters sample at Y=64. Add structure counts and clusters, nearby biome rules, biome patches and diversity, island sizing, terrain height, and flatness. Record sampling step and model limits where they affect results. |
+| Recipe coverage | Target, cluster-center, and nearby biome filters sample at Y=64. Add structure counts and clusters, biome patches and diversity, island sizing, terrain height, and flatness. Record sampling step and model limits where they affect results. |
 | Exploration and repeat searches | Add generated biome layers, map navigation, highlighted matches, favorites, persistent sessions, time and result limits, and shareable recipes. |
 | Bedrock | Investigate generation providers early. Treat biome, structure, spawn, and terrain coverage as separate milestones. Verify each supported combination against fixtures before exposing it. |
 

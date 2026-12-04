@@ -1,13 +1,13 @@
 //! Native hut searches advanced one bounded batch at a time by the caller.
 
 use crate::{
-    biome::{CenterBiome, JavaVersion},
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
     conditions::{DoubleHutMatch, QuadHutMatch},
-    find_confirmed_double_with_target_biome, find_confirmed_quad_with_target_biome,
+    find_confirmed_double_with_biome_filters, find_confirmed_quad_with_biome_filters,
     search::last_seed,
     spawn::{
-        find_confirmed_double_near_spawn, find_confirmed_quad_near_spawn, EstimatedSpawnMatch,
-        EstimatedSpawnRecipe,
+        find_confirmed_double_near_spawn_with_biome, find_confirmed_quad_near_spawn_with_biome,
+        EstimatedSpawnMatch, EstimatedSpawnRecipe,
     },
     HutSearchRecipe,
 };
@@ -84,6 +84,7 @@ pub struct JobBatch {
 #[derive(Debug)]
 pub struct SearchJob {
     recipe: JobRecipe,
+    nearby_biome: Option<NearbyBiomeFilter>,
     version: JavaVersion,
     mode: JobMode,
     batch_size: i64,
@@ -126,6 +127,7 @@ impl SearchJob {
                 recipe,
                 target_biome: None,
             },
+            None,
             mode,
             version,
         )
@@ -136,6 +138,7 @@ impl SearchJob {
         count: i64,
         batch_size: i64,
         recipe: JobRecipe,
+        nearby_biome: Option<NearbyBiomeFilter>,
         mode: JobMode,
         version: JavaVersion,
     ) -> Result<Self, JobError> {
@@ -150,6 +153,7 @@ impl SearchJob {
         }
         Ok(Self {
             recipe,
+            nearby_biome,
             version,
             mode,
             batch_size,
@@ -180,12 +184,13 @@ impl SearchJob {
                     target_biome,
                 },
             ) => {
-                let (_, hits) = find_confirmed_double_with_target_biome(
+                let (_, hits) = find_confirmed_double_with_biome_filters(
                     start_seed,
                     count,
                     recipe,
                     self.version,
                     target_biome,
+                    self.nearby_biome,
                     threads,
                 );
                 JobMatches::Double(hits)
@@ -197,32 +202,35 @@ impl SearchJob {
                     target_biome,
                 },
             ) => {
-                let (_, hits) = find_confirmed_quad_with_target_biome(
+                let (_, hits) = find_confirmed_quad_with_biome_filters(
                     start_seed,
                     count,
                     recipe,
                     self.version,
                     target_biome,
+                    self.nearby_biome,
                     threads,
                 );
                 JobMatches::Quad(hits)
             }
             (JobMode::Double, JobRecipe::EstimatedSpawn(recipe)) => {
-                let (_, hits) = find_confirmed_double_near_spawn(
+                let (_, hits) = find_confirmed_double_near_spawn_with_biome(
                     start_seed,
                     count,
                     recipe,
                     self.version,
+                    self.nearby_biome,
                     threads,
                 );
                 JobMatches::SpawnDouble(hits)
             }
             (JobMode::Quad, JobRecipe::EstimatedSpawn(recipe)) => {
-                let (_, hits) = find_confirmed_quad_near_spawn(
+                let (_, hits) = find_confirmed_quad_near_spawn_with_biome(
                     start_seed,
                     count,
                     recipe,
                     self.version,
+                    self.nearby_biome,
                     threads,
                 );
                 JobMatches::SpawnQuad(hits)

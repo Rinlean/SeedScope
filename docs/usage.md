@@ -45,6 +45,14 @@ Use **Target biome** to require a biome at the evaluated target. It samples
 block Y=64. The **AFK center biome** field independently checks the center of
 the cluster. Fill both to require both conditions.
 
+Fill **Nearby biome** and **Nearby radius (Overworld blocks)** to require at
+least one matching block at Y=64 within a circle centered on the target's
+floored block coordinates. The radius can be any whole number from 1 to 128,
+including the boundary of the circle. When a nearby filter is entered, the
+browser starts at 10,000 seeds if the count has never been edited. Stop waits
+for the current batch of up to 100 seeds. Continue and result inspection keep
+the original biome and radius.
+
 For a quick check, use double huts, start seed **0**, a count of **10,000**, and radii **512** and **128**. Look for seed **2120**, with AFK X/Z **(-96, -360)** and hut chunk centers **(-200, -392)** and **(8, -328)**.
 
 The app and API use `127.0.0.1:7878` by default. To move them together, run `cargo run --release --locked -- serve --port 7879` and open [the app on port 7879](http://127.0.0.1:7879/app/).
@@ -70,6 +78,7 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 | `--estimated-spawn` | Search around a climate-based estimate for each seed. Omit `--target-x` and `--target-z`. Defaults to 10,000 seeds when count is omitted. |
 | `--target-dimension` | Input coordinate system for a custom target, either `overworld` or `nether`. Requires both `--target-x` and `--target-z`. |
 | `--target-biome` | Requires a Java Overworld biome at the evaluated target, sampled at block Y=64. |
+| `--nearby-biome`, `--nearby-biome-radius` | Require a Java Overworld biome within an inclusive circle of 1–128 blocks around the evaluated target. Supply both flags together. |
 
 For a custom-target search, supply both coordinates. `--spawn-radius`
 sets the radius from that target. The optional `--center-biome` filters
@@ -77,6 +86,14 @@ the cluster's midpoint or centroid at block Y=64.
 
 ```sh
 cargo run --release --locked -- search 1 --start-seed=257 --mode double --java-version=1.21.1 --target-x=4000 --target-z=3920 --spawn-radius=16 --hut-radius=128 --center-biome=swamp
+```
+
+To find the same seed with plains nearby, add the paired flags below. A
+radius of 84 excludes this seed. Its nearest sampled plains is at
+`(3999, 3836)`, about 84.006 blocks from the target.
+
+```sh
+cargo run --release --locked -- search 1 --start-seed=257 --mode double --java-version=1.21.1 --target-x=4000 --target-z=3920 --spawn-radius=16 --hut-radius=128 --center-biome=swamp --nearby-biome=plains --nearby-biome-radius=85
 ```
 
 Use `cargo run --release --locked -- --help` for the command list. The CLI and web app both accept signed 64-bit seeds. The last included seed must fit in the same range. The API returns `startSeed` and `results[].seed` as decimal strings, and the web table and CSV preserve the exact digits. See [seed precision](architecture.md#accuracy-and-coverage).

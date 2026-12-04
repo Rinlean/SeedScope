@@ -55,6 +55,22 @@ the evaluated X/Z with each match. The estimate is a climate-selected chunk
 center. Actual world spawn also depends on terrain.
 [Coverage and timings](../spikes/estimated-spawn/README.md)
 
+### Nearby biome
+
+`NearbyBiomeFilter::new` pairs a profile-specific `CenterBiome` with a whole
+radius of 1–128 Overworld blocks. The native double and quad functions
+ending in `_with_biome_filters` or `_near_spawn_with_biome` accept the filter.
+The engine resolves the Overworld target and floors X and Z separately.
+The filter includes the center block and every block whose squared X/Z
+distance is at most the radius squared. It samples at Y=64.
+
+After the point biome and hut conditions find a canonical cluster, the
+Cubiomes shim generates the enclosing block-scale square. The oracle reuses
+its own scratch buffer and checks the circle for a matching biome once per
+seed. A failing nearby condition discards the seed. The
+[sampling probe](../spikes/nearby-biome/README.md) compares the square with
+individual block samples.
+
 ### Bounded native jobs
 
 `jobs::SearchJob` holds one recipe, mode, seed interval, and batch size.
@@ -104,7 +120,8 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `target_x`, `target_z` | Optional block coordinates for a custom target. Supply both with finite values and a search area within the signed block coordinate range. Omit both for origin. |
 | `target_dimension` | Optional coordinate system `overworld` (default) or `nether`. Requires both custom coordinates. Nether X/Z are multiplied by 8 before validating the Overworld search area. Radii and generated huts use Overworld blocks. |
 | `center_biome` | Optional canonical Overworld biome name such as `swamp` or `forest`. The API returns HTTP 400 for an empty name or a biome absent from the selected version. |
-| `target_biome` | Optional canonical Overworld biome name at the evaluated target. The engine samples floored X/Z at block Y=64. With estimated spawn it checks each seed's estimate. With Nether coordinates it checks the projected Overworld point. If both biome filters are supplied, both must match. |
+| `target_biome` | Optional canonical Overworld biome name at the evaluated target. The engine samples floored X/Z at block Y=64. With estimated spawn it checks each seed's estimate. With Nether coordinates it checks the projected Overworld point. Every supplied biome condition must match. |
+| `nearby_biome`, `nearby_biome_radius` | Optional pair of a canonical Overworld biome name and a whole radius of 1–128 blocks. The engine samples inside the inclusive horizontal circle at Y=64. Incomplete or invalid pairs, duplicates, and out-of-bounds sampling areas return HTTP 400. |
 | `spawn_radius` | Finite positive distance from the selected target, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
@@ -121,7 +138,8 @@ Browser requests to these routes must come from `127.0.0.1` or `localhost`.
 
 Request the first batch with `offset=0`. After applying a response, use its
 cumulative `scanned` count for the next offset. Each batch evaluates up to
-50,000 seeds (5,000 for estimated spawn) and reports `startSeed` for that batch, `requested` for the full
+50,000 seeds, up to 5,000 for estimated spawn, and up to 100 with a nearby
+biome condition. The response reports `startSeed` for that batch, `requested` for the full
 interval, `elapsedSeconds` for that batch, and `nextSeed` as a decimal string
 or `null` at completion. Its `results` contain the matches from that batch.
 If a response is lost, retry the same offset. The server replays its last

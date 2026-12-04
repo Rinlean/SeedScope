@@ -1,5 +1,5 @@
 use crate::{
-    biome::{CenterBiome, JavaVersion},
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
@@ -15,6 +15,7 @@ use std::{
 
 const BATCH_SIZE: i64 = 50_000;
 const SPAWN_BATCH_SIZE: i64 = 5_000;
+const NEARBY_BIOME_BATCH_SIZE: i64 = 100;
 
 pub fn run(port: u16) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
@@ -173,6 +174,11 @@ impl LoopbackJobs {
             JobRecipe::Fixed { .. } => self.batch_size,
             JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
         };
+        let batch_size = if params.nearby_biome.is_some() {
+            batch_size.min(NEARBY_BIOME_BATCH_SIZE)
+        } else {
+            batch_size
+        };
         let Ok(search) = params.job(batch_size) else {
             return invalid_job_request();
         };
@@ -272,6 +278,7 @@ struct SearchParameters {
     start_seed: i64,
     count: i64,
     recipe: JobRecipe,
+    nearby_biome: Option<NearbyBiomeFilter>,
     projected_target: Option<(f64, f64)>,
     threads: usize,
     mode: JobMode,
@@ -285,6 +292,7 @@ impl SearchParameters {
             self.count,
             batch_size,
             self.recipe,
+            self.nearby_biome,
             self.mode,
             self.version,
         )
@@ -298,6 +306,23 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
     let threads = parse_optional_param(query, "threads", 1_usize)?;
     let version = parse_optional_param(query, "version", JavaVersion::default())?;
     let (recipe, projected_target) = parse_recipe(query, version)?;
+    let nearby_biome = match (
+        single_query_value(query, "nearby_biome")?,
+        single_query_value(query, "nearby_biome_radius")?,
+    ) {
+        (None, None) => None,
+        (Some(name), Some(radius)) => {
+            let biome = CenterBiome::parse_for_java_version(name, version).ok()?;
+            let filter = NearbyBiomeFilter::new(biome, radius.parse().ok()?)?;
+            if let JobRecipe::Fixed { recipe, .. } = recipe {
+                if !filter.supports_target(recipe.target) {
+                    return None;
+                }
+            }
+            Some(filter)
+        }
+        _ => return None,
+    };
     let mode = if query_value(query, "mode") == Some("double") {
         JobMode::Double
     } else {
@@ -307,6 +332,7 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         start_seed,
         count,
         recipe,
+        nearby_biome,
         projected_target,
         threads,
         mode,
@@ -500,6 +526,102 @@ mod tests {
     use super::{bundled_asset, execute_search_query, LoopbackJobs};
 
     const JOB: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn nearby_biome_api_rejects_incomplete_or_invalid_pairs() {
+        for suffix in [
+            "nearby_biome=plains",
+            "nearby_biome_radius=85",
+            "nearby_biome=&nearby_biome_radius=85",
+            "nearby_biome=plains&nearby_biome_radius=85&nearby_biome_radius=85",
+            "nearby_biome=plains&nearby_biome=forest&nearby_biome_radius=85",
+            "nearby_biome=plains&nearby_biome_radius=0",
+            "nearby_biome=plains&nearby_biome_radius=129",
+            "nearby_biome=plains&nearby_biome_radius=84.5",
+            "nearby_biome=pale_garden&nearby_biome_radius=85&version=1.21.1",
+            "nearby_biome=plains&nearby_biome_radius=85&target_x=-2147483640&target_z=0&spawn_radius=1&hut_radius=1",
+        ] {
+            let query = format!("count=1&{suffix}");
+            assert_eq!(execute_search_query(&query).0, 400, "{query}");
+            let mut jobs = LoopbackJobs::new(1);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn nearby_biome_api_matches_the_radius_at_fixed_and_projected_targets() {
+        for version in ["1.21.1", "1.21.4"] {
+            let base = format!("count=1&start_seed=257&mode=double&spawn_radius=16&center_biome=swamp&nearby_biome=plains&version={version}");
+            for target in [
+                "target_x=4000&target_z=3920",
+                "target_x=500&target_z=490&target_dimension=nether",
+            ] {
+                for (radius, matched) in [(84, false), (85, true)] {
+                    let query = format!("{base}&{target}&nearby_biome_radius={radius}");
+                    let (status, one_shot) = execute_search_query(&query);
+                    assert_eq!(status, 200, "{one_shot}");
+                    assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+                    if matched {
+                        assert!(one_shot.contains(r#""seed":"257","afkX":4000,"afkZ":3920"#));
+                    }
+                    let mut jobs = LoopbackJobs::new(1);
+                    assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+                    let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+                    assert_eq!(status, 200);
+                    assert_eq!(result_entries(&batch), result_entries(&one_shot));
+                }
+            }
+        }
+        let base = "count=1&start_seed=54382&mode=quad&spawn_radius=120&hut_radius=256&center_biome=swamp&nearby_biome=plains&nearby_biome_radius=1";
+        let fixed = execute_search_query(&format!("{base}&target_x=-184.5&target_z=364.25"));
+        let nether = execute_search_query(&format!(
+            "{base}&target_x=-23.0625&target_z=45.53125&target_dimension=nether"
+        ));
+        assert_eq!((fixed.0, nether.0), (200, 200));
+        assert!(!result_entries(&fixed.1).is_empty());
+        // Projected requests include the evaluated target in addition to the same result.
+        let projected = result_entries(&nether.1);
+        assert!(
+            projected.contains(r#""targetX":-184.5,"targetZ":364.25"#),
+            "{projected}"
+        );
+        assert_eq!(
+            projected.replace(r#","targetX":-184.5,"targetZ":364.25"#, ""),
+            result_entries(&fixed.1)
+        );
+    }
+
+    #[test]
+    fn nearby_biome_job_keeps_recipe_and_replays_completed_batches() {
+        let base = "count=201&start_seed=157&mode=double&target_x=4000&target_z=3920&spawn_radius=16&nearby_biome=plains";
+        for (radius, matched) in [(84, false), (85, true)] {
+            let query = format!("{base}&nearby_biome_radius={radius}");
+            let (status, one_shot) = execute_search_query(&query);
+            assert_eq!(status, 200);
+            assert_eq!(one_shot.contains(r#""seed":"257""#), matched);
+            let mut jobs = LoopbackJobs::new(50_000);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+            let mut results = Vec::new();
+            for (offset, scanned) in [(0, 100), (100, 200), (200, 201)] {
+                let request = format!("job={JOB}&offset={offset}");
+                let batch = jobs.batch(&request);
+                assert_eq!(batch.0, 200, "{batch:?}");
+                assert!(batch.1.contains(&format!(r#""scanned":{scanned},"#)));
+                assert_eq!(jobs.batch(&request), batch);
+                let entries = result_entries(&batch.1);
+                if offset == 0 {
+                    assert!(entries.is_empty(), "{entries}");
+                }
+                if offset == 100 {
+                    assert_eq!(entries.contains(r#""seed":"257""#), matched);
+                }
+                if !entries.is_empty() {
+                    results.push(entries.to_owned());
+                }
+            }
+            assert_eq!(results.join(","), result_entries(&one_shot));
+        }
+    }
 
     #[test]
     fn target_biome_is_independent_of_the_afk_center_biome() {
