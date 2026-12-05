@@ -1,1 +1,7 @@
 /target
+
+# OpenSpec-generated assistant skills
+/.agents/skills/.openspec-target
+/.agents/skills/openspec/
+/.agents/skills/openspec-*/
+/openspec
