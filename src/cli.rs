@@ -6,7 +6,7 @@
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mc_seed_finder::{
-    biome::{CenterBiome, JavaVersion},
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
     conditions::{supports_search_area, CoordinateDimension},
     spawn::EstimatedSpawnRecipe,
     HutSearchRecipe, DOUBLE_HUT_CONDITION,
@@ -132,6 +132,14 @@ pub struct SearchAreaArgs {
     /// Applies independently of --center-biome.
     #[arg(long)]
     target_biome: Option<String>,
+
+    /// Canonical Overworld biome required within the nearby radius at Y=64.
+    #[arg(long, requires = "nearby_biome_radius")]
+    nearby_biome: Option<String>,
+
+    /// Nearby biome radius in whole Overworld blocks (1–128).
+    #[arg(long, requires = "nearby_biome")]
+    nearby_biome_radius: Option<u16>,
 }
 
 pub enum SearchRecipe {
@@ -144,7 +152,10 @@ pub enum SearchRecipe {
 }
 
 impl SearchAreaArgs {
-    pub fn recipe(self, version: JavaVersion) -> Result<SearchRecipe, &'static str> {
+    pub fn recipe(
+        self,
+        version: JavaVersion,
+    ) -> Result<(SearchRecipe, Option<NearbyBiomeFilter>), &'static str> {
         const INVALID_AREA: &str =
             "search area must fit within signed 32-bit block coordinates and use positive radii";
 
@@ -182,12 +193,27 @@ impl SearchAreaArgs {
             .map_err(|_| {
                 "--target-biome requires an Overworld biome name for the selected Java version"
             })?;
-        if self.estimated_spawn {
+        let nearby_biome = match (self.nearby_biome, self.nearby_biome_radius) {
+            (None, None) => None,
+            (Some(name), Some(radius)) => {
+                let biome = CenterBiome::parse_for_java_version(&name, version).map_err(|_| {
+                    "--nearby-biome requires an Overworld biome name for the selected Java version"
+                })?;
+                let filter = NearbyBiomeFilter::new(biome, radius)
+                    .ok_or("--nearby-biome-radius must be a whole number from 1 to 128")?;
+                if !self.estimated_spawn && !filter.supports_target(target) {
+                    return Err("nearby biome search area is out of bounds");
+                }
+                Some(filter)
+            }
+            _ => return Err("--nearby-biome and --nearby-biome-radius must be used together"),
+        };
+        let recipe = if self.estimated_spawn {
             spawn_recipe.center_biome = center_biome;
             spawn_recipe.target_biome = target_biome;
-            Ok(SearchRecipe::EstimatedSpawn(spawn_recipe))
+            SearchRecipe::EstimatedSpawn(spawn_recipe)
         } else {
-            Ok(SearchRecipe::Fixed {
+            SearchRecipe::Fixed {
                 recipe: HutSearchRecipe {
                     target,
                     target_radius: self.spawn_radius,
@@ -197,14 +223,87 @@ impl SearchAreaArgs {
                 nether_target: matches!(dimension, CoordinateDimension::Nether)
                     .then_some(input_target),
                 target_biome,
-            })
-        }
+            }
+        };
+        Ok((recipe, nearby_biome))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearby_biome_cli_validates_the_pair_profile_and_area() {
+        for (args, valid) in [
+            (
+                &["--nearby-biome", "plains", "--nearby-biome-radius", "85"][..],
+                true,
+            ),
+            (&["--nearby-biome", "plains"][..], false),
+            (&["--nearby-biome-radius", "85"][..], false),
+            (
+                &["--nearby-biome", "", "--nearby-biome-radius", "85"][..],
+                false,
+            ),
+            (
+                &["--nearby-biome", "plains", "--nearby-biome-radius", "0"][..],
+                false,
+            ),
+            (
+                &["--nearby-biome", "plains", "--nearby-biome-radius", "129"][..],
+                false,
+            ),
+            (
+                &["--nearby-biome", "plains", "--nearby-biome-radius", "84.5"][..],
+                false,
+            ),
+            (
+                &[
+                    "--nearby-biome",
+                    "pale_garden",
+                    "--nearby-biome-radius",
+                    "85",
+                    "--java-version",
+                    "1.21.1",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--nearby-biome",
+                    "plains",
+                    "--nearby-biome-radius",
+                    "85",
+                    "--target-x",
+                    "-2147483640",
+                    "--target-z",
+                    "0",
+                    "--spawn-radius",
+                    "1",
+                    "--hut-radius",
+                    "1",
+                ][..],
+                false,
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(
+                ["mc-seed-finder", "search"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            );
+            let accepted = parsed.ok().is_some_and(|cli| {
+                let Command::Search {
+                    area, java_version, ..
+                } = cli.command
+                else {
+                    panic!("expected Search")
+                };
+                area.recipe(java_version).is_ok()
+            });
+            assert_eq!(accepted, valid, "{args:?}");
+        }
+    }
 
     #[test]
     fn target_biome_is_validated_for_the_selected_java_profile() {
@@ -227,7 +326,7 @@ mod tests {
                 panic!("expected Search");
             };
             match (area.recipe(java_version), valid) {
-                (Ok(SearchRecipe::EstimatedSpawn(recipe)), true) => {
+                (Ok((SearchRecipe::EstimatedSpawn(recipe), None)), true) => {
                     assert_eq!(recipe.center_biome, Some("forest".parse().unwrap()));
                     assert_eq!(recipe.target_biome, Some("pale_garden".parse().unwrap()));
                 }
@@ -265,20 +364,22 @@ mod tests {
                 panic!("expected Search");
             };
             assert_eq!(
-                area.recipe(java_version).ok().map(|recipe| match recipe {
-                    SearchRecipe::Fixed {
-                        recipe,
-                        nether_target,
-                        ..
-                    } => {
-                        assert_eq!(
+                area.recipe(java_version)
+                    .ok()
+                    .map(|(recipe, _)| match recipe {
+                        SearchRecipe::Fixed {
+                            recipe,
                             nether_target,
-                            Some((x.parse().unwrap(), z.parse().unwrap()))
-                        );
-                        recipe.target
-                    }
-                    SearchRecipe::EstimatedSpawn(_) => panic!("expected fixed search target"),
-                }),
+                            ..
+                        } => {
+                            assert_eq!(
+                                nether_target,
+                                Some((x.parse().unwrap(), z.parse().unwrap()))
+                            );
+                            recipe.target
+                        }
+                        SearchRecipe::EstimatedSpawn(_) => panic!("expected fixed search target"),
+                    }),
                 expected
             );
         }
@@ -316,7 +417,8 @@ mod tests {
                 panic!("expected Search");
             };
             assert_eq!(count, expected_count);
-            let SearchRecipe::EstimatedSpawn(recipe) = area.recipe(java_version).unwrap() else {
+            let (SearchRecipe::EstimatedSpawn(recipe), None) = area.recipe(java_version).unwrap()
+            else {
                 panic!("expected estimated-spawn search target");
             };
             assert_eq!(recipe.target_radius, 512.0);
@@ -384,11 +486,14 @@ mod tests {
         else {
             panic!("expected Search");
         };
-        let SearchRecipe::Fixed {
-            recipe,
-            nether_target: None,
-            ..
-        } = area.recipe(java_version).unwrap()
+        let (
+            SearchRecipe::Fixed {
+                recipe,
+                nether_target: None,
+                ..
+            },
+            None,
+        ) = area.recipe(java_version).unwrap()
         else {
             panic!("expected fixed search target");
         };
@@ -415,11 +520,14 @@ mod tests {
                 assert_eq!(threads, default_threads());
                 assert_eq!(mode, Mode::Double);
                 assert_eq!(java_version, JavaVersion::V1_21_4);
-                let SearchRecipe::Fixed {
-                    recipe,
-                    nether_target: None,
-                    target_biome: None,
-                } = area.recipe(java_version).unwrap()
+                let (
+                    SearchRecipe::Fixed {
+                        recipe,
+                        nether_target: None,
+                        target_biome: None,
+                    },
+                    None,
+                ) = area.recipe(java_version).unwrap()
                 else {
                     panic!("expected fixed search target");
                 };

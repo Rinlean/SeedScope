@@ -3,8 +3,10 @@ mod cli;
 use clap::Parser;
 use cli::{Cli, Command, Mode, SearchRecipe};
 use mc_seed_finder::{
-    find_confirmed_double_with_target_biome, find_confirmed_quad_with_target_biome, search,
-    spawn::{find_confirmed_double_near_spawn, find_confirmed_quad_near_spawn},
+    find_confirmed_double_with_biome_filters, find_confirmed_quad_with_biome_filters, search,
+    spawn::{
+        find_confirmed_double_near_spawn_with_biome, find_confirmed_quad_near_spawn_with_biome,
+    },
     DOUBLE_HUT_CONDITION, QUAD_HUT_CONDITION,
 };
 use std::time::{Duration, Instant};
@@ -59,7 +61,7 @@ fn main() {
             area,
         } => {
             let last_seed = validate_interval(start_seed, count);
-            let recipe = area.recipe(java_version).unwrap_or_else(|error| {
+            let (recipe, nearby_biome) = area.recipe(java_version).unwrap_or_else(|error| {
                 eprintln!("error: {error}");
                 std::process::exit(2);
             });
@@ -77,6 +79,11 @@ fn main() {
                 (true, false) => " and match the required AFK center biome",
                 (false, true) => " and match the required Overworld target biome",
                 (false, false) => "",
+            };
+            let nearby_requirement = if nearby_biome.is_some() {
+                " and meet the nearby biome condition"
+            } else {
+                ""
             };
             configure_threads(threads);
             println!("Threads: {} (Rayon)", rayon::current_num_threads());
@@ -108,19 +115,20 @@ fn main() {
                 };
                 print_total_summary(total_start.elapsed(), elapsed, count, pass2);
                 if estimated_spawn {
-                    println!("\n=== CONFIRMED (geometry + real biome check) ===\n{matches} of {candidates} prefiltered seeds qualify around their estimated spawn and have actual swamp at every hut{biome_requirements}.");
+                    println!("\n=== CONFIRMED (geometry + real biome check) ===\n{matches} of {candidates} prefiltered seeds qualify around their estimated spawn and have actual swamp at every hut{biome_requirements}{nearby_requirement}.");
                 } else {
-                    println!("\n=== CONFIRMED (geometry + real biome check) ===\n{matches} of {candidates} candidates are actual swamp at every hut{biome_requirements}.");
+                    println!("\n=== CONFIRMED (geometry + real biome check) ===\n{matches} of {candidates} candidates are actual swamp at every hut{biome_requirements}{nearby_requirement}.");
                 }
             };
             match (mode, recipe) {
                 (Mode::Double, SearchRecipe::Fixed { recipe, .. }) => {
-                    let (pass1, confirmed) = find_confirmed_double_with_target_biome(
+                    let (pass1, confirmed) = find_confirmed_double_with_biome_filters(
                         start_seed,
                         count,
                         recipe,
                         java_version,
                         target_biome,
+                        nearby_biome,
                         None,
                     );
                     print_summary(
@@ -134,12 +142,13 @@ fn main() {
                     }
                 }
                 (Mode::Quad, SearchRecipe::Fixed { recipe, .. }) => {
-                    let (pass1, confirmed) = find_confirmed_quad_with_target_biome(
+                    let (pass1, confirmed) = find_confirmed_quad_with_biome_filters(
                         start_seed,
                         count,
                         recipe,
                         java_version,
                         target_biome,
+                        nearby_biome,
                         None,
                     );
                     print_summary(
@@ -153,11 +162,12 @@ fn main() {
                     }
                 }
                 (Mode::Double, SearchRecipe::EstimatedSpawn(recipe)) => {
-                    let (pass1, confirmed) = find_confirmed_double_near_spawn(
+                    let (pass1, confirmed) = find_confirmed_double_near_spawn_with_biome(
                         start_seed,
                         count,
                         recipe,
                         java_version,
+                        nearby_biome,
                         None,
                     );
                     print_summary(
@@ -178,11 +188,12 @@ fn main() {
                     }
                 }
                 (Mode::Quad, SearchRecipe::EstimatedSpawn(recipe)) => {
-                    let (pass1, confirmed) = find_confirmed_quad_near_spawn(
+                    let (pass1, confirmed) = find_confirmed_quad_near_spawn_with_biome(
                         start_seed,
                         count,
                         recipe,
                         java_version,
+                        nearby_biome,
                         None,
                     );
                     print_summary(

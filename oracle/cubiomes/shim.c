@@ -35,6 +35,15 @@ int oracle_biome_at(const void *handle, int x, int y, int z) {
 }
 
 #ifndef __wasm32__
+size_t oracle_biome_square_size(const void *handle, int width) {
+    return getMinCacheSize((const Generator *)handle, 1, width, 1, width);
+}
+
+int oracle_biome_square(const void *handle, int *cache, int x, int y, int z, int width) {
+    Range area = {1, x, z, width, width, y, 1};
+    return genBiomes((const Generator *)handle, cache, area);
+}
+
 static int java_profile(int patch) {
     switch (patch) {
         case 1: return MC_1_21_1;

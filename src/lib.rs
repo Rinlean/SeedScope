@@ -10,9 +10,63 @@ pub mod server;
 pub mod spawn;
 pub mod structures;
 
-use biome::{BiomeOracle, CenterBiome, JavaVersion};
+use biome::{BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
+
+#[cfg(test)]
+mod nearby_biome_tests {
+    use super::*;
+    use crate::biome::NearbyBiomeFilter;
+
+    #[test]
+    fn nearby_biome_filters_fixed_double_and_quad_after_confirmation() {
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let plains = CenterBiome::parse_for_java_version("plains", version).unwrap();
+            let swamp = CenterBiome::parse_for_java_version("swamp", version).unwrap();
+            let double = HutSearchRecipe {
+                target: (4000.0, 3920.0),
+                target_radius: 16.0,
+                center_biome: Some(swamp),
+                ..HutSearchRecipe::default()
+            };
+            for (radius, expected) in [(84, 0), (85, 1)] {
+                let filter = NearbyBiomeFilter::new(plains, radius);
+                let (geometry, hits) = find_confirmed_double_with_biome_filters(
+                    257,
+                    1,
+                    double,
+                    version,
+                    Some(swamp),
+                    filter,
+                    Some(1),
+                );
+                assert_eq!(geometry.seeds_scanned, 1);
+                assert_eq!(hits.len(), expected);
+                if let Some(hit) = hits.first() {
+                    assert_eq!(hit.hut_coords(), [(3880.0, 3912.0), (4120.0, 3928.0)]);
+                }
+            }
+            let quad = HutSearchRecipe {
+                target: (-184.5, 364.25),
+                target_radius: 120.0,
+                hut_radius: 256.0,
+                center_biome: Some(swamp),
+            };
+            let (_, hits) = find_confirmed_quad_with_biome_filters(
+                54382,
+                1,
+                quad,
+                version,
+                None,
+                NearbyBiomeFilter::new(plains, 1),
+                Some(1),
+            );
+            assert_eq!(hits.len(), 1);
+            assert_eq!((hits[0].afk_x, hits[0].afk_z), (-68.0, 380.0));
+        }
+    }
+}
 
 /// Swamp-hut AFK farm condition used by `bench`/`search`: two huts within
 /// 128m of a shared AFK spot, itself within 512m of spawn.
@@ -187,6 +241,32 @@ pub fn find_confirmed_double_with_target_biome(
     target_biome: Option<CenterBiome>,
     threads: Option<usize>,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    find_confirmed_double_with_biome_filters(
+        start_seed,
+        count,
+        recipe,
+        version,
+        target_biome,
+        None,
+        threads,
+    )
+}
+
+/// Finds doubles satisfying all biome conditions. An unsupported nearby area scans no seeds.
+pub fn find_confirmed_double_with_biome_filters(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    target_biome: Option<CenterBiome>,
+    nearby_biome: Option<NearbyBiomeFilter>,
+    threads: Option<usize>,
+) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    let count = if nearby_biome.is_none_or(|filter| filter.supports_target(recipe.target)) {
+        count
+    } else {
+        0
+    };
     let condition = DoubleHutCondition {
         max_spawn_dist: recipe.target_radius,
         max_afk_radius: recipe.hut_radius,
@@ -205,10 +285,13 @@ pub fn find_confirmed_double_with_target_biome(
             if !oracle.matches_biome_filter(recipe.target, target_biome) {
                 return None;
             }
-            condition.find_at(first.seed, recipe.target, |m| {
+            let hit = condition.find_at(first.seed, recipe.target, |m| {
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
-            })
+            })?;
+            nearby_biome
+                .is_none_or(|filter| oracle.matches_nearby_biome(recipe.target, filter))
+                .then_some(hit)
         })
         .collect();
     (pass1, confirmed)
@@ -248,6 +331,32 @@ pub fn find_confirmed_quad_with_target_biome(
     target_biome: Option<CenterBiome>,
     threads: Option<usize>,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    find_confirmed_quad_with_biome_filters(
+        start_seed,
+        count,
+        recipe,
+        version,
+        target_biome,
+        None,
+        threads,
+    )
+}
+
+/// Finds quads satisfying all biome conditions. An unsupported nearby area scans no seeds.
+pub fn find_confirmed_quad_with_biome_filters(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    target_biome: Option<CenterBiome>,
+    nearby_biome: Option<NearbyBiomeFilter>,
+    threads: Option<usize>,
+) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    let count = if nearby_biome.is_none_or(|filter| filter.supports_target(recipe.target)) {
+        count
+    } else {
+        0
+    };
     let condition = QuadHutCondition {
         max_spawn_dist: recipe.target_radius,
         max_afk_radius: recipe.hut_radius,
@@ -266,10 +375,13 @@ pub fn find_confirmed_quad_with_target_biome(
             if !oracle.matches_biome_filter(recipe.target, target_biome) {
                 return None;
             }
-            condition.find_at(first.seed, recipe.target, |m| {
+            let hit = condition.find_at(first.seed, recipe.target, |m| {
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
-            })
+            })?;
+            nearby_biome
+                .is_none_or(|filter| oracle.matches_nearby_biome(recipe.target, filter))
+                .then_some(hit)
         })
         .collect();
     (pass1, confirmed)
