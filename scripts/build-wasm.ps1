@@ -2,7 +2,8 @@ param(
     [string]$WasiSdk = $env:WASI_SDK_PATH,
     [switch]$Test,
     [switch]$Parity,
-    [switch]$Worker
+    [switch]$Worker,
+    [switch]$Ui
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,6 +78,18 @@ if ($Worker) {
     try {
         node scripts/verify-wasm-worker.mjs $artifact
         if ($LASTEXITCODE -ne 0) { throw "WASM Web Worker verification failed (exit $LASTEXITCODE)." }
+    } finally {
+        Pop-Location
+    }
+}
+
+if ($Ui) {
+    Push-Location -LiteralPath $repo
+    try {
+        cargo build --release --locked
+        if ($LASTEXITCODE -ne 0) { throw "Native release build failed (exit $LASTEXITCODE)." }
+        node scripts/verify-web-ui.mjs $artifact
+        if ($LASTEXITCODE -ne 0) { throw "Web UI verification failed (exit $LASTEXITCODE)." }
     } finally {
         Pop-Location
     }

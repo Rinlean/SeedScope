@@ -1,4 +1,5 @@
 import { renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
 const targetButtons = { spawn: $("target-spawn"), origin: $("target-origin"), custom: $("target-custom") };
@@ -8,8 +9,7 @@ const state = {
   results: [], job: null, running: false, stopping: false, resultConfig: null,
   targetKind: "origin", seedCountEdited: false, selectedButton: null,
 };
-const defaultApi = window.location.pathname === "/app/" ? window.location.origin : "http://127.0.0.1:7878";
-const API_BASE = new URLSearchParams(window.location.search).get("api") || defaultApi;
+const runner = selectRunner(window.location);
 
 function readConfig() {
   const rawStartSeed = $("start-seed").value.trim();
@@ -310,47 +310,12 @@ function startSearch(event) {
   }
 
   const id = crypto.randomUUID().replaceAll("-", "");
-  const params = new URLSearchParams({
-    job: id,
-    mode: config.mode,
-    version: config.version,
-    start_seed: config.startSeed,
-    count: config.count,
-    spawn_radius: config.spawnRadius,
-    hut_radius: config.hutRadius,
-    threads: config.threads,
-  });
-  if (config.targetKind === "spawn") {
-    params.set("target", "estimated_spawn");
-  } else if (config.target) {
-    params.set("target_x", config.target.x);
-    params.set("target_z", config.target.z);
-    if (config.target.dimension === "nether") params.set("target_dimension", "nether");
-  }
-  if (config.targetBiome) params.set("target_biome", config.targetBiome);
-  if (config.centerBiome) params.set("center_biome", config.centerBiome);
-  if (config.nearbyBiome) {
-    params.set("nearby_biome", config.nearbyBiome);
-    params.set("nearby_biome_radius", config.nearbyRadius);
-  }
-
   const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
   state.job = {
-    id, params, config, previousJob,
+    id, config, previousJob,
     started: false, scanned: 0, elapsedSeconds: 0,
   };
   runSearch();
-}
-
-async function postJob(endpoint, params) {
-  const response = await fetch(`${API_BASE}/api/jobs/${endpoint}?${params}`, { method: "POST" });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    const error = new Error(payload.error || "The local engine rejected this request.");
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
 }
 
 async function runSearch() {
@@ -360,22 +325,21 @@ async function runSearch() {
   try {
     if (!job.started) {
       $("engine-notice").textContent = "Starting search…";
-      await postJob("start", job.params);
+      await runner.start(job);
       job.started = true;
       job.previousJob = null;
       clearResults(job.config);
     }
     if (!state.stopping) {
       showSearchStatus(
-        `Scanning ${job.config.count.toLocaleString()} seeds with the Rust engine…`,
+        `Scanning ${job.config.count.toLocaleString()} seeds with ${runner.engineName}…`,
         "Search in progress",
         "No matches so far",
         "Matching seeds will appear as the local search engine reports them."
       );
     }
     while (!state.stopping) {
-      const params = new URLSearchParams({ job: job.id, offset: job.scanned });
-      const batch = await postJob("batch", params);
+      const batch = await runner.batch(job);
       appendResults(batch.results);
       job.scanned = batch.scanned;
       job.elapsedSeconds += batch.elapsedSeconds;
@@ -400,9 +364,7 @@ async function runSearch() {
     );
   } catch (error) {
     const rejected = error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
-    const reason = error instanceof TypeError
-      ? "Could not connect to the local SeedScope server. Check that it is running."
-      : error.message;
+    const reason = error.unreachable ? runner.unreachableMessage : error.message;
     if (!job.started) {
       if (rejected) state.job = job.previousJob;
       const next = !rejected ? " Select Continue to retry."
@@ -445,6 +407,7 @@ function toggleSearch() {
   }
 }
 
+$("engine-badge").lastChild.textContent = ` ${runner.badgeLabel}`;
 $("mode").addEventListener("change", syncModeLabel);
 for (const [kind, button] of Object.entries(targetButtons)) {
   button.addEventListener("click", () => selectTarget(kind));
