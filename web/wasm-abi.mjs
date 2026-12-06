@@ -1,0 +1,331 @@
+// Versioned little-endian binary ABI codec between Web Workers and mc_seed_finder.wasm.
+// Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
+// never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
+
+export const ABI_VERSION = 1;
+export const REQUEST_HEADER_BYTES = 68;
+export const RESPONSE_HEADER_BYTES = 24;
+
+const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
+const RESP_FLAG_EXPLICIT_TARGET = 1 << 0;
+const MIN_I64 = -(2n ** 63n);
+const MAX_I64 = 2n ** 63n - 1n;
+
+const MODE_CODES = Object.freeze({ double: 0, quad: 1 });
+const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1 });
+export const TARGET_KINDS = Object.freeze({
+  origin: 0,
+  overworld: 1,
+  nether: 2,
+  estimated_spawn: 3,
+});
+
+export const ERROR_CODES = Object.freeze({
+  1: "MalformedRequest",
+  2: "UnsupportedAbiVersion",
+  3: "InvalidMode",
+  4: "InvalidJavaVersion",
+  5: "InvalidTargetKind",
+  6: "InvalidSeedInterval",
+  7: "InvalidSearchArea",
+  8: "InvalidTargetBiome",
+  9: "InvalidCenterBiome",
+  10: "InvalidNearbyBiome",
+  11: "InvalidNearbyBiomeRadius",
+  12: "IncompleteNearbyBiome",
+  13: "InvalidNearbyBiomeArea",
+});
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export function parseSignedI64(value, label = "value") {
+  let parsed;
+  if (typeof value === "bigint") {
+    parsed = value;
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^[+-]?[0-9]+$/.test(trimmed)) {
+      throw new RangeError(`${label} must be a signed decimal integer`);
+    }
+    parsed = BigInt(trimmed);
+  } else if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) {
+      throw new RangeError(
+        `${label} must be a BigInt, decimal string, or safe integer to avoid IEEE-754 precision loss`,
+      );
+    }
+    parsed = BigInt(value);
+  } else {
+    throw new TypeError(`${label} must be a BigInt, decimal string, or safe integer`);
+  }
+  if (parsed < MIN_I64 || parsed > MAX_I64) {
+    throw new RangeError(`${label} is outside the signed 64-bit integer range`);
+  }
+  return parsed;
+}
+
+export function encodeRequest(params) {
+  const modeCode = MODE_CODES[params.mode] ?? 255;
+  const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
+  const targetKindCode = TARGET_KINDS[params.targetKind ?? "origin"] ?? 255;
+
+  const startSeed = parseSignedI64(params.startSeed ?? 0n, "startSeed");
+  const count = parseSignedI64(params.count, "count");
+  const targetX = Number(params.targetX ?? 0);
+  const targetZ = Number(params.targetZ ?? 0);
+  const targetRadius = Number(params.targetRadius ?? params.spawnRadius ?? 512);
+  const hutRadius = Number(params.hutRadius ?? 128);
+
+  const targetBiome = textEncoder.encode(params.targetBiome ?? "");
+  const centerBiome = textEncoder.encode(params.centerBiome ?? "");
+  const nearbyBiome = textEncoder.encode(params.nearbyBiome ?? "");
+  for (const [name, bytes] of [
+    ["targetBiome", targetBiome],
+    ["centerBiome", centerBiome],
+    ["nearbyBiome", nearbyBiome],
+  ]) {
+    if (bytes.byteLength > 0xffff) {
+      throw new RangeError(`${name} exceeds maximum ABI string length`);
+    }
+  }
+
+  let flags = 0;
+  let nearbyRadius = 0;
+  if (
+    params.nearbyBiomeRadius !== undefined &&
+    params.nearbyBiomeRadius !== null &&
+    params.nearbyBiomeRadius !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_NEARBY_RADIUS;
+    const rawRadius = Number(params.nearbyBiomeRadius);
+    // Out-of-range or non-integer radii map to 0xFFFFFFFF so WASM reports InvalidNearbyBiomeRadius.
+    nearbyRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
+  const totalBytes =
+    REQUEST_HEADER_BYTES +
+    targetBiome.byteLength +
+    centerBiome.byteLength +
+    nearbyBiome.byteLength;
+  const buffer = new ArrayBuffer(totalBytes);
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+
+  view.setUint32(0, ABI_VERSION, true);
+  view.setUint8(4, modeCode);
+  view.setUint8(5, versionCode);
+  view.setUint8(6, targetKindCode);
+  view.setUint8(7, flags);
+  view.setBigInt64(8, startSeed, true);
+  view.setBigInt64(16, count, true);
+  view.setFloat64(24, targetX, true);
+  view.setFloat64(32, targetZ, true);
+  view.setFloat64(40, targetRadius, true);
+  view.setFloat64(48, hutRadius, true);
+  view.setUint32(56, nearbyRadius, true);
+  view.setUint16(60, targetBiome.byteLength, true);
+  view.setUint16(62, centerBiome.byteLength, true);
+  view.setUint16(64, nearbyBiome.byteLength, true);
+  view.setUint16(66, 0, true);
+
+  let cursor = REQUEST_HEADER_BYTES;
+  bytes.set(targetBiome, cursor);
+  cursor += targetBiome.byteLength;
+  bytes.set(centerBiome, cursor);
+  cursor += centerBiome.byteLength;
+  bytes.set(nearbyBiome, cursor);
+  return bytes;
+}
+
+export function decodeResponse(bytes) {
+  if (bytes.byteLength < RESPONSE_HEADER_BYTES) {
+    throw new Error("WASM ABI response shorter than header");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const abiVersion = view.getUint32(0, true);
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`Unsupported WASM ABI response version: ${abiVersion}`);
+  }
+  const status = view.getUint32(4, true);
+  const scanned = view.getBigInt64(8, true);
+  const matchCount = view.getUint32(16, true);
+  const hutCount = view.getUint8(20);
+  const flags = view.getUint8(21);
+  const errorLen = view.getUint16(22, true);
+
+  if (status !== 0) {
+    if (bytes.byteLength !== RESPONSE_HEADER_BYTES + errorLen) {
+      throw new Error("WASM ABI error response length mismatch");
+    }
+    const error = textDecoder.decode(
+      bytes.subarray(RESPONSE_HEADER_BYTES, RESPONSE_HEADER_BYTES + errorLen),
+    );
+    return {
+      ok: false,
+      abiVersion,
+      errorCode: status,
+      errorName: ERROR_CODES[status] ?? "UnknownError",
+      error,
+    };
+  }
+
+  if (errorLen !== 0 || (hutCount !== 2 && hutCount !== 4)) {
+    throw new Error("Invalid WASM ABI Ok response header");
+  }
+  const recordBytes = 8 + 16 + 16 + hutCount * 16;
+  if (bytes.byteLength !== RESPONSE_HEADER_BYTES + matchCount * recordBytes) {
+    throw new Error("WASM ABI Ok response payload length mismatch");
+  }
+
+  const results = new Array(matchCount);
+  let offset = RESPONSE_HEADER_BYTES;
+  for (let i = 0; i < matchCount; i++) {
+    const seedBigInt = view.getBigInt64(offset, true);
+    const targetX = view.getFloat64(offset + 8, true);
+    const targetZ = view.getFloat64(offset + 16, true);
+    const afkX = view.getFloat64(offset + 24, true);
+    const afkZ = view.getFloat64(offset + 32, true);
+    const huts = new Array(hutCount);
+    let hutOffset = offset + 40;
+    for (let h = 0; h < hutCount; h++) {
+      huts[h] = [view.getFloat64(hutOffset, true), view.getFloat64(hutOffset + 8, true)];
+      hutOffset += 16;
+    }
+    results[i] = {
+      seed: seedBigInt.toString(),
+      seedBigInt,
+      targetX,
+      targetZ,
+      afkX,
+      afkZ,
+      huts,
+    };
+    offset += recordBytes;
+  }
+
+  return {
+    ok: true,
+    abiVersion,
+    scanned,
+    hasExplicitTarget: (flags & RESP_FLAG_EXPLICIT_TARGET) !== 0,
+    results,
+  };
+}
+
+export function createWasiImports(getMemory) {
+  return {
+    wasi_snapshot_preview1: {
+      environ_sizes_get(countPtr, bytesPtr) {
+        const view = new DataView(getMemory().buffer);
+        view.setUint32(countPtr, 0, true);
+        view.setUint32(bytesPtr, 0, true);
+        return 0;
+      },
+      environ_get() {
+        return 0;
+      },
+      fd_close() {
+        return 8;
+      },
+      fd_fdstat_get() {
+        return 8;
+      },
+      fd_prestat_get() {
+        return 8;
+      },
+      fd_prestat_dir_name() {
+        return 8;
+      },
+      fd_seek() {
+        return 8;
+      },
+      fd_write(fd, iov, iovCount, writtenPtr) {
+        const buffer = getMemory().buffer;
+        const view = new DataView(buffer);
+        const decoder = new TextDecoder();
+        let total = 0;
+        let text = "";
+        for (let i = 0; i < iovCount; i++) {
+          const ptr = view.getUint32(iov + i * 8, true);
+          const len = view.getUint32(iov + i * 8 + 4, true);
+          total += len;
+          text += decoder.decode(new Uint8Array(buffer, ptr, len), { stream: true });
+        }
+        const message = text + decoder.decode();
+        if (message) (fd === 2 ? console.error : console.log)(message);
+        view.setUint32(writtenPtr, total, true);
+        return 0;
+      },
+      proc_exit(code) {
+        throw new Error(`WASM module exited with status ${code}`);
+      },
+    },
+  };
+}
+
+export async function instantiateWasmEngine(source) {
+  let instance;
+  const imports = createWasiImports(() => instance.exports.memory);
+
+  if (source instanceof WebAssembly.Module) {
+    instance = await WebAssembly.instantiate(source, imports);
+  } else if (typeof Response !== "undefined" && source instanceof Response) {
+    const result = await WebAssembly.instantiateStreaming(source, imports);
+    instance = result.instance;
+  } else {
+    const result = await WebAssembly.instantiate(source, imports);
+    instance = result.instance;
+  }
+
+  const exports = instance.exports;
+  exports._initialize?.();
+
+  const abiVersion = exports.wasm_abi_version();
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`Expected WASM ABI version ${ABI_VERSION}, got ${abiVersion}`);
+  }
+
+  function call(fn, paramsOrBytes) {
+    const reqBytes =
+      paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeRequest(paramsOrBytes);
+    const reqLen = reqBytes.byteLength;
+    const reqPtr = reqLen > 0 ? exports.wasm_alloc(reqLen) : 0;
+    if (reqLen > 0 && reqPtr === 0) {
+      throw new Error("WASM allocator failed");
+    }
+    let resHandle = 0;
+    try {
+      if (reqLen > 0) {
+        new Uint8Array(exports.memory.buffer, reqPtr, reqLen).set(reqBytes);
+      }
+      resHandle = fn(reqPtr, reqLen);
+      const resPtr = exports.wasm_buffer_ptr(resHandle);
+      const resLen = exports.wasm_buffer_len(resHandle);
+      const copy = new Uint8Array(resLen);
+      if (resLen > 0) {
+        copy.set(new Uint8Array(exports.memory.buffer, resPtr, resLen));
+      }
+      return decodeResponse(copy);
+    } finally {
+      if (resHandle !== 0) exports.wasm_buffer_free(resHandle);
+      if (reqLen > 0) exports.wasm_dealloc(reqPtr, reqLen);
+    }
+  }
+
+  return {
+    abiVersion,
+    get memory() {
+      return exports.memory;
+    },
+    validate(paramsOrBytes) {
+      return call(exports.wasm_validate, paramsOrBytes);
+    },
+    scan(paramsOrBytes) {
+      return call(exports.wasm_scan, paramsOrBytes);
+    },
+  };
+}

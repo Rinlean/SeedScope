@@ -1,6 +1,7 @@
 param(
     [string]$WasiSdk = $env:WASI_SDK_PATH,
-    [switch]$Test
+    [switch]$Test,
+    [switch]$Parity
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,4 +58,17 @@ $artifact = Join-Path $buildDir "$target/release/mc_seed_finder.wasm"
 if (-not (Test-Path -LiteralPath $artifact)) {
     throw "Expected WASM artifact not found at $artifact"
 }
+
+if ($Parity) {
+    Push-Location -LiteralPath $repo
+    try {
+        cargo build --release --locked
+        if ($LASTEXITCODE -ne 0) { throw "Native release build failed (exit $LASTEXITCODE)." }
+        node scripts/verify-wasm-parity.mjs $artifact
+        if ($LASTEXITCODE -ne 0) { throw "WASM parity verification failed (exit $LASTEXITCODE)." }
+    } finally {
+        Pop-Location
+    }
+}
+
 Write-Output $artifact

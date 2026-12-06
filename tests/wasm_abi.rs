@@ -1,0 +1,469 @@
+use mc_seed_finder::{
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
+    conditions::CoordinateDimension,
+    find_confirmed_double_with_biome_filters, find_confirmed_quad_with_biome_filters,
+    jobs::JobMode,
+    spawn::{
+        find_confirmed_double_near_spawn_with_biome, find_confirmed_quad_near_spawn_with_biome,
+        EstimatedSpawnRecipe,
+    },
+    wasm_abi::{
+        decode_response, encode_request, handle_scan, handle_validate, AbiErrorCode, AbiResponse,
+        AbiTargetKind, ScanRequest, ABI_VERSION,
+    },
+    HutSearchRecipe,
+};
+
+fn base_request(start_seed: i64, count: i64) -> ScanRequest {
+    ScanRequest {
+        mode: JobMode::Double,
+        version: JavaVersion::V1_21_4,
+        target_kind: AbiTargetKind::Origin,
+        start_seed,
+        count,
+        target_x: 0.0,
+        target_z: 0.0,
+        target_radius: 512.0,
+        hut_radius: 128.0,
+        target_biome: String::new(),
+        center_biome: String::new(),
+        nearby_biome: String::new(),
+        nearby_biome_radius: None,
+    }
+}
+
+#[test]
+fn roundtrips_exact_i64_seeds_and_double_matches_for_2120_negative_and_2_pow_53() {
+    let cases = [
+        (0_i64, 10_000_i64),
+        (-9_007_199_254_754_573_i64, 1_i64),
+        (-50_000_i64, 5_000_i64),
+        (9_007_199_254_740_992_i64, 5_000_i64),
+        (i64::MIN, 1_i64),
+        (i64::MAX - 2, 3_i64),
+    ];
+
+    for (start_seed, count) in cases {
+        let req = base_request(start_seed, count);
+        let wire = encode_request(&req);
+        let raw_response = handle_scan(&wire);
+        let decoded = decode_response(&raw_response).expect("valid response envelope");
+        let AbiResponse::Ok {
+            scanned,
+            has_explicit_target,
+            matches,
+        } = decoded
+        else {
+            panic!("expected Ok response for start_seed={start_seed}, count={count}");
+        };
+        assert_eq!(scanned, count);
+        assert!(!has_explicit_target);
+
+        let (_, expected) = find_confirmed_double_with_biome_filters(
+            start_seed,
+            count,
+            HutSearchRecipe::default(),
+            JavaVersion::V1_21_4,
+            None,
+            None,
+            Some(1),
+        );
+        assert_eq!(
+            matches.len(),
+            expected.len(),
+            "match count mismatch for start_seed={start_seed}, count={count}"
+        );
+        for (actual, expect) in matches.iter().zip(&expected) {
+            assert_eq!(actual.seed, expect.seed);
+            assert_eq!(actual.target, (0.0, 0.0));
+            assert_eq!(actual.afk, (expect.afk_x, expect.afk_z));
+            assert_eq!(actual.huts.as_slice(), &expect.hut_coords());
+        }
+        if start_seed == 0 {
+            assert_eq!(matches.len(), 12);
+            assert_eq!(matches[0].seed, 2120);
+            assert_eq!(matches[0].afk, (-96.0, -360.0));
+            assert_eq!(matches[0].huts, vec![(-200.0, -392.0), (8.0, -328.0)]);
+        }
+        if start_seed == -9_007_199_254_754_573 {
+            assert_eq!(matches.len(), 1);
+            assert_eq!(matches[0].seed, -9_007_199_254_754_573);
+            assert_eq!(matches[0].huts, vec![(-136.0, -456.0), (88.0, -424.0)]);
+        }
+    }
+}
+
+#[test]
+fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // Double + Nether projection + target/center/nearby biomes at boundary 84 vs 85
+        for (radius, expected_len) in [(84_u32, 0_usize), (85_u32, 1_usize)] {
+            let req = ScanRequest {
+                mode: JobMode::Double,
+                version,
+                target_kind: AbiTargetKind::CustomNether,
+                start_seed: 257,
+                count: 1,
+                target_x: 500.0,
+                target_z: 490.0,
+                target_radius: 16.0,
+                hut_radius: 128.0,
+                target_biome: "swamp".into(),
+                center_biome: "swamp".into(),
+                nearby_biome: "plains".into(),
+                nearby_biome_radius: Some(radius),
+            };
+            let decoded = decode_response(&handle_scan(&encode_request(&req))).unwrap();
+            let AbiResponse::Ok {
+                scanned,
+                has_explicit_target,
+                matches,
+            } = decoded
+            else {
+                panic!("expected Ok");
+            };
+            assert_eq!(scanned, 1);
+            assert!(has_explicit_target);
+            assert_eq!(matches.len(), expected_len);
+            if let Some(hit) = matches.first() {
+                assert_eq!(hit.seed, 257);
+                assert_eq!(hit.target, (4000.0, 3920.0));
+                assert_eq!(hit.afk, (4000.0, 3920.0));
+                assert_eq!(hit.huts, vec![(3880.0, 3912.0), (4120.0, 3928.0)]);
+            }
+        }
+
+        // Quad + fractional Nether projection + all biome filters
+        let quad_req = ScanRequest {
+            mode: JobMode::Quad,
+            version,
+            target_kind: AbiTargetKind::CustomNether,
+            start_seed: 54382,
+            count: 1,
+            target_x: -23.0625,
+            target_z: 45.53125,
+            target_radius: 120.0,
+            hut_radius: 256.0,
+            target_biome: "plains".into(),
+            center_biome: "swamp".into(),
+            nearby_biome: "plains".into(),
+            nearby_biome_radius: Some(1),
+        };
+        let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
+        let AbiResponse::Ok {
+            has_explicit_target,
+            matches,
+            ..
+        } = decoded
+        else {
+            panic!("expected Ok for quad");
+        };
+        assert!(has_explicit_target);
+
+        let swamp = CenterBiome::parse_for_java_version("swamp", version).unwrap();
+        let plains = CenterBiome::parse_for_java_version("plains", version).unwrap();
+        let projected = CoordinateDimension::Nether.project_to_overworld((-23.0625, 45.53125));
+        let (_, expected) = find_confirmed_quad_with_biome_filters(
+            54382,
+            1,
+            HutSearchRecipe {
+                target: projected,
+                target_radius: 120.0,
+                hut_radius: 256.0,
+                center_biome: Some(swamp),
+            },
+            version,
+            Some(plains),
+            NearbyBiomeFilter::new(plains, 1),
+            Some(1),
+        );
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].seed, expected[0].seed);
+        assert_eq!(matches[0].target, (-184.5, 364.25));
+        assert_eq!(matches[0].afk, (expected[0].afk_x, expected[0].afk_z));
+        assert_eq!(matches[0].huts.as_slice(), &expected[0].huts);
+    }
+}
+
+#[test]
+fn matches_native_for_estimated_spawn_double_and_quad() {
+    let double_req = ScanRequest {
+        mode: JobMode::Double,
+        version: JavaVersion::V1_21_4,
+        target_kind: AbiTargetKind::EstimatedSpawn,
+        start_seed: -1400,
+        count: 3550,
+        target_x: 0.0,
+        target_z: 0.0,
+        target_radius: 512.0,
+        hut_radius: 128.0,
+        target_biome: "swamp".into(),
+        center_biome: "swamp".into(),
+        nearby_biome: String::new(),
+        nearby_biome_radius: None,
+    };
+    let decoded = decode_response(&handle_scan(&encode_request(&double_req))).unwrap();
+    let AbiResponse::Ok {
+        scanned,
+        has_explicit_target,
+        matches,
+    } = decoded
+    else {
+        panic!("expected Ok");
+    };
+    assert_eq!(scanned, 3550);
+    assert!(has_explicit_target);
+
+    let swamp = Some(CenterBiome::parse_for_java_version("swamp", JavaVersion::V1_21_4).unwrap());
+    let (_, expected) = find_confirmed_double_near_spawn_with_biome(
+        -1400,
+        3550,
+        EstimatedSpawnRecipe {
+            target_radius: 512.0,
+            hut_radius: 128.0,
+            center_biome: swamp,
+            target_biome: swamp,
+        },
+        JavaVersion::V1_21_4,
+        None,
+        Some(1),
+    );
+    assert_eq!(matches.len(), expected.len());
+    let seeds: Vec<_> = matches.iter().map(|m| m.seed).collect();
+    assert_eq!(seeds, [-1356, 1304, 2120, 2142]);
+    for (actual, expect) in matches.iter().zip(&expected) {
+        assert_eq!(actual.seed, expect.hit.seed);
+        assert_eq!(
+            actual.target,
+            (f64::from(expect.target.0), f64::from(expect.target.1))
+        );
+        assert_eq!(actual.afk, (expect.hit.afk_x, expect.hit.afk_z));
+        assert_eq!(actual.huts.as_slice(), &expect.hit.hut_coords());
+    }
+
+    let quad_req = ScanRequest {
+        mode: JobMode::Quad,
+        version: JavaVersion::V1_21_4,
+        target_kind: AbiTargetKind::EstimatedSpawn,
+        start_seed: 54382,
+        count: 1,
+        target_x: 0.0,
+        target_z: 0.0,
+        target_radius: 512.0,
+        hut_radius: 256.0,
+        target_biome: "forest".into(),
+        center_biome: "swamp".into(),
+        nearby_biome: "forest".into(),
+        nearby_biome_radius: Some(1),
+    };
+    let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
+    let AbiResponse::Ok { matches, .. } = decoded else {
+        panic!("expected Ok");
+    };
+    let forest = CenterBiome::parse_for_java_version("forest", JavaVersion::V1_21_4).unwrap();
+    let (_, expected_quad) = find_confirmed_quad_near_spawn_with_biome(
+        54382,
+        1,
+        EstimatedSpawnRecipe {
+            target_radius: 512.0,
+            hut_radius: 256.0,
+            center_biome: swamp,
+            target_biome: Some(forest),
+        },
+        JavaVersion::V1_21_4,
+        NearbyBiomeFilter::new(forest, 1),
+        Some(1),
+    );
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].target, (120.0, 8.0));
+    assert_eq!(matches[0].huts.as_slice(), &expected_quad[0].hit.huts);
+}
+
+#[test]
+fn reports_structured_validation_errors_without_panicking() {
+    let assert_err = |wire: &[u8], expected_code: AbiErrorCode| {
+        for raw in [handle_validate(wire), handle_scan(wire)] {
+            let decoded = decode_response(&raw).expect("error envelope decodes");
+            match decoded {
+                AbiResponse::Err { code, message } => {
+                    assert_eq!(code, expected_code, "message={message}");
+                    assert!(!message.is_empty());
+                }
+                AbiResponse::Ok { .. } => {
+                    panic!("expected error {expected_code:?}, got Ok");
+                }
+            }
+        }
+    };
+
+    // Truncated request
+    assert_err(&[0_u8; 12], AbiErrorCode::MalformedRequest);
+
+    // Unsupported ABI version
+    let mut bad_version = encode_request(&base_request(0, 1));
+    bad_version[0..4].copy_from_slice(&(ABI_VERSION + 1).to_le_bytes());
+    assert_err(&bad_version, AbiErrorCode::UnsupportedAbiVersion);
+
+    // Invalid mode, java version, target kind
+    let mut bad_mode = encode_request(&base_request(0, 1));
+    bad_mode[4] = 9;
+    assert_err(&bad_mode, AbiErrorCode::InvalidMode);
+
+    let mut bad_java = encode_request(&base_request(0, 1));
+    bad_java[5] = 9;
+    assert_err(&bad_java, AbiErrorCode::InvalidJavaVersion);
+
+    let mut bad_target = encode_request(&base_request(0, 1));
+    bad_target[6] = 9;
+    assert_err(&bad_target, AbiErrorCode::InvalidTargetKind);
+
+    // Trailing bytes
+    let mut trailing = encode_request(&base_request(0, 1));
+    trailing.push(0);
+    assert_err(&trailing, AbiErrorCode::MalformedRequest);
+
+    // Non-zero custom coordinates on Origin / EstimatedSpawn
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_x: 10.0,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::MalformedRequest,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::EstimatedSpawn,
+            target_z: 1.0,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::MalformedRequest,
+    );
+
+    // Seed interval errors
+    assert_err(&encode_request(&base_request(0, 0)), AbiErrorCode::InvalidSeedInterval);
+    assert_err(&encode_request(&base_request(0, -1)), AbiErrorCode::InvalidSeedInterval);
+    assert_err(
+        &encode_request(&base_request(i64::MAX, 2)),
+        AbiErrorCode::InvalidSeedInterval,
+    );
+
+    // Search area errors
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_radius: 0.0,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidSearchArea,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            hut_radius: f64::NAN,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidSearchArea,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomNether,
+            target_x: 268_435_456.0,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidSearchArea,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::EstimatedSpawn,
+            target_radius: 2_147_483_000.0,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidSearchArea,
+    );
+
+    // Biome validation errors (including 1.21.1 vs 1.21.4 pale_garden)
+    assert_err(
+        &encode_request(&ScanRequest {
+            version: JavaVersion::V1_21_1,
+            target_biome: "pale_garden".into(),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidTargetBiome,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            version: JavaVersion::V1_21_1,
+            center_biome: "pale_garden".into(),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidCenterBiome,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            version: JavaVersion::V1_21_1,
+            nearby_biome: "pale_garden".into(),
+            nearby_biome_radius: Some(16),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidNearbyBiome,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            nearby_biome: "plains".into(),
+            nearby_biome_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteNearbyBiome,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            nearby_biome: String::new(),
+            nearby_biome_radius: Some(16),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteNearbyBiome,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            nearby_biome: "plains".into(),
+            nearby_biome_radius: Some(0),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidNearbyBiomeRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            nearby_biome: "plains".into(),
+            nearby_biome_radius: Some(129),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidNearbyBiomeRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: -2_147_483_640.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            nearby_biome: "plains".into(),
+            nearby_biome_radius: Some(85),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidNearbyBiomeArea,
+    );
+
+    // Valid request passes handle_validate with 0 scanned and 0 matches
+    let valid_wire = encode_request(&ScanRequest {
+        version: JavaVersion::V1_21_4,
+        target_biome: "pale_garden".into(),
+        ..base_request(0, 1)
+    });
+    let validated = decode_response(&handle_validate(&valid_wire)).unwrap();
+    assert_eq!(
+        validated,
+        AbiResponse::Ok {
+            scanned: 0,
+            has_explicit_target: false,
+            matches: Vec::new(),
+        }
+    );
+}

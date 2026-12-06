@@ -10,6 +10,7 @@ pub mod search;
 pub mod server;
 pub mod spawn;
 pub mod structures;
+pub mod wasm_abi;
 
 use biome::{BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};

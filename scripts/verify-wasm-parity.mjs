@@ -1,0 +1,782 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+import {
+  ABI_VERSION,
+  encodeRequest,
+  instantiateWasmEngine,
+  parseSignedI64,
+} from "../web/wasm-abi.mjs";
+
+const execFileAsync = promisify(execFile);
+const wasmPath = resolve(
+  process.argv[2] ?? "target/wasm32-wasip1/release/mc_seed_finder.wasm",
+);
+const nativeBin = resolve(
+  process.argv[3] ??
+    (process.platform === "win32"
+      ? "target/release/mc-seed-finder.exe"
+      : "target/release/mc-seed-finder"),
+);
+
+async function startNativeServer(binaryPath) {
+  const child = spawn(binaryPath, ["serve", "--port", "0", "--threads", "2"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+
+  const url = await new Promise((done, reject) => {
+    let stdout = "";
+    let stderr = "";
+    const timeout = setTimeout(() => {
+      reject(new Error(`Timed out waiting for native server.\nstdout: ${stdout}\nstderr: ${stderr}`));
+    }, 10_000);
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString("utf8");
+      const match = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)\/app\//);
+      if (match) {
+        clearTimeout(timeout);
+        done(`http://127.0.0.1:${match[1]}`);
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.once("error", (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Native server exited early with code ${code}.\nstderr: ${stderr}`));
+    });
+  });
+
+  return {
+    url,
+    async stop() {
+      if (child.exitCode === null) {
+        child.kill();
+        await new Promise((done) => child.once("exit", done));
+      }
+    },
+  };
+}
+
+function buildApiQuery(req) {
+  const params = new URLSearchParams({
+    mode: req.mode,
+    version: req.version,
+    start_seed: String(req.startSeed),
+    count: String(req.count),
+    spawn_radius: String(req.targetRadius),
+    hut_radius: String(req.hutRadius),
+    threads: "2",
+  });
+  if (req.targetKind === "estimated_spawn") {
+    params.set("target", "estimated_spawn");
+  } else if (req.targetKind === "overworld") {
+    params.set("target_x", String(req.targetX));
+    params.set("target_z", String(req.targetZ));
+  } else if (req.targetKind === "nether") {
+    params.set("target_x", String(req.targetX));
+    params.set("target_z", String(req.targetZ));
+    params.set("target_dimension", "nether");
+  }
+  if (req.targetBiome) params.set("target_biome", req.targetBiome);
+  if (req.centerBiome) params.set("center_biome", req.centerBiome);
+  if (req.nearbyBiome) params.set("nearby_biome", req.nearbyBiome);
+  if (req.nearbyBiomeRadius !== undefined && req.nearbyBiomeRadius !== null) {
+    params.set("nearby_biome_radius", String(req.nearbyBiomeRadius));
+  }
+  return params.toString();
+}
+
+function parseCliMatches(stdout) {
+  const matches = [];
+  let current = null;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const seedMatch = line.match(/^Match #\d+: seed (-?\d+)$/);
+    if (seedMatch) {
+      if (current) matches.push(current);
+      current = { seed: seedMatch[1], target: null, afk: null, huts: [] };
+      continue;
+    }
+    if (!current) continue;
+    const spawnMatch = line.match(/^Estimated spawn: X: (-?\d+), Z: (-?\d+)$/);
+    if (spawnMatch) {
+      current.target = [Number(spawnMatch[1]), Number(spawnMatch[2])];
+      continue;
+    }
+    const afkMatch = line.match(/^AFK spot\s*:\s*X: (-?\d+(?:\.\d+)?), Z: (-?\d+(?:\.\d+)?)$/);
+    if (afkMatch) {
+      current.afk = [Number(afkMatch[1]), Number(afkMatch[2])];
+      continue;
+    }
+    const hutMatch = line.match(/^Hut \d+\s*:\s*X: (-?\d+(?:\.\d+)?), Z: (-?\d+(?:\.\d+)?)$/);
+    if (hutMatch) {
+      current.huts.push([Number(hutMatch[1]), Number(hutMatch[2])]);
+    }
+  }
+  if (current) matches.push(current);
+  return matches;
+}
+
+function assertMatchesApi(label, wasmRes, apiJson, req) {
+  assert.equal(
+    wasmRes.ok,
+    true,
+    `${label}: expected ok, got ${wasmRes.errorName ?? "error"}: ${wasmRes.error ?? ""}`,
+  );
+  assert.equal(wasmRes.abiVersion, ABI_VERSION, label);
+  assert.equal(wasmRes.scanned, BigInt(apiJson.scanned), `${label}: scanned mismatch`);
+  assert.equal(
+    wasmRes.results.length,
+    apiJson.results.length,
+    `${label}: match count mismatch (wasm=${wasmRes.results.length}, api=${apiJson.results.length})`,
+  );
+
+  const expectedTarget =
+    req.targetKind === "nether"
+      ? [req.targetX * 8, req.targetZ * 8]
+      : req.targetKind === "overworld"
+        ? [req.targetX, req.targetZ]
+        : [0, 0];
+
+  for (let i = 0; i < wasmRes.results.length; i++) {
+    const w = wasmRes.results[i];
+    const a = apiJson.results[i];
+    assert.equal(w.seed, a.seed, `${label}[${i}]: seed mismatch`);
+    assert.equal(w.seedBigInt, BigInt(a.seed), `${label}[${i}]: seedBigInt mismatch`);
+    assert.equal(w.afkX, a.afkX, `${label}[${i}]: afkX mismatch`);
+    assert.equal(w.afkZ, a.afkZ, `${label}[${i}]: afkZ mismatch`);
+    assert.deepEqual(w.huts, a.huts, `${label}[${i}]: huts mismatch`);
+    if (req.targetKind === "nether" || req.targetKind === "estimated_spawn") {
+      assert.equal(wasmRes.hasExplicitTarget, true, `${label}: hasExplicitTarget`);
+      assert.equal(w.targetX, a.targetX, `${label}[${i}]: targetX mismatch`);
+      assert.equal(w.targetZ, a.targetZ, `${label}[${i}]: targetZ mismatch`);
+    } else {
+      assert.equal(wasmRes.hasExplicitTarget, false, `${label}: hasExplicitTarget`);
+      assert.equal(w.targetX, expectedTarget[0], `${label}[${i}]: fixed targetX mismatch`);
+      assert.equal(w.targetZ, expectedTarget[1], `${label}[${i}]: fixed targetZ mismatch`);
+    }
+  }
+}
+
+async function main() {
+  // 1. JS boundary refuses IEEE-754 unsafe numbers for i64 seeds
+  assert.throws(() => parseSignedI64(9007199254740992, "startSeed"), RangeError);
+  assert.throws(() => parseSignedI64(-9007199254740992, "startSeed"), RangeError);
+  assert.equal(parseSignedI64("9007199254740992", "startSeed"), 9007199254740992n);
+  assert.equal(parseSignedI64(9007199254740993n, "startSeed"), 9007199254740993n);
+  assert.equal(parseSignedI64("-9223372036854775808", "startSeed"), -(2n ** 63n));
+  assert.equal(parseSignedI64("9223372036854775807", "startSeed"), 2n ** 63n - 1n);
+  assert.throws(() => parseSignedI64("9223372036854775808", "startSeed"), RangeError);
+  assert.throws(() => parseSignedI64("-9223372036854775809", "startSeed"), RangeError);
+
+  // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
+  const wasmBytes = await readFile(wasmPath);
+  const engine = await instantiateWasmEngine(wasmBytes);
+  assert.equal(engine.abiVersion, ABI_VERSION);
+
+  const server = await startNativeServer(nativeBin);
+  try {
+    // 3. Parity cases comparing WASM binary ABI vs live native loopback HTTP API
+    const cases = [
+      {
+        label: "default-double-0-10000-v1.21.4 (seed 2120 + 12 matches)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "10000",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        check(res) {
+          assert.equal(res.results.length, 12);
+          assert.equal(res.results[0].seed, "2120");
+          assert.equal(res.results[0].afkX, -96);
+          assert.equal(res.results[0].afkZ, -360);
+          assert.deepEqual(res.results[0].huts, [[-200, -392], [8, -328]]);
+        },
+      },
+      {
+        label: "default-double-0-10000-v1.21.1",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "origin",
+          startSeed: 0n,
+          count: 10000n,
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        check(res) {
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "negative-64bit-seed (-9007199254754573)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "-9007199254754573",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "-9007199254754573");
+          assert.deepEqual(res.results[0].huts, [[-136, -456], [88, -424]]);
+        },
+      },
+      {
+        label: "negative-range (-50000 + 10000)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "-50000",
+          count: "10000",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        check(res) {
+          assert.ok(res.results.length > 0, "expected negative-seed matches");
+          assert.ok(res.results.every((r) => r.seedBigInt < 0n));
+        },
+      },
+      {
+        label: "above-2^53-range (9007199254740992 + 20000)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "9007199254740992",
+          count: "20000",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        check(res) {
+          assert.ok(res.results.length > 0, "expected matches above 2^53");
+          // Confirm at least one odd seed > 2^53 would have been corrupted by IEEE-754 Number
+          assert.ok(
+            res.results.some((r) => (r.seedBigInt & 1n) === 1n),
+            "expected at least one odd seed above 2^53",
+          );
+        },
+      },
+      {
+        label: "quad-above-2^53 (26298249187672994)",
+        req: {
+          mode: "quad",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "26298249187672994",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "26298249187672994");
+          assert.equal(res.results[0].huts.length, 4);
+        },
+      },
+      {
+        label: "signed-i64-min-endpoint",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "-9223372036854775808",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "signed-i64-max-endpoint",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "9223372036854775805",
+          count: "3",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "nether-double-all-biomes-radius-84 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          targetBiome: "swamp",
+          centerBiome: "swamp",
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 84,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "nether-double-all-biomes-radius-85 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          targetBiome: "swamp",
+          centerBiome: "swamp",
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 85,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].targetX, 4000);
+          assert.equal(res.results[0].targetZ, 3920);
+        },
+      },
+      {
+        label: "nether-quad-fractional-all-biomes-v1.21.1",
+        req: {
+          mode: "quad",
+          version: "1.21.1",
+          targetKind: "nether",
+          startSeed: "54382",
+          count: "1",
+          targetX: -23.0625,
+          targetZ: 45.53125,
+          targetRadius: 120,
+          hutRadius: 256,
+          targetBiome: "plains",
+          centerBiome: "swamp",
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 1,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].targetX, -184.5);
+          assert.equal(res.results[0].targetZ, 364.25);
+        },
+      },
+      {
+        label: "estimated-spawn-negative-and-positive-with-biomes",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "-1400",
+          count: "3550",
+          targetRadius: 512,
+          hutRadius: 128,
+          targetBiome: "swamp",
+          centerBiome: "swamp",
+        },
+        check(res) {
+          assert.deepEqual(
+            res.results.map((r) => r.seed),
+            ["-1356", "1304", "2120", "2142"],
+          );
+        },
+      },
+      {
+        label: "estimated-spawn-quad-with-all-biomes",
+        req: {
+          mode: "quad",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "54382",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 256,
+          targetBiome: "forest",
+          centerBiome: "swamp",
+          nearbyBiome: "forest",
+          nearbyBiomeRadius: 1,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].targetX, 120);
+          assert.equal(res.results[0].targetZ, 8);
+        },
+      },
+      {
+        label: "version-divergent-pale_garden-v1.21.4",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "257",
+          count: "1",
+          targetX: -4320,
+          targetZ: -11200,
+          targetRadius: 512,
+          hutRadius: 128,
+          targetBiome: "pale_garden",
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const apiResp = await fetch(`${server.url}/api/search?${buildApiQuery(testCase.req)}`);
+      assert.equal(apiResp.status, 200, `${testCase.label}: native API returned ${apiResp.status}`);
+      const apiJson = await apiResp.json();
+      const wasmValidated = engine.validate(testCase.req);
+      assert.equal(wasmValidated.ok, true, `${testCase.label}: wasm validate failed`);
+      const wasmRes = engine.scan(testCase.req);
+      assertMatchesApi(testCase.label, wasmRes, apiJson, testCase.req);
+      testCase.check?.(wasmRes);
+    }
+
+    // 4. Native CLI parity on known seeds (2120, negative -9007199254754573, and 9007199254740992 window)
+    const cliChecks = [
+      {
+        label: "cli-seed-2120",
+        args: ["search", "1", "--start-seed", "2120", "--mode", "double", "--threads", "2"],
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "cli-negative-64bit",
+        args: [
+          "search",
+          "1",
+          "--start-seed=-9007199254754573",
+          "--mode",
+          "double",
+          "--threads",
+          "2",
+        ],
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "-9007199254754573",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "cli-9007199254740992-window",
+        args: [
+          "search",
+          "10000",
+          "--start-seed",
+          "9007199254740992",
+          "--mode",
+          "double",
+          "--threads",
+          "2",
+        ],
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "9007199254740992",
+          count: "10000",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "cli-estimated-spawn-54382-quad",
+        args: [
+          "search",
+          "1",
+          "--start-seed",
+          "54382",
+          "--mode",
+          "quad",
+          "--estimated-spawn",
+          "--hut-radius",
+          "256",
+          "--center-biome",
+          "swamp",
+          "--target-biome",
+          "forest",
+          "--threads",
+          "2",
+        ],
+        req: {
+          mode: "quad",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "54382",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 256,
+          centerBiome: "swamp",
+          targetBiome: "forest",
+        },
+      },
+    ];
+
+    for (const check of cliChecks) {
+      const { stdout } = await execFileAsync(nativeBin, check.args, { windowsHide: true });
+      const cliMatches = parseCliMatches(stdout);
+      const wasmRes = engine.scan(check.req);
+      assert.equal(wasmRes.ok, true, check.label);
+      const wasmFirst10 = wasmRes.results.slice(0, 10);
+      assert.equal(wasmFirst10.length, cliMatches.length, `${check.label}: CLI match count`);
+      for (let i = 0; i < cliMatches.length; i++) {
+        assert.equal(wasmFirst10[i].seed, cliMatches[i].seed, `${check.label}[${i}]: seed`);
+        assert.deepEqual(
+          [wasmFirst10[i].afkX, wasmFirst10[i].afkZ],
+          cliMatches[i].afk,
+          `${check.label}[${i}]: afk`,
+        );
+        assert.deepEqual(wasmFirst10[i].huts, cliMatches[i].huts, `${check.label}[${i}]: huts`);
+        if (cliMatches[i].target) {
+          assert.deepEqual(
+            [wasmFirst10[i].targetX, wasmFirst10[i].targetZ],
+            cliMatches[i].target,
+            `${check.label}[${i}]: target`,
+          );
+        }
+      }
+    }
+
+    // 5. Validation error parity between WASM binary ABI and native HTTP API (HTTP 400)
+    const invalidCases = [
+      {
+        label: "overflowing-i64-interval",
+        expectedError: "InvalidSeedInterval",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "9223372036854775807",
+          count: "2",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "zero-count",
+        expectedError: "InvalidSeedInterval",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "0",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "pale_garden-on-1.21.1-target",
+        expectedError: "InvalidTargetBiome",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          targetBiome: "pale_garden",
+        },
+      },
+      {
+        label: "unknown-center-biome",
+        expectedError: "InvalidCenterBiome",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          centerBiome: "unknown_biome",
+        },
+      },
+      {
+        label: "nearby-radius-0",
+        expectedError: "InvalidNearbyBiomeRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 0,
+        },
+      },
+      {
+        label: "nearby-radius-129",
+        expectedError: "InvalidNearbyBiomeRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 129,
+        },
+      },
+      {
+        label: "nearby-radius-fractional-84.5",
+        expectedError: "InvalidNearbyBiomeRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 84.5,
+        },
+      },
+      {
+        label: "nearby-radius-u16-wraparound-65536",
+        expectedError: "InvalidNearbyBiomeRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 65536,
+        },
+      },
+      {
+        label: "unsupported-java-version-1.21.2",
+        expectedError: "InvalidJavaVersion",
+        req: {
+          mode: "double",
+          version: "1.21.2",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "nearby-incomplete-biome-only",
+        expectedError: "IncompleteNearbyBiome",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          nearbyBiome: "plains",
+        },
+      },
+      {
+        label: "nether-overflow",
+        expectedError: "InvalidSearchArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "nether",
+          startSeed: "0",
+          count: "1",
+          targetX: 268435456,
+          targetZ: 0,
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+      },
+      {
+        label: "nearby-area-out-of-bounds",
+        expectedError: "InvalidNearbyBiomeArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: -2147483640,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          nearbyBiome: "plains",
+          nearbyBiomeRadius: 85,
+        },
+      },
+    ];
+
+    for (const invalid of invalidCases) {
+      const apiResp = await fetch(`${server.url}/api/search?${buildApiQuery(invalid.req)}`);
+      assert.equal(apiResp.status, 400, `${invalid.label}: expected API 400`);
+      const wasmVal = engine.validate(invalid.req);
+      const wasmScan = engine.scan(invalid.req);
+      for (const res of [wasmVal, wasmScan]) {
+        assert.equal(res.ok, false, `${invalid.label}: expected WASM error`);
+        assert.equal(res.errorName, invalid.expectedError, `${invalid.label}: errorName`);
+        assert.ok(res.error.length > 0, `${invalid.label}: non-empty error message`);
+      }
+    }
+
+    // Malformed raw wire bytes (truncated + wrong ABI version) do not trap WASM
+    const truncated = engine.scan(new Uint8Array(8));
+    assert.equal(truncated.ok, false);
+    assert.equal(truncated.errorName, "MalformedRequest");
+
+    const wrongVersion = encodeRequest(cases[0].req);
+    new DataView(wrongVersion.buffer, wrongVersion.byteOffset, wrongVersion.byteLength).setUint32(
+      0,
+      ABI_VERSION + 99,
+      true,
+    );
+    const badVer = engine.scan(wrongVersion);
+    assert.equal(badVer.ok, false);
+    assert.equal(badVer.errorName, "UnsupportedAbiVersion");
+
+    console.log(
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, and ${invalidCases.length + 2} validation error cases matched native output.`,
+    );
+  } finally {
+    await server.stop();
+  }
+}
+
+await main();
