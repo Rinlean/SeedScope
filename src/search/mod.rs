@@ -3,8 +3,11 @@
 //! future condition) reuse the same Pass-1 scan. Callers still own the
 //! biome-confirmation step.
 
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 #[derive(Debug)]
 pub struct Pass1Result<M> {
@@ -58,15 +61,25 @@ where
         "invalid seed interval"
     );
 
+    #[cfg(not(target_arch = "wasm32"))]
     let time = Instant::now();
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     let matches: Vec<M> = (0..count)
         .into_par_iter()
         .filter_map(|offset| evaluate(start_seed + offset))
         .collect();
+    #[cfg(any(not(feature = "native"), target_arch = "wasm32"))]
+    let matches: Vec<M> = (0..count)
+        .filter_map(|offset| evaluate(start_seed + offset))
+        .collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed = time.elapsed();
+    #[cfg(target_arch = "wasm32")]
+    let elapsed = Duration::ZERO;
     Pass1Result {
         matches,
         seeds_scanned: count,
-        elapsed: time.elapsed(),
+        elapsed,
     }
 }
 
@@ -86,6 +99,7 @@ where
     })
 }
 
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub(crate) fn with_search_threads<T: Send>(
     threads: Option<usize>,
     search: impl FnOnce() -> T + Send,
@@ -98,6 +112,14 @@ pub(crate) fn with_search_threads<T: Send>(
             .install(search),
         None => search(),
     }
+}
+
+#[cfg(any(not(feature = "native"), target_arch = "wasm32"))]
+pub(crate) fn with_search_threads<T: Send>(
+    _threads: Option<usize>,
+    search: impl FnOnce() -> T + Send,
+) -> T {
+    search()
 }
 
 #[cfg(test)]
@@ -123,6 +145,7 @@ mod tests {
         assert_eq!(result.seeds_scanned, 0);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn seeds_per_second_is_computed_from_elapsed_time() {
         let result = scan_geometry(1000, |seed| if seed % 2 == 0 { Some(seed) } else { None });

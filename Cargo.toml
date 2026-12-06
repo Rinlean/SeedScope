@@ -3,9 +3,18 @@ name = "mc-seed-finder"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = ["native"]
+native = ["dep:rayon", "dep:clap"]
+
+[[bin]]
+name = "mc-seed-finder"
+path = "src/main.rs"
+required-features = ["native"]
+
 [dependencies]
-rayon = "1.10"
-clap = { version = "4", features = ["derive"] }
+rayon = { version = "1.10", optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
 
 [build-dependencies]
 cc = "1"

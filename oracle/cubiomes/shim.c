@@ -9,10 +9,8 @@
 #include <stdlib.h>
 #include "generator.h"
 #include "finders.h"
-#ifndef __wasm32__
 #include <string.h>
 #include "util.h"
-#endif
 
 void *oracle_new(int mc) {
     Generator *g = (Generator *)malloc(sizeof(Generator));
@@ -34,7 +32,6 @@ int oracle_biome_at(const void *handle, int x, int y, int z) {
     return getBiomeAt((const Generator *)handle, 1, x, y, z);
 }
 
-#ifndef __wasm32__
 size_t oracle_biome_square_size(const void *handle, int width) {
     return getMinCacheSize((const Generator *)handle, 1, width, 1, width);
 }
@@ -73,7 +70,6 @@ int oracle_java_overworld_biome(const char *name, int patch) {
     }
     return none;
 }
-#endif
 
 void oracle_free(void *handle) {
     free(handle);

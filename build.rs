@@ -14,7 +14,8 @@
 fn main() {
     let src_dir = "oracle/cubiomes";
 
-    cc::Build::new()
+    let mut build = cc::Build::new();
+    build
         .include(src_dir)
         .file(format!("{src_dir}/noise.c"))
         .file(format!("{src_dir}/biomes.c"))
@@ -23,10 +24,17 @@ fn main() {
         .file(format!("{src_dir}/generator.c"))
         .file(format!("{src_dir}/finders.c"))
         .file(format!("{src_dir}/util.c"))
-        .file(format!("{src_dir}/quadbase.c"))
         .file(format!("{src_dir}/shim.c"))
-        .warnings(false)
-        .compile("cubiomes_shim");
+        .warnings(false);
+
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        // Match native IEEE-754 rounding without fused multiply-add drift.
+        build.flag("-ffp-contract=off");
+    } else {
+        build.file(format!("{src_dir}/quadbase.c"));
+    }
+
+    build.compile("cubiomes_shim");
 
     println!("cargo:rerun-if-changed={src_dir}");
 }

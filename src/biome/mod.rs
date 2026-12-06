@@ -16,24 +16,17 @@
 
 use std::ffi::c_void;
 use std::os::raw::{c_int, c_longlong};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{ffi::CString, fmt, os::raw::c_char, str::FromStr};
 
 const SAMPLE_Y: c_int = 64;
 
 extern "C" {
-    #[cfg(target_arch = "wasm32")]
-    fn oracle_new(mc: c_int) -> *mut c_void;
-    #[cfg(not(target_arch = "wasm32"))]
     fn oracle_new_java(patch: c_int) -> *mut c_void;
     fn oracle_apply_seed(handle: *mut c_void, seed: c_longlong);
-    #[cfg(not(target_arch = "wasm32"))]
     fn oracle_estimate_spawn(handle: *const c_void, x: *mut c_int, z: *mut c_int);
     fn oracle_is_swamp_hut_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
     fn oracle_biome_at(handle: *const c_void, x: c_int, y: c_int, z: c_int) -> c_int;
-    #[cfg(not(target_arch = "wasm32"))]
     fn oracle_biome_square_size(handle: *const c_void, width: c_int) -> usize;
-    #[cfg(not(target_arch = "wasm32"))]
     fn oracle_biome_square(
         handle: *const c_void,
         cache: *mut c_int,
@@ -42,13 +35,11 @@ extern "C" {
         z: c_int,
         width: c_int,
     ) -> c_int;
-    #[cfg(not(target_arch = "wasm32"))]
     fn oracle_java_overworld_biome(name: *const c_char, patch: c_int) -> c_int;
     fn oracle_free(handle: *mut c_void);
 }
 
-/// Verified native Java Overworld profiles. The default preserves existing searches.
-#[cfg(not(target_arch = "wasm32"))]
+/// Verified Java Overworld profiles. The default preserves existing searches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum JavaVersion {
     V1_21_1,
@@ -56,7 +47,6 @@ pub enum JavaVersion {
     V1_21_4,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl JavaVersion {
     fn patch(self) -> c_int {
         match self {
@@ -66,14 +56,12 @@ impl JavaVersion {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl fmt::Display for JavaVersion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "1.21.{}", self.patch())
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl FromStr for JavaVersion {
     type Err = &'static str;
 
@@ -90,21 +78,17 @@ impl FromStr for JavaVersion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CenterBiome(c_int);
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseCenterBiomeError;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl fmt::Display for ParseCenterBiomeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("expected an Overworld biome name for the selected Java version")
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl std::error::Error for ParseCenterBiomeError {}
 
-#[cfg(not(target_arch = "wasm32"))]
 impl FromStr for CenterBiome {
     type Err = ParseCenterBiomeError;
 
@@ -113,7 +97,6 @@ impl FromStr for CenterBiome {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl CenterBiome {
     pub fn parse_for_java_version(
         name: &str,
@@ -127,14 +110,12 @@ impl CenterBiome {
 }
 
 /// Requires a biome at Y=64 within an inclusive horizontal circle around the target block.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug)]
 pub struct NearbyBiomeFilter {
     biome: CenterBiome,
     radius: u16,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl NearbyBiomeFilter {
     pub fn new(biome: CenterBiome, radius: u16) -> Option<Self> {
         (1..=128)
@@ -175,36 +156,26 @@ impl NearbyBiomeFilter {
 
 pub struct BiomeOracle {
     handle: *mut c_void,
-    #[cfg(not(target_arch = "wasm32"))]
     nearby_cache: Vec<c_int>,
 }
 
 impl BiomeOracle {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn new() -> Self {
         Self::java_1_21_4()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn java_1_21_4() -> Self {
         Self::for_java_version(JavaVersion::V1_21_4)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn for_java_version(version: JavaVersion) -> Self {
         Self::from_handle(unsafe { oracle_new_java(version.patch()) })
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn new() -> Self {
-        Self::from_handle(unsafe { oracle_new(0) })
     }
 
     fn from_handle(handle: *mut c_void) -> Self {
         assert!(!handle.is_null(), "failed to allocate cubiomes generator");
         Self {
             handle,
-            #[cfg(not(target_arch = "wasm32"))]
             nearby_cache: Vec::new(),
         }
     }
@@ -221,7 +192,6 @@ impl BiomeOracle {
     }
 
     /// Returns Cubiomes' climate-based estimate for the applied seed.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn estimate_spawn(&self) -> (i32, i32) {
         let (mut x, mut z) = (0, 0);
         unsafe { oracle_estimate_spawn(self.handle, &mut x, &mut z) };
@@ -249,7 +219,6 @@ impl BiomeOracle {
         sampled == biome.0
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn matches_nearby_biome(
         &mut self,
         target: (f64, f64),
@@ -300,7 +269,7 @@ impl Drop for BiomeOracle {
 // BiomeOracle is not Sync, so concurrent checks use separate generators.
 unsafe impl Send for BiomeOracle {}
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

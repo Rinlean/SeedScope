@@ -63,7 +63,7 @@ pub enum JobMatches {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum JobRecipe {
+pub enum JobRecipe {
     Fixed {
         recipe: HutSearchRecipe,
         target_biome: Option<CenterBiome>,
@@ -133,7 +133,7 @@ impl SearchJob {
         )
     }
 
-    pub(crate) fn new_with_recipe(
+    pub fn new_with_recipe(
         start_seed: i64,
         count: i64,
         batch_size: i64,
