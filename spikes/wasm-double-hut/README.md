@@ -55,7 +55,7 @@ rehearsal, run `wrangler dev --config spikes/wasm-double-hut/wrangler.toml`
 and pass its loopback URL instead.
 
 ```powershell
-$previewUrl = 'https://seedscope-wasm-preview.budgetquestapis.workers.dev'
+$previewUrl = 'https://seedscope-wasm-preview.rinlean.workers.dev'
 node spikes/wasm-double-hut/verify-preview.mjs $previewUrl desktop
 node spikes/wasm-double-hut/verify-preview.mjs $previewUrl mobile
 ```
@@ -87,7 +87,7 @@ These are single local runs.
 
 ### Hosted results
 
-The [Cloudflare preview](https://seedscope-wasm-preview.budgetquestapis.workers.dev/)
+The [Cloudflare preview](https://seedscope-wasm-preview.rinlean.workers.dev/)
 served the verified WASM build over HTTPS with `application/wasm`,
 COOP `same-origin`, and COEP `require-corp`. Chrome reported
 `crossOriginIsolated` and 672 matches beginning with seed `2120` in all
