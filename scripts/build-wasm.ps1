@@ -1,7 +1,8 @@
 param(
     [string]$WasiSdk = $env:WASI_SDK_PATH,
     [switch]$Test,
-    [switch]$Parity
+    [switch]$Parity,
+    [switch]$Worker
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,6 +67,16 @@ if ($Parity) {
         if ($LASTEXITCODE -ne 0) { throw "Native release build failed (exit $LASTEXITCODE)." }
         node scripts/verify-wasm-parity.mjs $artifact
         if ($LASTEXITCODE -ne 0) { throw "WASM parity verification failed (exit $LASTEXITCODE)." }
+    } finally {
+        Pop-Location
+    }
+}
+
+if ($Worker) {
+    Push-Location -LiteralPath $repo
+    try {
+        node scripts/verify-wasm-worker.mjs $artifact
+        if ($LASTEXITCODE -ne 0) { throw "WASM Web Worker verification failed (exit $LASTEXITCODE)." }
     } finally {
         Pop-Location
     }
