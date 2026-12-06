@@ -1,14 +1,23 @@
 // Search runners used by app.js. A runner exposes the same job lifecycle whether seeds are scanned by
 // the local loopback HTTP API or by independent browser WASM Web Workers:
-//   runner.start(job)  validates the recipe; rejects with error.status 400 when it is invalid
-//   runner.batch(job)  scans the next batch at job.scanned and resolves with
-//                      { results, scanned, requested, elapsedSeconds, nextSeed }
+//   runner.start(job, { pauseSignal, cancelSignal })            validates the recipe; rejects with status 400 if invalid
+//   runner.run(job, { pauseSignal, cancelSignal, onProgress })  streams ordered batches via onProgress and resolves { done }
 // A job is { id, config, scanned }, where config comes from readConfig() in app.js.
 
-const FIXED_BATCH = 50_000n;
-const SPAWN_BATCH = 5_000n;
-const NEARBY_BIOME_BATCH = 100n;
+const FIXED_CHUNK = 4_096n;
+const FIXED_SUBCHUNK = 2_048n;
+const SPAWN_CHUNK = 256n;
+const SPAWN_SUBCHUNK = 64n;
+const NEARBY_BIOME_CHUNK = 16n;
+const NEARBY_BIOME_SUBCHUNK = 4n;
 const REJECTED_MESSAGE = "Invalid search job parameters";
+
+function combineSignals(pauseSignal, cancelSignal) {
+  const signals = [pauseSignal, cancelSignal].filter(Boolean);
+  if (signals.length === 0) return undefined;
+  if (signals.length === 1) return signals[0];
+  return AbortSignal.any(signals);
+}
 
 export function selectRunner({ search, pathname, origin }) {
   const query = new URLSearchParams(search);
@@ -21,11 +30,15 @@ export function selectRunner({ search, pathname, origin }) {
 }
 
 export function createHttpRunner(apiBase) {
-  async function post(endpoint, params) {
+  async function post(endpoint, params, fetchSignal) {
     let response;
     try {
-      response = await fetch(`${apiBase}/api/jobs/${endpoint}?${params}`, { method: "POST" });
+      response = await fetch(`${apiBase}/api/jobs/${endpoint}?${params}`, {
+        method: "POST",
+        signal: fetchSignal,
+      });
     } catch (error) {
+      if (fetchSignal?.aborted) throw error;
       error.unreachable = true;
       throw error;
     }
@@ -41,8 +54,11 @@ export function createHttpRunner(apiBase) {
   return {
     engineName: "the Rust engine",
     badgeLabel: "Local engine ready",
+    stopNotice: "Stopping after the current request finishes…",
     unreachableMessage: "Could not connect to the local SeedScope server. Check that it is running.",
-    start({ id, config }) {
+    async start({ id, config }, { pauseSignal, cancelSignal } = {}) {
+      const signal = combineSignals(pauseSignal, cancelSignal);
+      if (signal?.aborted) return { aborted: true };
       const params = new URLSearchParams({
         job: id,
         mode: config.mode,
@@ -66,10 +82,32 @@ export function createHttpRunner(apiBase) {
         params.set("nearby_biome", config.nearbyBiome);
         params.set("nearby_biome_radius", config.nearbyRadius);
       }
-      return post("start", params);
+      try {
+        await post("start", params, signal);
+        return { aborted: false };
+      } catch (error) {
+        if (signal?.aborted) return { aborted: true };
+        throw error;
+      }
     },
-    batch({ id, scanned }) {
-      return post("batch", new URLSearchParams({ job: id, offset: scanned }));
+    async run(job, { pauseSignal, cancelSignal, onProgress }) {
+      try {
+        // Pause lets the in-flight loopback batch finish cleanly; Cancel (new Search) aborts fetch immediately.
+        while (!pauseSignal?.aborted && !cancelSignal?.aborted) {
+          const batch = await post(
+            "batch",
+            new URLSearchParams({ job: job.id, offset: job.scanned }),
+            cancelSignal,
+          );
+          if (cancelSignal?.aborted) return { done: false };
+          onProgress(batch);
+          if (batch.nextSeed === null) return { done: true };
+        }
+        return { done: false };
+      } catch (error) {
+        if (cancelSignal?.aborted) return { done: false };
+        throw error;
+      }
     },
   };
 }
@@ -94,10 +132,29 @@ function wasmParams(config) {
   };
 }
 
-function batchSize(config) {
-  let size = config.targetKind === "spawn" ? SPAWN_BATCH : FIXED_BATCH;
-  if (config.nearbyBiome && size > NEARBY_BIOME_BATCH) size = NEARBY_BIOME_BATCH;
-  return size;
+function chunkLimits(config) {
+  if (config.nearbyBiome) return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
+  if (config.targetKind === "spawn") return { chunk: SPAWN_CHUNK, subChunk: SPAWN_SUBCHUNK };
+  return { chunk: FIXED_CHUNK, subChunk: FIXED_SUBCHUNK };
+}
+
+function raceAbort(promise, signal) {
+  if (!signal) return promise.then((value) => ({ aborted: false, value }));
+  if (signal.aborted) return Promise.resolve({ aborted: true });
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve({ aborted: true });
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve({ aborted: false, value });
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export function createWasmRunner({
@@ -106,7 +163,8 @@ export function createWasmRunner({
   maxThreads = globalThis.navigator?.hardwareConcurrency ?? 4,
 } = {}) {
   let compiled = null;
-  let pool = [];
+  let pool = []; // Array<{ worker: Worker, ready: Promise<void> }>
+  let poolAbort = new AbortController();
   let nextRequest = 0;
 
   // Each worker owns its own instance and linear memory; the compiled module is shared to fetch it once.
@@ -118,12 +176,12 @@ export function createWasmRunner({
     return compiled;
   }
 
-  function request(worker, message, doneTypes, onProgress) {
+  function request(worker, message, doneTypes, signal) {
     const key = message.requestId ?? message.jobId;
+    const resetSignal = poolAbort.signal;
     return new Promise((resolve, reject) => {
       const onMessage = ({ data }) => {
         if ((data.requestId ?? data.jobId) !== key) return;
-        if (data.type === "progress") return void onProgress?.(data);
         cleanup();
         if (data.type === "error") reject(Object.assign(new Error(data.error), { errorName: data.errorName }));
         else if (doneTypes.includes(data.type)) resolve(data);
@@ -132,38 +190,63 @@ export function createWasmRunner({
         cleanup();
         reject(new Error(event.message || "Search worker failed"));
       };
+      const onAbort = () => {
+        cleanup();
+        resolve({ aborted: true });
+      };
+      const onReset = () => {
+        cleanup();
+        reject(new Error("Search worker was terminated"));
+      };
       const cleanup = () => {
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
+        signal?.removeEventListener("abort", onAbort);
+        resetSignal.removeEventListener("abort", onReset);
       };
+      if (signal?.aborted) return void resolve({ aborted: true });
+      if (resetSignal.aborted) return void reject(new Error("Search worker was terminated"));
       worker.addEventListener("message", onMessage);
       worker.addEventListener("error", onError);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      resetSignal.addEventListener("abort", onReset, { once: true });
       worker.postMessage(message);
     });
   }
 
   async function ensurePool(size) {
     const wasmModule = await compile();
-    if (pool.length >= size) return;
-    const created = Array.from({ length: size - pool.length }, () => new Worker(workerUrl, { type: "module" }));
-    pool.push(...created);
-    await Promise.all(
-      created.map((worker) => request(worker, { type: "init", requestId: `init-${nextRequest++}`, wasmModule }, ["ready"])),
-    );
+    while (pool.length < size) {
+      const worker = new Worker(workerUrl, { type: "module" });
+      const slot = { worker, ready: null };
+      slot.ready = request(worker, { type: "init", requestId: `init-${nextRequest++}`, wasmModule }, ["ready"]).catch(
+        (error) => {
+          const index = pool.indexOf(slot);
+          if (index !== -1) pool.splice(index, 1);
+          worker.terminate();
+          throw error;
+        },
+      );
+      pool.push(slot);
+    }
+    const target = pool.slice(0, size);
+    await Promise.all(target.map((slot) => slot.ready));
+    return target.map((slot) => slot.worker);
   }
 
   function resetPool() {
-    for (const worker of pool) worker.terminate();
+    poolAbort.abort(new Error("Search worker pool reset"));
+    poolAbort = new AbortController();
+    for (const slot of pool) slot.worker.terminate();
     pool = [];
   }
 
   async function prepare(job) {
     const size = Math.max(1, Math.min(job.config.threads, maxThreads));
     try {
-      await ensurePool(size);
-      return pool.slice(0, size);
+      return await ensurePool(size);
     } catch (error) {
-      resetPool();
+      // Failed slots already removed and terminated themselves in ensurePool so healthy workers stay usable.
       error.unreachable = true;
       throw error;
     }
@@ -172,56 +255,186 @@ export function createWasmRunner({
   return {
     engineName: "the in-browser WASM engine",
     badgeLabel: "In-browser engine",
+    stopNotice: "Stopping search…",
     unreachableMessage: "Could not load the in-browser search engine. Check that mc_seed_finder.wasm is available.",
-    async start(job) {
-      const [worker] = await prepare(job);
+    async start(job, { pauseSignal, cancelSignal } = {}) {
+      const signal = combineSignals(pauseSignal, cancelSignal);
+      const prepared = await raceAbort(prepare(job), signal);
+      if (prepared.aborted) return { aborted: true };
+      const [worker] = prepared.value;
       const params = { ...wasmParams(job.config), startSeed: job.config.startSeed, count: job.config.count };
-      const validated = await request(worker, { type: "validate", requestId: `validate-${nextRequest++}`, params }, ["validated"]).catch(
-        (error) => {
-          throw Object.assign(new Error(REJECTED_MESSAGE), { status: 400, cause: error });
-        },
-      );
-      if (!validated.ok) throw Object.assign(new Error(REJECTED_MESSAGE), { status: 400 });
-    },
-    async batch(job) {
-      const available = await prepare(job);
-      const { config } = job;
-      const total = BigInt(config.count);
-      const done = BigInt(job.scanned);
-      const size = batchSize(config);
-      const count = total - done < size ? total - done : size;
-      const workers = available.slice(0, Number(count < BigInt(available.length) ? count : BigInt(available.length)));
-      const base = count / BigInt(workers.length);
-      const extra = count % BigInt(workers.length);
-      const params = wasmParams(config);
-      const started = performance.now();
-      let cursor = BigInt(config.startSeed) + done;
-      try {
-        const slices = await Promise.all(
-          workers.map((worker, index) => {
-            const sliceCount = base + (BigInt(index) < extra ? 1n : 0n);
-            const message = {
-              type: "scan",
-              jobId: `${job.id}-${nextRequest++}`,
-              params: { ...params, startSeed: cursor.toString(), count: sliceCount.toString() },
-            };
-            const matches = [];
-            cursor += sliceCount;
-            return request(worker, message, ["done"], (data) => matches.push(...data.matches)).then(() => matches);
-          }),
-        );
-        const scanned = done + count;
-        return {
-          results: slices.flat(),
-          scanned: Number(scanned),
-          requested: Number(total),
-          elapsedSeconds: (performance.now() - started) / 1000,
-          nextSeed: scanned === total ? null : (BigInt(config.startSeed) + scanned).toString(),
-        };
-      } catch (error) {
-        resetPool();
+      const validated = await request(
+        worker,
+        { type: "validate", requestId: `validate-${nextRequest++}`, params },
+        ["validated"],
+        signal,
+      ).catch((error) => {
+        if (error.errorName) throw Object.assign(new Error(REJECTED_MESSAGE), { status: 400, cause: error });
         throw error;
-      }
+      });
+      if (validated.aborted || signal?.aborted) return { aborted: true };
+      if (!validated.ok) throw Object.assign(new Error(REJECTED_MESSAGE), { status: 400 });
+      return { aborted: false };
+    },
+    async run(job, { pauseSignal, cancelSignal, onProgress }) {
+      const signal = combineSignals(pauseSignal, cancelSignal);
+      const prepared = await raceAbort(prepare(job), signal);
+      if (prepared.aborted) return { done: false };
+      const workers = prepared.value;
+      const { config } = job;
+      const startSeed = BigInt(config.startSeed);
+      const total = BigInt(config.count);
+      let committed = BigInt(job.scanned);
+      if (committed >= total) return { done: true };
+
+      const params = wasmParams(config);
+      const remaining = total - committed;
+      const { chunk, subChunk } = chunkLimits(config);
+      const perWorker = (remaining + BigInt(workers.length) - 1n) / BigInt(workers.length);
+      const dispatchSize = perWorker < chunk ? perWorker : chunk;
+      const workerSubChunk = dispatchSize < subChunk ? dispatchSize : subChunk;
+
+      const runJobId = `${job.id}-r${nextRequest++}`;
+      const maxBuffered = workers.length * 4;
+      let nextDispatchOffset = committed;
+      let nextChunkIndex = 0;
+      let nextCommitIndex = 0;
+      let lastReportAt = performance.now();
+      const completed = new Map();
+      const activeWorkers = new Map();
+
+      return new Promise((resolve, reject) => {
+        let settled = false;
+
+        function detach(worker) {
+          const slot = activeWorkers.get(worker);
+          if (!slot) return;
+          activeWorkers.delete(worker);
+          worker.removeEventListener("message", slot.onMessage);
+          worker.removeEventListener("error", slot.onError);
+        }
+
+        function stopAll(sendCancel) {
+          signal?.removeEventListener("abort", onAbort);
+          for (const worker of [...activeWorkers.keys()]) {
+            detach(worker);
+            if (sendCancel) worker.postMessage({ type: "cancel", jobId: runJobId });
+          }
+          // Discard uncommitted lookahead chunks past the contiguous frontier so job.scanned stays an exact boundary.
+          completed.clear();
+        }
+
+        function finish(result) {
+          if (settled) return;
+          settled = true;
+          stopAll(false);
+          resolve(result);
+        }
+
+        function fail(error) {
+          if (settled) return;
+          settled = true;
+          stopAll(true);
+          resetPool();
+          reject(error);
+        }
+
+        function onAbort() {
+          if (settled) return;
+          settled = true;
+          stopAll(true);
+          resolve({ done: false });
+        }
+
+        function flushCommitted() {
+          const matches = [];
+          let count = 0n;
+          while (completed.has(nextCommitIndex)) {
+            const entry = completed.get(nextCommitIndex);
+            completed.delete(nextCommitIndex);
+            count += entry.count;
+            for (const match of entry.matches) matches.push(match);
+            nextCommitIndex += 1;
+          }
+          if (count > 0n) {
+            committed += count;
+            const now = performance.now();
+            const elapsedSeconds = (now - lastReportAt) / 1000;
+            lastReportAt = now;
+            onProgress({
+              results: matches,
+              scanned: Number(committed),
+              requested: Number(total),
+              elapsedSeconds,
+              nextSeed: committed === total ? null : (startSeed + committed).toString(),
+            });
+          }
+          if (committed === total) finish({ done: true });
+        }
+
+        function dispatch(worker) {
+          if (settled || activeWorkers.has(worker)) return;
+          if (nextDispatchOffset >= total || completed.size >= maxBuffered) return;
+
+          const taskId = nextChunkIndex++;
+          const left = total - nextDispatchOffset;
+          const count = left < dispatchSize ? left : dispatchSize;
+          const chunkStart = startSeed + nextDispatchOffset;
+          nextDispatchOffset += count;
+
+          const matches = [];
+          const onMessage = ({ data }) => {
+            if (settled || data.jobId !== runJobId || data.taskId !== taskId) return;
+            if (data.type === "progress") {
+              for (const match of data.matches) matches.push(match);
+              return;
+            }
+            detach(worker);
+            if (data.type === "done") {
+              completed.set(taskId, { count, matches });
+              flushCommitted();
+              fillIdle();
+            } else if (data.type === "error") {
+              fail(Object.assign(new Error(data.error), { errorName: data.errorName }));
+            }
+          };
+          const onError = (event) => {
+            if (settled) return;
+            detach(worker);
+            fail(new Error(event.message || "Search worker failed"));
+          };
+
+          activeWorkers.set(worker, { onMessage, onError });
+          worker.addEventListener("message", onMessage);
+          worker.addEventListener("error", onError);
+          worker.postMessage({
+            type: "scan",
+            jobId: runJobId,
+            taskId,
+            chunkSize: workerSubChunk.toString(),
+            params: {
+              ...params,
+              startSeed: chunkStart.toString(),
+              count: count.toString(),
+            },
+          });
+        }
+
+        function fillIdle() {
+          if (settled) return;
+          for (const worker of workers) {
+            if (nextDispatchOffset >= total || completed.size >= maxBuffered) break;
+            if (!activeWorkers.has(worker)) dispatch(worker);
+          }
+        }
+
+        signal?.addEventListener("abort", onAbort, { once: true });
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        fillIdle();
+      });
     },
   };
 }

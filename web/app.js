@@ -8,6 +8,7 @@ const biomeName = /^[a-z][a-z0-9_]*$/;
 const state = {
   results: [], job: null, running: false, stopping: false, resultConfig: null,
   targetKind: "origin", seedCountEdited: false, selectedButton: null,
+  runId: 0, pauseController: null, cancelController: null,
 };
 const runner = selectRunner(window.location);
 
@@ -259,12 +260,11 @@ function syncSearchButtons() {
   const toggle = $("toggle-search");
   const search = $("start-search");
   const focused = document.activeElement;
-  search.disabled = state.running;
   $("reset-search").disabled = state.running;
+  $("results").setAttribute("aria-busy", String(state.running));
   toggle.hidden = state.job === null;
   toggle.setAttribute("aria-disabled", String(state.stopping));
   toggle.textContent = state.stopping ? "Stopping…" : state.running ? "Stop" : "Continue";
-  if (state.running && focused === search) toggle.focus();
   if (toggle.hidden && focused === toggle) search.focus();
 }
 
@@ -298,9 +298,17 @@ function reset() {
   syncSearchButtons();
 }
 
+function showPausedStatus(job) {
+  showSearchStatus(
+    `Search paused after ${job.scanned.toLocaleString()} of ${job.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
+    "Search paused",
+    "No matches so far",
+    "Select Continue to scan the rest of the original seed range."
+  );
+}
+
 function startSearch(event) {
   event.preventDefault();
-  if (state.running) return;
   let config;
   try {
     config = readConfig();
@@ -309,8 +317,13 @@ function startSearch(event) {
     return;
   }
 
-  const id = crypto.randomUUID().replaceAll("-", "");
   const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
+  if (state.running) {
+    state.cancelController?.abort("cancel");
+    state.stopping = false;
+  }
+
+  const id = crypto.randomUUID().replaceAll("-", "");
   state.job = {
     id, config, previousJob,
     started: false, scanned: 0, elapsedSeconds: 0,
@@ -320,12 +333,27 @@ function startSearch(event) {
 
 async function runSearch() {
   const job = state.job;
+  const runId = ++state.runId;
+  const pauseController = new AbortController();
+  const cancelController = new AbortController();
+  const pauseSignal = pauseController.signal;
+  const cancelSignal = cancelController.signal;
+  state.pauseController = pauseController;
+  state.cancelController = cancelController;
   state.running = true;
+  state.stopping = false;
   syncSearchButtons();
+  const isCurrent = () => state.runId === runId;
+
   try {
     if (!job.started) {
       $("engine-notice").textContent = "Starting search…";
-      await runner.start(job);
+      const startResult = await runner.start(job, { pauseSignal, cancelSignal });
+      if (!isCurrent()) return;
+      if (startResult?.aborted || pauseSignal.aborted || cancelSignal.aborted) {
+        showPausedStatus(job);
+        return;
+      }
       job.started = true;
       job.previousJob = null;
       clearResults(job.config);
@@ -338,31 +366,36 @@ async function runSearch() {
         "Matching seeds will appear as the local search engine reports them."
       );
     }
-    while (!state.stopping) {
-      const batch = await runner.batch(job);
-      appendResults(batch.results);
-      job.scanned = batch.scanned;
-      job.elapsedSeconds += batch.elapsedSeconds;
-      setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
-      if (batch.nextSeed === null) {
-        const matches = state.results.length;
-        state.job = null;
-        showSearchStatus(
-          `Search complete in ${job.elapsedSeconds.toFixed(2)}s. ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`,
-          "Search complete",
-          "No matches found",
-          "The full seed range was scanned without a confirmed match."
-        );
-        return;
-      }
+    const outcome = await runner.run(job, {
+      pauseSignal,
+      cancelSignal,
+      onProgress(batch) {
+        if (!isCurrent()) return;
+        appendResults(batch.results);
+        job.scanned = batch.scanned;
+        job.elapsedSeconds += batch.elapsedSeconds;
+        setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
+      },
+    });
+    if (!isCurrent()) return;
+    if (outcome.done) {
+      const matches = state.results.length;
+      state.job = null;
+      showSearchStatus(
+        `Search complete in ${job.elapsedSeconds.toFixed(2)}s. ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`,
+        "Search complete",
+        "No matches found",
+        "The full seed range was scanned without a confirmed match."
+      );
+      return;
     }
-    showSearchStatus(
-      `Search paused after ${job.scanned.toLocaleString()} of ${job.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
-      "Search paused",
-      "No matches so far",
-      "Select Continue to scan the rest of the original seed range."
-    );
+    showPausedStatus(job);
   } catch (error) {
+    if (!isCurrent()) return;
+    if (pauseSignal.aborted || cancelSignal.aborted) {
+      showPausedStatus(job);
+      return;
+    }
     const rejected = error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
     const reason = error.unreachable ? runner.unreachableMessage : error.message;
     if (!job.started) {
@@ -390,9 +423,13 @@ async function runSearch() {
       );
     }
   } finally {
-    state.running = false;
-    state.stopping = false;
-    syncSearchButtons();
+    if (isCurrent()) {
+      state.running = false;
+      state.stopping = false;
+      state.pauseController = null;
+      state.cancelController = null;
+      syncSearchButtons();
+    }
   }
 }
 
@@ -401,7 +438,8 @@ function toggleSearch() {
   if (state.running) {
     state.stopping = true;
     syncSearchButtons();
-    $("engine-notice").textContent = "Stopping after the current request finishes…";
+    $("engine-notice").textContent = runner.stopNotice;
+    state.pauseController?.abort("pause");
   } else {
     runSearch();
   }
