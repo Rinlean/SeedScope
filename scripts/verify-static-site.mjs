@@ -76,6 +76,39 @@ assert.deepEqual([...wasmBytes.subarray(0, 4)], [0x00, 0x61, 0x73, 0x6d], "mc_se
 const indexHtml = files.get("index.html").toString("utf8");
 assert.doesNotMatch(indexHtml, /\b(?:src|href)\s*=\s*["']\//i, "index.html must not contain root-absolute asset URLs");
 
+// The default static bundle uses independent Web Workers and must not use shared-memory primitives.
+// If an optional shared-memory threading mode is added later, gate it on self.crossOriginIsolated === true
+// and add runtime tests verifying both isolated execution and non-isolated fallback.
+const stripComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+for (const [name, bytes] of files) {
+  if (!/\.m?js$/.test(name)) continue;
+  const code = stripComments(bytes.toString("utf8"));
+  assert.doesNotMatch(
+    code,
+    /\bSharedArrayBuffer\b|\bAtomics\b|\bshared\s*:\s*true\b/,
+    `${name}: default independent-worker bundle must not use shared-memory primitives; gate any future threaded mode on crossOriginIsolated and test non-isolated fallback`,
+  );
+}
+
+// Inventory check: keep docs/static-hosting.md's asset list and optional header separation aligned with the bundle.
+const hostingDoc = await readFile(new URL("../docs/static-hosting.md", import.meta.url), "utf8");
+const [defaultDoc, optionalDoc = ""] = hostingDoc.split(/^## Optional future shared-memory threading$/m);
+assert.ok(optionalDoc.length > 0, "docs/static-hosting.md must have an 'Optional future shared-memory threading' section");
+for (const name of EXPECTED_FILES) {
+  assert.ok(defaultDoc.includes(`\`${name}\``), `docs/static-hosting.md default section must list ${name}`);
+}
+assert.doesNotMatch(
+  defaultDoc,
+  /Cross-Origin-Opener-Policy\s*:\s*same-origin|Cross-Origin-Embedder-Policy\s*:\s*require-corp/i,
+  "docs/static-hosting.md default section must not include COOP/COEP header directives",
+);
+for (const header of [
+  "Cross-Origin-Opener-Policy: same-origin",
+  "Cross-Origin-Embedder-Policy: require-corp",
+]) {
+  assert.ok(optionalDoc.includes(header), `docs/static-hosting.md optional section must document ${header}`);
+}
+
 // 2. Start two isolated static file servers (WITHOUT COOP/COEP headers):
 //    - rootMount serves siteDir only at `/`
 //    - subpathMount serves siteDir only under `/seedscope/` (301 redirecting `/seedscope` -> `/seedscope/`)
@@ -380,6 +413,8 @@ try {
         assert.ok(match, `${name}: expected 200 request for ${expectedPath}`);
         if (asset === "mc_seed_finder.wasm") {
           assert.match(match.contentType ?? "", /^application\/wasm(?:\s*;|$)/i, `${name}: wrong WASM MIME type`);
+        } else if (/\.m?js$/.test(asset)) {
+          assert.match(match.contentType ?? "", /^text\/javascript(?:\s*;|$)/i, `${name}: wrong JS MIME type for ${asset}`);
         }
       }
 
