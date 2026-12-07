@@ -90,11 +90,11 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-The browser WASM binary interface is ABI v5, with a 96-byte search request header
-carrying the structure kind and count/radius values plus a 28-byte biome-grid request
-(`wasm_biomes`) for interactive result maps. `web/search-runner.mjs`
-passes these fields to the WASM adapter or serializes the same HTTP query
-parameters.
+The browser WASM binary interface is ABI v6, with a 96-byte search request header
+carrying the structure kind and count/radius values, a 28-byte biome-grid request
+(`wasm_biomes`), and a 32-byte structure-pin request (`wasm_structures`) for
+interactive result maps. `web/search-runner.mjs` passes these fields to the WASM
+adapter or serializes the same HTTP query parameters.
 
 The supported set intentionally excludes `desert_pyramid` and
 `jungle_pyramid`. Both inherit `SinglePieceStructure.findGenerationPoint`,
@@ -133,8 +133,10 @@ decreasing Z, supports pointer drag-to-pan, scroll-wheel and button zoom
 (`1:1`, `1:4`, `1:16`, and `1:64` sampling scales), keyboard navigation, fit
 reset, and live cursor coordinate and biome readouts. Match overlays highlight
 the target search radius, candidate AFK hut radius, AFK-to-hut connectors,
-active condition radii, and optional biome highlighting (including one-click
-highlighting of matched recipe biomes). Clicking an entry in the adjacent exact
+active condition radii, optional biome highlighting (including one-click
+highlighting of matched recipe biomes), and confirmed Overworld structure pins
+(`village`, `igloo`, and `pillager_outpost`) with per-type filter chips, viewport
+counts, recipe-match halos, and click/hover coordinate + biome readouts. Clicking an entry in the adjacent exact
 coordinates list highlights and centers that marker and displays its sampled
 biome. The recipe labels come from the accepted search settings, so editing the
 form does not relabel already-confirmed results. Copy and CSV use the original
@@ -189,6 +191,7 @@ The development API binds to loopback and uses the query string rather than a JS
 | `GET /app/` | Browser UI served directly from the executable |
 | `GET /api/health` | `{"ok":true}` |
 | `GET /api/biomes?…` | Raw `width × height` Overworld biome ID bytes at Y=64 (`application/octet-stream`), or HTTP 400 for invalid parameters |
+| `GET /api/structures?…` | Confirmed Overworld `village`, `igloo`, and `pillager_outpost` chunk-center pins inside an inclusive block bounding box (JSON), or HTTP 400 for invalid parameters |
 | `GET /api/search?…` | A completed search, or HTTP 400 for a rejected interval, numeric range, or thread count |
 | `POST /api/jobs/start?job=…&…` | Starts a job from the same search parameters and returns `{}` |
 | `POST /api/jobs/batch?job=…&offset=…` | Runs or replays one batch and returns its matches and progress |

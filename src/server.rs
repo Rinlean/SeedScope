@@ -1,7 +1,7 @@
 use crate::{
     biome::{
         BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
-        NearbyBiomeFilter, StructureCountFilter, VillageCountFilter,
+        NearbyBiomeFilter, StructureCountFilter, StructureMapRequest, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -89,6 +89,9 @@ fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()>
         if method == Some("GET") {
             if let Some(query) = path.strip_prefix("/api/biomes?") {
                 return biomes_response(&mut stream, query);
+            }
+            if let Some(query) = path.strip_prefix("/api/structures?") {
+                return structures_response(&mut stream, query);
             }
         }
         if method == Some("POST") && path.starts_with("/api/jobs/") {
@@ -266,6 +269,78 @@ fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
 fn biomes_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
     let (status, content_type, body) = execute_biomes_query(query);
     respond_bytes(stream, status, content_type, &body)
+}
+
+fn structures_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
+    let (status, body) = execute_structures_query(query);
+    respond(stream, status, "application/json", &body)
+}
+
+fn execute_structures_query(query: &str) -> (u16, String) {
+    let invalid = || (400, r#"{"error":"Invalid structure map parameters"}"#.into());
+    let Some((seed, version, request)) = parse_structures_query(query) else {
+        return invalid();
+    };
+    let mut oracle = BiomeOracle::for_java_version(version);
+    let pins = oracle.sample_structures(seed, request);
+    let mut entries = String::with_capacity(pins.len() * 44);
+    for (index, pin) in pins.iter().enumerate() {
+        if index > 0 {
+            entries.push(',');
+        }
+        entries.push_str(&format!(
+            r#"{{"kind":"{}","x":{},"z":{}}}"#,
+            pin.structure.as_str(),
+            pin.x,
+            pin.z
+        ));
+    }
+    (
+        200,
+        format!(r#"{{"seed":"{seed}","version":"{version}","structures":[{entries}]}}"#),
+    )
+}
+
+fn parse_structures_query(query: &str) -> Option<(i64, JavaVersion, StructureMapRequest)> {
+    if query.split('&').any(|pair| {
+        pair.split_once('=')
+            .map_or(pair, |(key, _)| key)
+            .contains('%')
+    }) {
+        return None;
+    }
+    let seed = parse_signed_i64_value(single_query_value(query, "seed")??)?;
+    let version = match single_query_value(query, "version")? {
+        Some(raw) => raw.parse::<JavaVersion>().ok()?,
+        None => JavaVersion::default(),
+    };
+    let min_x = parse_signed_i32_value(single_query_value(query, "min_x")??)?;
+    let max_x = parse_signed_i32_value(single_query_value(query, "max_x")??)?;
+    let min_z = parse_signed_i32_value(single_query_value(query, "min_z")??)?;
+    let max_z = parse_signed_i32_value(single_query_value(query, "max_z")??)?;
+    let structure_mask = match single_query_value(query, "structures")? {
+        Some(raw) => parse_structures_mask(raw)?,
+        None => StructureMapRequest::ALL_STRUCTURES_MASK,
+    };
+    let request = StructureMapRequest::new(structure_mask, min_x, max_x, min_z, max_z)?;
+    Some((seed, version, request))
+}
+
+fn parse_structures_mask(raw: &str) -> Option<u8> {
+    if raw.is_empty() {
+        return None;
+    }
+    let decoded = raw.replace("%2C", ",").replace("%2c", ",");
+    let mut mask = 0_u8;
+    for token in decoded.split(',') {
+        let structure = token.parse::<OverworldStructure>().ok()?;
+        let bit = StructureMapRequest::mask_for(structure);
+        if (mask & bit) != 0 {
+            return None;
+        }
+        mask |= bit;
+    }
+    (mask != 0).then_some(mask)
 }
 
 fn execute_biomes_query(query: &str) -> (u16, &'static str, Vec<u8>) {
@@ -676,7 +751,10 @@ fn respond_bytes(
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_asset, execute_biomes_query, execute_search_query, LoopbackJobs};
+    use super::{
+        bundled_asset, execute_biomes_query, execute_search_query, execute_structures_query,
+        LoopbackJobs,
+    };
 
     const JOB: &str = "0123456789abcdef0123456789abcdef";
 
@@ -1437,6 +1515,51 @@ mod tests {
             let (status, content_type, _) = execute_biomes_query(invalid);
             assert_eq!(status, 400, "{invalid}");
             assert_eq!(content_type, "application/json", "{invalid}");
+        }
+    }
+
+    #[test]
+    fn structures_api_returns_verified_pins_and_validates_inputs() {
+        let (status, body) = execute_structures_query(
+            "seed=-9007199254754573&version=1.21.4&min_x=800&max_x=900&min_z=-900&max_z=-800&structures=pillager_outpost",
+        );
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            body,
+            r#"{"seed":"-9007199254754573","version":"1.21.4","structures":[{"kind":"pillager_outpost","x":856,"z":-856}]}"#
+        );
+
+        let (status_enc, body_enc) = execute_structures_query(
+            "seed=%2B257&version=1.21.1&min_x=4000&max_x=4500&min_z=4000&max_z=4500&structures=village%2Cpillager_outpost",
+        );
+        assert_eq!(status_enc, 200, "{body_enc}");
+        assert!(
+            body_enc.contains(r#"{"kind":"pillager_outpost","x":4232,"z":4232}"#),
+            "{body_enc}"
+        );
+
+        // Omitting `structures` defaults to all verified structures.
+        let (status_all, body_all) = execute_structures_query(
+            "seed=2120&min_x=-1500&max_x=1500&min_z=-1500&max_z=1500",
+        );
+        assert_eq!(status_all, 200, "{body_all}");
+        assert!(body_all.contains(r#""kind":"village""#), "{body_all}");
+        assert!(body_all.contains(r#""kind":"pillager_outpost""#), "{body_all}");
+
+        for invalid in [
+            "min_x=0&max_x=100&min_z=0&max_z=100",
+            "seed=0&min_x=100&max_x=50&min_z=0&max_z=100",
+            "seed=0&min_x=0&max_x=16385&min_z=0&max_z=100",
+            "seed=0&min_x=0&max_x=100&min_z=0&max_z=100&structures=",
+            "seed=0&min_x=0&max_x=100&min_z=0&max_z=100&structures=desert_pyramid",
+            "seed=0&min_x=0&max_x=100&min_z=0&max_z=100&structures=village,village",
+            "seed=0&min_x=0&max_x=100&min_z=0&max_z=100&structures=village,",
+            "seed=0&version=1.20&min_x=0&max_x=100&min_z=0&max_z=100",
+            "seed=0&min_x=0&max_x=100&min_z=0&max_z=100&%73tructures=village",
+            "seed=0&min_x=2147483000&max_x=2147483600&min_z=0&max_z=100",
+        ] {
+            let (status, _) = execute_structures_query(invalid);
+            assert_eq!(status, 400, "{invalid}");
         }
     }
 }

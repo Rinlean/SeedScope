@@ -1348,8 +1348,45 @@ async function main() {
     assert.equal(badBiomeScale.ok, false);
     assert.equal(badBiomeScale.errorName, "InvalidBiomeMapRequest");
 
+    // Structure pins exact parity between WASM wasm_structures and native GET /api/structures
+    const structureCases = [
+      { label: "struct-2120-all-1.21.4", seed: "2120", version: "1.21.4", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
+      { label: "struct-2120-all-1.21.1", seed: "2120", version: "1.21.1", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
+      { label: "struct-257-outpost-1.21.4", seed: "257", version: "1.21.4", minX: 4000, maxX: 4500, minZ: 4000, maxZ: 4500, structures: ["pillager_outpost"] },
+      { label: "struct-neg64-outpost-1.21.4", seed: "-9007199254754573", version: "1.21.4", minX: 800, maxX: 900, minZ: -900, maxZ: -800, structures: ["pillager_outpost"] },
+      { label: "struct-2120-village-igloo-1.21.4", seed: "2120", version: "1.21.4", minX: -2000, maxX: 2000, minZ: -2000, maxZ: 2000, structures: ["village", "igloo"] },
+    ];
+    for (const sc of structureCases) {
+      const qs = new URLSearchParams({
+        seed: sc.seed,
+        version: sc.version,
+        min_x: String(sc.minX),
+        max_x: String(sc.maxX),
+        min_z: String(sc.minZ),
+        max_z: String(sc.maxZ),
+      });
+      if (sc.structures) qs.set("structures", sc.structures.join(","));
+      const apiResp = await fetch(`${server.url}/api/structures?${qs}`);
+      assert.equal(apiResp.status, 200, `${sc.label}: expected /api/structures 200`);
+      const apiPayload = await apiResp.json();
+      assert.equal(apiPayload.seed, sc.seed, `${sc.label}: exact seed string`);
+      const wasmRes = engine.structures(sc);
+      assert.equal(wasmRes.ok, true, `${sc.label}: expected WASM structures ok`);
+      assert.equal(wasmRes.abiVersion, ABI_VERSION, sc.label);
+      assert.deepEqual(wasmRes.structures, apiPayload.structures, `${sc.label}: WASM structures differ from native /api/structures`);
+    }
+
+    const badStructEmpty = engine.structures({ seed: "2120", version: "1.21.4", minX: -100, maxX: 100, minZ: -100, maxZ: 100, structures: [] });
+    assert.equal(badStructEmpty.ok, false);
+    assert.equal(badStructEmpty.errorName, "InvalidStructureMapRequest");
+    const badStructSpan = engine.structures({ seed: "2120", version: "1.21.4", minX: 0, maxX: 16385, minZ: 0, maxZ: 100 });
+    assert.equal(badStructSpan.ok, false);
+    assert.equal(badStructSpan.errorName, "InvalidStructureMapRequest");
+    const badStructApi = await fetch(`${server.url}/api/structures?seed=2120&min_x=0&max_x=16385&min_z=0&max_z=100`);
+    assert.equal(badStructApi.status, 400);
+
     console.log(
-      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, and ${invalidCases.length + 3} validation error cases matched native output.`,
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, and ${invalidCases.length + 5} validation error cases matched native output.`,
     );
   } finally {
     await server.stop();
