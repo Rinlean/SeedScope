@@ -132,7 +132,7 @@ The recipe labels come from the accepted search settings, so editing the
 form does not relabel already-confirmed results. Copy and CSV use the
 original signed decimal seed string from the API.
 
-### Shareable recipes and match limits
+### Shareable recipes, scan limits, favorites, and saved sessions
 
 The browser UI can copy a shareable URL containing the validated version,
 mode, seed range, target, radii, and active biome, village, structure-count,
@@ -145,6 +145,31 @@ leaving it blank is unlimited. When reached, the browser keeps only the first
 matches up to the configured limit in seed order, cancels remaining runner
 work, and marks the search complete. The limit is part of shared recipe URLs
 and appears in result inspection details.
+
+The optional **Max time (s)** setting accepts 1–3,600 seconds; leaving it blank
+is unlimited. It applies to both browser WASM Workers and the loopback HTTP
+runner, is included as `max_time` in shared recipe URLs, and appears in the
+accepted recipe shown during result inspection. On timeout, HTTP finishes and
+applies its in-flight batch before stopping. WASM stops at the contiguous
+committed seed boundary and discards uncommitted lookahead chunks, so stale
+worker results cannot leak into the scan.
+
+Browser favorites persist in `localStorage` under
+`seedscope.favorites.v1`. Star or unstar a confirmed result in the results
+table or inspection panel; each favorite retains its exact signed 64-bit
+decimal seed, coordinates, and accepted recipe metadata. **Starred only**
+filters the active results, while the favorites list has its own text filter
+and lets you inspect saved matches, copy their seeds, export
+`seedscope-favorites.csv`, remove individual favorites, or clear them all.
+
+Saved sessions persist in `localStorage` under `seedscope.sessions.v1`, with
+up to eight active or recent sessions. The browser saves recipe configuration,
+scanned cursor, confirmed matches, elapsed time, runner kind, and status during
+a search and when it pauses or the page is left. On reload, it restores the
+active session unless the URL contains recipe parameters, which take precedence
+through `hydrateFromUrl()`. A paused or interrupted WASM session can continue
+from its exact signed 64-bit seed boundary; the Saved sessions panel also lets
+you load prior confirmed matches for inspection.
 
 ## Local HTTP API
 
