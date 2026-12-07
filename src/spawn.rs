@@ -8,6 +8,7 @@ use crate::{
     search::{scan_geometry_from, with_search_threads, Pass1Result},
     HutSearchRecipe,
 };
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
 use std::time::Duration;
 
@@ -194,15 +195,20 @@ fn find_near_spawn<M: Send + Sync>(
                 })
                 .collect()
         };
-        let workers = rayon::current_num_threads();
-        let confirmed = if workers == 1 {
-            confirm(&pass1.matches)
-        } else {
-            // Split uneven confirmation work while reusing one oracle per chunk.
-            let chunk_size = pass1.matches.len().div_ceil(workers * 4).max(16);
-            let chunks: Vec<_> = pass1.matches.par_chunks(chunk_size).map(confirm).collect();
-            chunks.into_iter().flatten().collect()
+        #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+        let confirmed = {
+            let workers = rayon::current_num_threads();
+            if workers == 1 {
+                confirm(&pass1.matches)
+            } else {
+                // Split uneven confirmation work while reusing one oracle per chunk.
+                let chunk_size = pass1.matches.len().div_ceil(workers * 4).max(16);
+                let chunks: Vec<_> = pass1.matches.par_chunks(chunk_size).map(confirm).collect();
+                chunks.into_iter().flatten().collect()
+            }
         };
+        #[cfg(any(not(feature = "native"), target_arch = "wasm32"))]
+        let confirmed = confirm(&pass1.matches);
         (pass1, confirmed)
     })
 }

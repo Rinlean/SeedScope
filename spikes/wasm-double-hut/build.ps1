@@ -20,7 +20,7 @@ if (-not $nativeOracle) { throw 'Native Cubiomes library not found' }
 if ($LASTEXITCODE -ne 0) { throw 'Native benchmark compilation failed' }
 
 # The native CLI's unrelated pthread-based quad scan is outside this spike.
-$sources = 'noise', 'biomes', 'layers', 'biomenoise', 'generator', 'finders', 'shim'
+$sources = 'noise', 'biomes', 'layers', 'biomenoise', 'generator', 'finders', 'util', 'shim'
 $objects = foreach ($source in $sources) {
     $object = Join-Path $build "$source.o"
     & $clang --target=wasm32-wasip1 -O3 -ffp-contract=off -c (Join-Path $cubiomes "$source.c") -o $object

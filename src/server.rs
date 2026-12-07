@@ -120,6 +120,7 @@ fn bundled_asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/app/styles.css" => ("text/css; charset=utf-8", include_str!("../web/styles.css")),
         "/app/app.js" => (JAVASCRIPT, include_str!("../web/app.js")),
         "/app/coordinate-plot.mjs" => (JAVASCRIPT, include_str!("../web/coordinate-plot.mjs")),
+        "/app/search-runner.mjs" => (JAVASCRIPT, include_str!("../web/search-runner.mjs")),
         _ => return None,
     })
 }
@@ -828,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn bundles_the_html_styles_and_both_javascript_modules() {
+    fn bundles_the_html_styles_and_all_javascript_modules() {
         let (content_type, html) = bundled_asset("/app/").unwrap();
         assert_eq!(content_type, "text/html; charset=utf-8");
         assert!(html.contains(r#"href="./styles.css""#));
@@ -837,10 +838,13 @@ mod tests {
         let (content_type, script) = bundled_asset("/app/app.js").unwrap();
         assert_eq!(content_type, "text/javascript; charset=utf-8");
         assert!(script.contains(r#"from "./coordinate-plot.mjs""#));
-        assert_eq!(
-            bundled_asset("/app/coordinate-plot.mjs").unwrap().0,
-            content_type
-        );
+        assert!(script.contains(r#"from "./search-runner.mjs""#));
+        for module in ["coordinate-plot", "search-runner"] {
+            assert_eq!(
+                bundled_asset(&format!("/app/{module}.mjs")).unwrap().0,
+                content_type
+            );
+        }
         assert_eq!(
             bundled_asset("/app/styles.css").unwrap().0,
             "text/css; charset=utf-8"

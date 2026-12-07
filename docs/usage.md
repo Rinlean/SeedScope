@@ -57,7 +57,7 @@ For a quick check, use double huts, start seed **0**, a count of **10,000**, and
 
 The app and API use `127.0.0.1:7878` by default. To move them together, run `cargo run --release --locked -- serve --port 7879` and open [the app on port 7879](http://127.0.0.1:7879/app/).
 
-For UI development, run `python -m http.server 4173 --bind 127.0.0.1 --directory web` alongside the Rust API to serve changes without rebuilding. The separately served page defaults to API port 7878. Use [the API URL override](http://127.0.0.1:4173/?api=http%3A%2F%2F127.0.0.1%3A7879) if the Rust port differs.
+For UI development, run `python -m http.server 4173 --bind 127.0.0.1 --directory web` alongside the Rust API to serve changes without rebuilding. A separately served page searches in browser WebAssembly Workers by default and needs `mc_seed_finder.wasm` next to `app.js`. Add [`?runner=http`](http://127.0.0.1:4173/?runner=http) to use the Rust API on port 7878 instead, or use [the API URL override](http://127.0.0.1:4173/?api=http%3A%2F%2F127.0.0.1%3A7879) (which implies the Rust API) if the Rust port differs.
 
 ## CLI
 

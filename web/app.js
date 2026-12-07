@@ -1,4 +1,5 @@
 import { renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
 const targetButtons = { spawn: $("target-spawn"), origin: $("target-origin"), custom: $("target-custom") };
@@ -7,9 +8,9 @@ const biomeName = /^[a-z][a-z0-9_]*$/;
 const state = {
   results: [], job: null, running: false, stopping: false, resultConfig: null,
   targetKind: "origin", seedCountEdited: false, selectedButton: null,
+  runId: 0, pauseController: null, cancelController: null,
 };
-const defaultApi = window.location.pathname === "/app/" ? window.location.origin : "http://127.0.0.1:7878";
-const API_BASE = new URLSearchParams(window.location.search).get("api") || defaultApi;
+const runner = selectRunner(window.location);
 
 function readConfig() {
   const rawStartSeed = $("start-seed").value.trim();
@@ -259,12 +260,11 @@ function syncSearchButtons() {
   const toggle = $("toggle-search");
   const search = $("start-search");
   const focused = document.activeElement;
-  search.disabled = state.running;
   $("reset-search").disabled = state.running;
+  $("results").setAttribute("aria-busy", String(state.running));
   toggle.hidden = state.job === null;
   toggle.setAttribute("aria-disabled", String(state.stopping));
   toggle.textContent = state.stopping ? "Stopping…" : state.running ? "Stop" : "Continue";
-  if (state.running && focused === search) toggle.focus();
   if (toggle.hidden && focused === toggle) search.focus();
 }
 
@@ -298,9 +298,17 @@ function reset() {
   syncSearchButtons();
 }
 
+function showPausedStatus(job) {
+  showSearchStatus(
+    `Search paused after ${job.scanned.toLocaleString()} of ${job.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
+    "Search paused",
+    "No matches so far",
+    "Select Continue to scan the rest of the original seed range."
+  );
+}
+
 function startSearch(event) {
   event.preventDefault();
-  if (state.running) return;
   let config;
   try {
     config = readConfig();
@@ -309,100 +317,87 @@ function startSearch(event) {
     return;
   }
 
-  const id = crypto.randomUUID().replaceAll("-", "");
-  const params = new URLSearchParams({
-    job: id,
-    mode: config.mode,
-    version: config.version,
-    start_seed: config.startSeed,
-    count: config.count,
-    spawn_radius: config.spawnRadius,
-    hut_radius: config.hutRadius,
-    threads: config.threads,
-  });
-  if (config.targetKind === "spawn") {
-    params.set("target", "estimated_spawn");
-  } else if (config.target) {
-    params.set("target_x", config.target.x);
-    params.set("target_z", config.target.z);
-    if (config.target.dimension === "nether") params.set("target_dimension", "nether");
-  }
-  if (config.targetBiome) params.set("target_biome", config.targetBiome);
-  if (config.centerBiome) params.set("center_biome", config.centerBiome);
-  if (config.nearbyBiome) {
-    params.set("nearby_biome", config.nearbyBiome);
-    params.set("nearby_biome_radius", config.nearbyRadius);
+  const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
+  if (state.running) {
+    state.cancelController?.abort("cancel");
+    state.stopping = false;
   }
 
-  const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
+  const id = crypto.randomUUID().replaceAll("-", "");
   state.job = {
-    id, params, config, previousJob,
+    id, config, previousJob,
     started: false, scanned: 0, elapsedSeconds: 0,
   };
   runSearch();
 }
 
-async function postJob(endpoint, params) {
-  const response = await fetch(`${API_BASE}/api/jobs/${endpoint}?${params}`, { method: "POST" });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    const error = new Error(payload.error || "The local engine rejected this request.");
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-
 async function runSearch() {
   const job = state.job;
+  const runId = ++state.runId;
+  const pauseController = new AbortController();
+  const cancelController = new AbortController();
+  const pauseSignal = pauseController.signal;
+  const cancelSignal = cancelController.signal;
+  state.pauseController = pauseController;
+  state.cancelController = cancelController;
   state.running = true;
+  state.stopping = false;
   syncSearchButtons();
+  const isCurrent = () => state.runId === runId;
+
   try {
     if (!job.started) {
       $("engine-notice").textContent = "Starting search…";
-      await postJob("start", job.params);
+      const startResult = await runner.start(job, { pauseSignal, cancelSignal });
+      if (!isCurrent()) return;
+      if (startResult?.aborted || pauseSignal.aborted || cancelSignal.aborted) {
+        showPausedStatus(job);
+        return;
+      }
       job.started = true;
       job.previousJob = null;
       clearResults(job.config);
     }
     if (!state.stopping) {
       showSearchStatus(
-        `Scanning ${job.config.count.toLocaleString()} seeds with the Rust engine…`,
+        `Scanning ${job.config.count.toLocaleString()} seeds with ${runner.engineName}…`,
         "Search in progress",
         "No matches so far",
         "Matching seeds will appear as the local search engine reports them."
       );
     }
-    while (!state.stopping) {
-      const params = new URLSearchParams({ job: job.id, offset: job.scanned });
-      const batch = await postJob("batch", params);
-      appendResults(batch.results);
-      job.scanned = batch.scanned;
-      job.elapsedSeconds += batch.elapsedSeconds;
-      setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
-      if (batch.nextSeed === null) {
-        const matches = state.results.length;
-        state.job = null;
-        showSearchStatus(
-          `Search complete in ${job.elapsedSeconds.toFixed(2)}s. ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`,
-          "Search complete",
-          "No matches found",
-          "The full seed range was scanned without a confirmed match."
-        );
-        return;
-      }
+    const outcome = await runner.run(job, {
+      pauseSignal,
+      cancelSignal,
+      onProgress(batch) {
+        if (!isCurrent()) return;
+        appendResults(batch.results);
+        job.scanned = batch.scanned;
+        job.elapsedSeconds += batch.elapsedSeconds;
+        setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
+      },
+    });
+    if (!isCurrent()) return;
+    if (outcome.done) {
+      const matches = state.results.length;
+      state.job = null;
+      showSearchStatus(
+        `Search complete in ${job.elapsedSeconds.toFixed(2)}s. ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`,
+        "Search complete",
+        "No matches found",
+        "The full seed range was scanned without a confirmed match."
+      );
+      return;
     }
-    showSearchStatus(
-      `Search paused after ${job.scanned.toLocaleString()} of ${job.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
-      "Search paused",
-      "No matches so far",
-      "Select Continue to scan the rest of the original seed range."
-    );
+    showPausedStatus(job);
   } catch (error) {
+    if (!isCurrent()) return;
+    if (pauseSignal.aborted || cancelSignal.aborted) {
+      showPausedStatus(job);
+      return;
+    }
     const rejected = error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
-    const reason = error instanceof TypeError
-      ? "Could not connect to the local SeedScope server. Check that it is running."
-      : error.message;
+    const reason = error.unreachable ? runner.unreachableMessage : error.message;
     if (!job.started) {
       if (rejected) state.job = job.previousJob;
       const next = !rejected ? " Select Continue to retry."
@@ -428,9 +423,13 @@ async function runSearch() {
       );
     }
   } finally {
-    state.running = false;
-    state.stopping = false;
-    syncSearchButtons();
+    if (isCurrent()) {
+      state.running = false;
+      state.stopping = false;
+      state.pauseController = null;
+      state.cancelController = null;
+      syncSearchButtons();
+    }
   }
 }
 
@@ -439,12 +438,14 @@ function toggleSearch() {
   if (state.running) {
     state.stopping = true;
     syncSearchButtons();
-    $("engine-notice").textContent = "Stopping after the current request finishes…";
+    $("engine-notice").textContent = runner.stopNotice;
+    state.pauseController?.abort("pause");
   } else {
     runSearch();
   }
 }
 
+$("engine-badge").lastChild.textContent = ` ${runner.badgeLabel}`;
 $("mode").addEventListener("change", syncModeLabel);
 for (const [kind, button] of Object.entries(targetButtons)) {
   button.addEventListener("click", () => selectTarget(kind));

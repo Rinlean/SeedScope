@@ -28,6 +28,7 @@ For the CLI alone, run `cargo run --release --locked -- search 10000 --mode doub
 | [Architecture and API](docs/architecture.md) | Search geometry, biome validation, code map, API behavior, and accuracy limits |
 | [Roadmap](docs/roadmap.md) | Recommended implementation order, acceptance checks, and remaining parity work |
 | [Contributing](CONTRIBUTING.md) | Branch workflow, checks, and how to report bugs or benchmarks |
+| [Static hosting](docs/static-hosting.md) | Host requirements for the static browser app, subpath redirects, and optional shared-memory headers |
 | [Browser prototype and benchmarks](spikes/wasm-double-hut/README.md) | Rebuild the WASM prototype, reproduce the benchmarks, and verify a static preview |
 
 ## Contribute

@@ -1,0 +1,807 @@
+//! Versioned little-endian binary ABI between Web Workers and the `wasm32` module.
+//!
+//! Preserves exact signed 64-bit seeds (`i64`), IEEE-754 `f64` coordinates (target,
+//! AFK spot, and hut chunk centers), and structured validation errors across JS ↔ WASM
+//! linear memory without converting seeds through IEEE-754 `Number`.
+
+use crate::{
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
+    conditions::{supports_search_area, CoordinateDimension},
+    jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
+    search::last_seed,
+    spawn::EstimatedSpawnRecipe,
+    HutSearchRecipe,
+};
+
+pub const ABI_VERSION: u32 = 1;
+pub const REQUEST_HEADER_BYTES: usize = 68;
+pub const RESPONSE_HEADER_BYTES: usize = 24;
+
+const REQ_FLAG_HAS_NEARBY_RADIUS: u8 = 1 << 0;
+const RESP_FLAG_EXPLICIT_TARGET: u8 = 1 << 0;
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiTargetKind {
+    Origin = 0,
+    CustomOverworld = 1,
+    CustomNether = 2,
+    EstimatedSpawn = 3,
+}
+
+impl AbiTargetKind {
+    fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Origin),
+            1 => Some(Self::CustomOverworld),
+            2 => Some(Self::CustomNether),
+            3 => Some(Self::EstimatedSpawn),
+            _ => None,
+        }
+    }
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiErrorCode {
+    MalformedRequest = 1,
+    UnsupportedAbiVersion = 2,
+    InvalidMode = 3,
+    InvalidJavaVersion = 4,
+    InvalidTargetKind = 5,
+    InvalidSeedInterval = 6,
+    InvalidSearchArea = 7,
+    InvalidTargetBiome = 8,
+    InvalidCenterBiome = 9,
+    InvalidNearbyBiome = 10,
+    InvalidNearbyBiomeRadius = 11,
+    IncompleteNearbyBiome = 12,
+    InvalidNearbyBiomeArea = 13,
+}
+
+impl AbiErrorCode {
+    pub fn from_u32(value: u32) -> Option<Self> {
+        match value {
+            1 => Some(Self::MalformedRequest),
+            2 => Some(Self::UnsupportedAbiVersion),
+            3 => Some(Self::InvalidMode),
+            4 => Some(Self::InvalidJavaVersion),
+            5 => Some(Self::InvalidTargetKind),
+            6 => Some(Self::InvalidSeedInterval),
+            7 => Some(Self::InvalidSearchArea),
+            8 => Some(Self::InvalidTargetBiome),
+            9 => Some(Self::InvalidCenterBiome),
+            10 => Some(Self::InvalidNearbyBiome),
+            11 => Some(Self::InvalidNearbyBiomeRadius),
+            12 => Some(Self::IncompleteNearbyBiome),
+            13 => Some(Self::InvalidNearbyBiomeArea),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScanRequest {
+    pub mode: JobMode,
+    pub version: JavaVersion,
+    pub target_kind: AbiTargetKind,
+    pub start_seed: i64,
+    pub count: i64,
+    pub target_x: f64,
+    pub target_z: f64,
+    pub target_radius: f64,
+    pub hut_radius: f64,
+    pub target_biome: String,
+    pub center_biome: String,
+    pub nearby_biome: String,
+    pub nearby_biome_radius: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AbiMatch {
+    pub seed: i64,
+    pub target: (f64, f64),
+    pub afk: (f64, f64),
+    pub huts: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AbiResponse {
+    Ok {
+        scanned: i64,
+        has_explicit_target: bool,
+        matches: Vec<AbiMatch>,
+    },
+    Err {
+        code: AbiErrorCode,
+        message: String,
+    },
+}
+
+struct ValidatedRequest {
+    mode: JobMode,
+    version: JavaVersion,
+    start_seed: i64,
+    count: i64,
+    recipe: JobRecipe,
+    nearby_biome: Option<NearbyBiomeFilter>,
+    fixed_target: (f64, f64),
+    has_explicit_target: bool,
+}
+
+pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
+    let target_biome = req.target_biome.as_bytes();
+    let center_biome = req.center_biome.as_bytes();
+    let nearby_biome = req.nearby_biome.as_bytes();
+    let target_len = u16::try_from(target_biome.len()).expect("target_biome exceeds u16::MAX");
+    let center_len = u16::try_from(center_biome.len()).expect("center_biome exceeds u16::MAX");
+    let nearby_len = u16::try_from(nearby_biome.len()).expect("nearby_biome exceeds u16::MAX");
+
+    let mode_byte = match req.mode {
+        JobMode::Double => 0_u8,
+        JobMode::Quad => 1_u8,
+    };
+    let version_byte = match req.version {
+        JavaVersion::V1_21_1 => 0_u8,
+        JavaVersion::V1_21_4 => 1_u8,
+    };
+    let (flags, nearby_radius) = match req.nearby_biome_radius {
+        Some(radius) => (REQ_FLAG_HAS_NEARBY_RADIUS, radius),
+        None => (0_u8, 0_u32),
+    };
+
+    let mut out =
+        Vec::with_capacity(REQUEST_HEADER_BYTES + target_biome.len() + center_biome.len() + nearby_biome.len());
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.push(mode_byte);
+    out.push(version_byte);
+    out.push(req.target_kind as u8);
+    out.push(flags);
+    out.extend_from_slice(&req.start_seed.to_le_bytes());
+    out.extend_from_slice(&req.count.to_le_bytes());
+    out.extend_from_slice(&req.target_x.to_le_bytes());
+    out.extend_from_slice(&req.target_z.to_le_bytes());
+    out.extend_from_slice(&req.target_radius.to_le_bytes());
+    out.extend_from_slice(&req.hut_radius.to_le_bytes());
+    out.extend_from_slice(&nearby_radius.to_le_bytes());
+    out.extend_from_slice(&target_len.to_le_bytes());
+    out.extend_from_slice(&center_len.to_le_bytes());
+    out.extend_from_slice(&nearby_len.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(target_biome);
+    out.extend_from_slice(center_biome);
+    out.extend_from_slice(nearby_biome);
+    debug_assert_eq!(
+        out.len(),
+        REQUEST_HEADER_BYTES + target_biome.len() + center_biome.len() + nearby_biome.len()
+    );
+    out
+}
+
+pub fn handle_validate(raw: &[u8]) -> Vec<u8> {
+    match decode_and_validate(raw) {
+        Ok(valid) => encode_ok_header_only(valid.mode, valid.has_explicit_target),
+        Err((code, message)) => encode_error(code, message),
+    }
+}
+
+pub fn handle_scan(raw: &[u8]) -> Vec<u8> {
+    let valid = match decode_and_validate(raw) {
+        Ok(valid) => valid,
+        Err((code, message)) => return encode_error(code, message),
+    };
+    let Ok(mut job) = SearchJob::new_with_recipe(
+        valid.start_seed,
+        valid.count,
+        valid.count,
+        valid.recipe,
+        valid.nearby_biome,
+        valid.mode,
+        valid.version,
+    ) else {
+        return encode_error(
+            AbiErrorCode::InvalidSearchArea,
+            "search job configuration is unsupported",
+        );
+    };
+    let batch = job
+        .run_next_batch(Some(1))
+        .expect("validated positive count runs one batch");
+    encode_matches(
+        batch.progress.scanned,
+        valid.mode,
+        valid.has_explicit_target,
+        valid.fixed_target,
+        batch.matches,
+    )
+}
+
+pub fn decode_response(raw: &[u8]) -> Result<AbiResponse, &'static str> {
+    if raw.len() < RESPONSE_HEADER_BYTES {
+        return Err("response buffer shorter than header");
+    }
+    let version = read_u32(raw, 0);
+    if version != ABI_VERSION {
+        return Err("unsupported response ABI version");
+    }
+    let status = read_u32(raw, 4);
+    let scanned = read_i64(raw, 8);
+    let match_count = read_u32(raw, 16) as usize;
+    let hut_count = raw[20] as usize;
+    let flags = raw[21];
+    let error_len = read_u16(raw, 22) as usize;
+
+    if status != 0 {
+        let code = AbiErrorCode::from_u32(status).ok_or("unknown ABI error code")?;
+        if raw.len() != RESPONSE_HEADER_BYTES + error_len {
+            return Err("error response length mismatch");
+        }
+        let message = std::str::from_utf8(&raw[RESPONSE_HEADER_BYTES..])
+            .map_err(|_| "error message is not valid UTF-8")?
+            .to_owned();
+        return Ok(AbiResponse::Err { code, message });
+    }
+
+    if error_len != 0 || (hut_count != 2 && hut_count != 4) {
+        return Err("invalid Ok response header");
+    }
+    let record_bytes = 8 + 16 + 16 + hut_count * 16;
+    let expected_len = RESPONSE_HEADER_BYTES
+        .checked_add(
+            match_count
+                .checked_mul(record_bytes)
+                .ok_or("response size overflow")?,
+        )
+        .ok_or("response size overflow")?;
+    if raw.len() != expected_len {
+        return Err("Ok response payload length mismatch");
+    }
+
+    let mut matches = Vec::with_capacity(match_count);
+    let mut offset = RESPONSE_HEADER_BYTES;
+    for _ in 0..match_count {
+        let seed = read_i64(raw, offset);
+        let target = (read_f64(raw, offset + 8), read_f64(raw, offset + 16));
+        let afk = (read_f64(raw, offset + 24), read_f64(raw, offset + 32));
+        let mut huts = Vec::with_capacity(hut_count);
+        let mut hut_offset = offset + 40;
+        for _ in 0..hut_count {
+            huts.push((read_f64(raw, hut_offset), read_f64(raw, hut_offset + 8)));
+            hut_offset += 16;
+        }
+        matches.push(AbiMatch {
+            seed,
+            target,
+            afk,
+            huts,
+        });
+        offset += record_bytes;
+    }
+
+    Ok(AbiResponse::Ok {
+        scanned,
+        has_explicit_target: (flags & RESP_FLAG_EXPLICIT_TARGET) != 0,
+        matches,
+    })
+}
+
+fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'static str)> {
+    if raw.len() < REQUEST_HEADER_BYTES {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "request buffer is shorter than the 68-byte header",
+        ));
+    }
+    if read_u32(raw, 0) != ABI_VERSION {
+        return Err((
+            AbiErrorCode::UnsupportedAbiVersion,
+            "unsupported WASM ABI version",
+        ));
+    }
+    let mode = match raw[4] {
+        0 => JobMode::Double,
+        1 => JobMode::Quad,
+        _ => {
+            return Err((
+                AbiErrorCode::InvalidMode,
+                "search mode must be double (0) or quad (1)",
+            ))
+        }
+    };
+    let version = match raw[5] {
+        0 => JavaVersion::V1_21_1,
+        1 => JavaVersion::V1_21_4,
+        _ => {
+            return Err((
+                AbiErrorCode::InvalidJavaVersion,
+                "Java version must be 1.21.1 (0) or 1.21.4 (1)",
+            ))
+        }
+    };
+    let target_kind = AbiTargetKind::from_u8(raw[6]).ok_or((
+        AbiErrorCode::InvalidTargetKind,
+        "target kind must be origin (0), custom overworld (1), custom nether (2), or estimated spawn (3)",
+    ))?;
+    let flags = raw[7];
+    if (flags & !REQ_FLAG_HAS_NEARBY_RADIUS) != 0 {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "request flags contain unsupported bits",
+        ));
+    }
+    let has_nearby_radius = (flags & REQ_FLAG_HAS_NEARBY_RADIUS) != 0;
+
+    let start_seed = read_i64(raw, 8);
+    let count = read_i64(raw, 16);
+    let target_x = read_f64(raw, 24);
+    let target_z = read_f64(raw, 32);
+    let target_radius = read_f64(raw, 40);
+    let hut_radius = read_f64(raw, 48);
+    let nearby_radius = read_u32(raw, 56);
+    let target_biome_len = read_u16(raw, 60) as usize;
+    let center_biome_len = read_u16(raw, 62) as usize;
+    let nearby_biome_len = read_u16(raw, 64) as usize;
+    let reserved2 = read_u16(raw, 66);
+    if reserved2 != 0 {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "request reserved header field must be zero",
+        ));
+    }
+
+    let expected_len = REQUEST_HEADER_BYTES + target_biome_len + center_biome_len + nearby_biome_len;
+    if raw.len() != expected_len {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "request byte length does not match biome string lengths",
+        ));
+    }
+    let mut cursor = REQUEST_HEADER_BYTES;
+    let target_biome_str = read_utf8(raw, &mut cursor, target_biome_len)?;
+    let center_biome_str = read_utf8(raw, &mut cursor, center_biome_len)?;
+    let nearby_biome_str = read_utf8(raw, &mut cursor, nearby_biome_len)?;
+
+    if matches!(
+        target_kind,
+        AbiTargetKind::Origin | AbiTargetKind::EstimatedSpawn
+    ) && !(target_x == 0.0 && target_z == 0.0)
+    {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "origin and estimated-spawn requests must set target coordinates to 0",
+        ));
+    }
+
+    if last_seed(start_seed, count).is_none() {
+        return Err((
+            AbiErrorCode::InvalidSeedInterval,
+            "seed count must be positive and the last seed must fit in signed 64-bit integer range",
+        ));
+    }
+
+    let (fixed_target, has_explicit_target) = match target_kind {
+        AbiTargetKind::Origin => ((0.0, 0.0), false),
+        AbiTargetKind::CustomOverworld => ((target_x, target_z), false),
+        AbiTargetKind::CustomNether => (
+            CoordinateDimension::Nether.project_to_overworld((target_x, target_z)),
+            true,
+        ),
+        AbiTargetKind::EstimatedSpawn => ((0.0, 0.0), true),
+    };
+
+    let area_ok = match target_kind {
+        AbiTargetKind::EstimatedSpawn => EstimatedSpawnRecipe {
+            target_radius,
+            hut_radius,
+            center_biome: None,
+            target_biome: None,
+        }
+        .is_supported(),
+        AbiTargetKind::Origin
+        | AbiTargetKind::CustomOverworld
+        | AbiTargetKind::CustomNether => {
+            supports_search_area(fixed_target, target_radius, hut_radius)
+        }
+    };
+    if !area_ok {
+        return Err((
+            AbiErrorCode::InvalidSearchArea,
+            "search area must use positive finite radii and fit within signed 32-bit block coordinates",
+        ));
+    }
+
+    let target_biome = parse_optional_biome(
+        target_biome_str,
+        version,
+        AbiErrorCode::InvalidTargetBiome,
+        "target biome must be a valid Overworld biome for the selected Java version",
+    )?;
+    let center_biome = parse_optional_biome(
+        center_biome_str,
+        version,
+        AbiErrorCode::InvalidCenterBiome,
+        "center biome must be a valid Overworld biome for the selected Java version",
+    )?;
+
+    let nearby_biome = match (!nearby_biome_str.is_empty(), has_nearby_radius) {
+        (false, false) => {
+            if nearby_radius != 0 {
+                return Err((
+                    AbiErrorCode::MalformedRequest,
+                    "nearby biome radius must be zero when unset",
+                ));
+            }
+            None
+        }
+        (true, false) | (false, true) => {
+            return Err((
+                AbiErrorCode::IncompleteNearbyBiome,
+                "nearby biome and nearby biome radius must be provided together",
+            ));
+        }
+        (true, true) => {
+            let biome = CenterBiome::parse_for_java_version(nearby_biome_str, version).map_err(
+                |_| {
+                    (
+                        AbiErrorCode::InvalidNearbyBiome,
+                        "nearby biome must be a valid Overworld biome for the selected Java version",
+                    )
+                },
+            )?;
+            let filter = u16::try_from(nearby_radius)
+                .ok()
+                .and_then(|radius| NearbyBiomeFilter::new(biome, radius))
+                .ok_or((
+                    AbiErrorCode::InvalidNearbyBiomeRadius,
+                    "nearby biome radius must be a whole number from 1 to 128",
+                ))?;
+            if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
+            {
+                return Err((
+                    AbiErrorCode::InvalidNearbyBiomeArea,
+                    "nearby biome search area is out of bounds",
+                ));
+            }
+            Some(filter)
+        }
+    };
+
+    let recipe = match target_kind {
+        AbiTargetKind::EstimatedSpawn => JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
+            target_radius,
+            hut_radius,
+            center_biome,
+            target_biome,
+        }),
+        AbiTargetKind::Origin
+        | AbiTargetKind::CustomOverworld
+        | AbiTargetKind::CustomNether => JobRecipe::Fixed {
+            recipe: HutSearchRecipe {
+                target: fixed_target,
+                target_radius,
+                hut_radius,
+                center_biome,
+            },
+            target_biome,
+        },
+    };
+
+    Ok(ValidatedRequest {
+        mode,
+        version,
+        start_seed,
+        count,
+        recipe,
+        nearby_biome,
+        fixed_target,
+        has_explicit_target,
+    })
+}
+
+fn parse_optional_biome(
+    name: &str,
+    version: JavaVersion,
+    code: AbiErrorCode,
+    message: &'static str,
+) -> Result<Option<CenterBiome>, (AbiErrorCode, &'static str)> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    CenterBiome::parse_for_java_version(name, version)
+        .map(Some)
+        .map_err(|_| (code, message))
+}
+
+fn encode_error(code: AbiErrorCode, message: &str) -> Vec<u8> {
+    let bytes = message.as_bytes();
+    let msg_len = u16::try_from(bytes.len()).expect("error message fits in u16");
+    let mut out = Vec::with_capacity(RESPONSE_HEADER_BYTES + bytes.len());
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.extend_from_slice(&(code as u32).to_le_bytes());
+    out.extend_from_slice(&0_i64.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.push(0_u8);
+    out.push(0_u8);
+    out.extend_from_slice(&msg_len.to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+fn encode_ok_header_only(mode: JobMode, has_explicit_target: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(RESPONSE_HEADER_BYTES);
+    write_ok_header(&mut out, 0, 0, mode, has_explicit_target);
+    out
+}
+
+fn encode_matches(
+    scanned: i64,
+    mode: JobMode,
+    has_explicit_target: bool,
+    fixed_target: (f64, f64),
+    matches: JobMatches,
+) -> Vec<u8> {
+    let hut_count = match mode {
+        JobMode::Double => 2_usize,
+        JobMode::Quad => 4_usize,
+    };
+    let match_count = match &matches {
+        JobMatches::Double(hits) => hits.len(),
+        JobMatches::Quad(hits) => hits.len(),
+        JobMatches::SpawnDouble(hits) => hits.len(),
+        JobMatches::SpawnQuad(hits) => hits.len(),
+    };
+    let count_u32 = u32::try_from(match_count).expect("match count fits in u32");
+    let record_bytes = 8 + 16 + 16 + hut_count * 16;
+    let mut out = Vec::with_capacity(RESPONSE_HEADER_BYTES + match_count * record_bytes);
+    write_ok_header(&mut out, scanned, count_u32, mode, has_explicit_target);
+
+    match matches {
+        JobMatches::Double(hits) => {
+            for hit in hits {
+                write_record(
+                    &mut out,
+                    hit.seed,
+                    fixed_target,
+                    (hit.afk_x, hit.afk_z),
+                    &hit.hut_coords(),
+                );
+            }
+        }
+        JobMatches::Quad(hits) => {
+            for hit in hits {
+                write_record(
+                    &mut out,
+                    hit.seed,
+                    fixed_target,
+                    (hit.afk_x, hit.afk_z),
+                    &hit.huts,
+                );
+            }
+        }
+        JobMatches::SpawnDouble(hits) => {
+            for row in hits {
+                let target = (f64::from(row.target.0), f64::from(row.target.1));
+                write_record(
+                    &mut out,
+                    row.hit.seed,
+                    target,
+                    (row.hit.afk_x, row.hit.afk_z),
+                    &row.hit.hut_coords(),
+                );
+            }
+        }
+        JobMatches::SpawnQuad(hits) => {
+            for row in hits {
+                let target = (f64::from(row.target.0), f64::from(row.target.1));
+                write_record(
+                    &mut out,
+                    row.hit.seed,
+                    target,
+                    (row.hit.afk_x, row.hit.afk_z),
+                    &row.hit.huts,
+                );
+            }
+        }
+    }
+    out
+}
+
+fn write_ok_header(
+    out: &mut Vec<u8>,
+    scanned: i64,
+    match_count: u32,
+    mode: JobMode,
+    has_explicit_target: bool,
+) {
+    let hut_count = match mode {
+        JobMode::Double => 2_u8,
+        JobMode::Quad => 4_u8,
+    };
+    let flags = if has_explicit_target {
+        RESP_FLAG_EXPLICIT_TARGET
+    } else {
+        0_u8
+    };
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&scanned.to_le_bytes());
+    out.extend_from_slice(&match_count.to_le_bytes());
+    out.push(hut_count);
+    out.push(flags);
+    out.extend_from_slice(&0_u16.to_le_bytes());
+}
+
+fn write_record(
+    out: &mut Vec<u8>,
+    seed: i64,
+    target: (f64, f64),
+    afk: (f64, f64),
+    huts: &[(f64, f64)],
+) {
+    out.extend_from_slice(&seed.to_le_bytes());
+    out.extend_from_slice(&target.0.to_le_bytes());
+    out.extend_from_slice(&target.1.to_le_bytes());
+    out.extend_from_slice(&afk.0.to_le_bytes());
+    out.extend_from_slice(&afk.1.to_le_bytes());
+    for &(x, z) in huts {
+        out.extend_from_slice(&x.to_le_bytes());
+        out.extend_from_slice(&z.to_le_bytes());
+    }
+}
+
+fn read_u16(raw: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([raw[offset], raw[offset + 1]])
+}
+
+fn read_u32(raw: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        raw[offset],
+        raw[offset + 1],
+        raw[offset + 2],
+        raw[offset + 3],
+    ])
+}
+
+fn read_i64(raw: &[u8], offset: usize) -> i64 {
+    i64::from_le_bytes([
+        raw[offset],
+        raw[offset + 1],
+        raw[offset + 2],
+        raw[offset + 3],
+        raw[offset + 4],
+        raw[offset + 5],
+        raw[offset + 6],
+        raw[offset + 7],
+    ])
+}
+
+fn read_f64(raw: &[u8], offset: usize) -> f64 {
+    f64::from_le_bytes([
+        raw[offset],
+        raw[offset + 1],
+        raw[offset + 2],
+        raw[offset + 3],
+        raw[offset + 4],
+        raw[offset + 5],
+        raw[offset + 6],
+        raw[offset + 7],
+    ])
+}
+
+fn read_utf8<'a>(
+    raw: &'a [u8],
+    cursor: &mut usize,
+    len: usize,
+) -> Result<&'a str, (AbiErrorCode, &'static str)> {
+    let slice = &raw[*cursor..*cursor + len];
+    *cursor += len;
+    std::str::from_utf8(slice).map_err(|_| {
+        (
+            AbiErrorCode::MalformedRequest,
+            "biome name is not valid UTF-8",
+        )
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+mod ffi {
+    use super::{encode_error, handle_scan, handle_validate, AbiErrorCode, ABI_VERSION};
+    use std::alloc::{alloc, dealloc, Layout};
+
+    const BUFFER_ALIGN: usize = 8;
+
+    pub struct WasmBuffer {
+        data: Box<[u8]>,
+    }
+
+    impl WasmBuffer {
+        fn into_raw(bytes: Vec<u8>) -> *mut Self {
+            Box::into_raw(Box::new(Self {
+                data: bytes.into_boxed_slice(),
+            }))
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn wasm_abi_version() -> u32 {
+        ABI_VERSION
+    }
+
+    #[no_mangle]
+    pub extern "C" fn wasm_alloc(len: usize) -> *mut u8 {
+        if len == 0 {
+            return BUFFER_ALIGN as *mut u8;
+        }
+        let Ok(layout) = Layout::from_size_align(len, BUFFER_ALIGN) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: `len > 0` and alignment is a valid power of two.
+        unsafe { alloc(layout) }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_dealloc(ptr: *mut u8, len: usize) {
+        if len == 0 || ptr.is_null() {
+            return;
+        }
+        if let Ok(layout) = Layout::from_size_align(len, BUFFER_ALIGN) {
+            unsafe { dealloc(ptr, layout) };
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_validate(req_ptr: *const u8, req_len: usize) -> *mut WasmBuffer {
+        if req_len > 0 && req_ptr.is_null() {
+            return WasmBuffer::into_raw(encode_error(
+                AbiErrorCode::MalformedRequest,
+                "request pointer is null",
+            ));
+        }
+        let slice = if req_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        WasmBuffer::into_raw(handle_validate(slice))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_scan(req_ptr: *const u8, req_len: usize) -> *mut WasmBuffer {
+        if req_len > 0 && req_ptr.is_null() {
+            return WasmBuffer::into_raw(encode_error(
+                AbiErrorCode::MalformedRequest,
+                "request pointer is null",
+            ));
+        }
+        let slice = if req_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        WasmBuffer::into_raw(handle_scan(slice))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_buffer_ptr(buf: *const WasmBuffer) -> *const u8 {
+        if buf.is_null() {
+            return std::ptr::null();
+        }
+        unsafe { &*buf }.data.as_ptr()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_buffer_len(buf: *const WasmBuffer) -> usize {
+        if buf.is_null() {
+            return 0;
+        }
+        unsafe { &*buf }.data.len()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_buffer_free(buf: *mut WasmBuffer) {
+        if buf.is_null() {
+            return;
+        }
+        drop(unsafe { Box::from_raw(buf) });
+    }
+}

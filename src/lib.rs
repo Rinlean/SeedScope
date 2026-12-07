@@ -6,9 +6,11 @@ pub mod jobs;
 pub mod placement;
 pub mod rng;
 pub mod search;
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub mod server;
 pub mod spawn;
 pub mod structures;
+pub mod wasm_abi;
 
 use biome::{BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
