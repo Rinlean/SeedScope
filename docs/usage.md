@@ -79,6 +79,7 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 | `--target-dimension` | Input coordinate system for a custom target, either `overworld` or `nether`. Requires both `--target-x` and `--target-z`. |
 | `--target-biome` | Requires a Java Overworld biome at the evaluated target, sampled at block Y=64. |
 | `--nearby-biome`, `--nearby-biome-radius` | Require a Java Overworld biome within an inclusive circle of 1–128 blocks around the evaluated target. Supply both flags together. |
+| `--cluster-structure`, `--cluster-count`, `--cluster-radius`, `--cluster-search-radius` | Require `cluster-count` (2–32) confirmed `village`, `igloo`, or `pillager_outpost` starts within `cluster-search-radius` (1–4096 blocks) of the target that all fit inside a closed horizontal circle of radius `cluster-radius` (1–4096 blocks). Supply all four flags together. |
 
 For a custom-target search, supply both coordinates. `--spawn-radius`
 sets the radius from that target. The optional `--center-biome` filters

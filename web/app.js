@@ -16,6 +16,7 @@ const URL_RECIPE_PARAMS = [
   "target", "target_x", "target_z", "target_dimension",
   "target_biome", "center_biome", "nearby_biome", "nearby_biome_radius",
   "min_villages", "village_radius", "structure", "min_structures", "structure_radius",
+  "cluster_structure", "cluster_count", "cluster_radius", "cluster_search_radius",
   "min_biomes", "biome_diversity_radius", "max_results", "max_time",
 ];
 
@@ -113,6 +114,10 @@ function sanitizeConfig(raw) {
   const hasStructure = ["village", "igloo", "pillager_outpost"].includes(raw.structure) &&
     Number.isSafeInteger(raw.minStructures) && raw.minStructures >= 1 && raw.minStructures <= 256 &&
     Number.isSafeInteger(raw.structureRadius) && raw.structureRadius >= 1 && raw.structureRadius <= 4096;
+  const hasCluster = ["village", "igloo", "pillager_outpost"].includes(raw.clusterStructure) &&
+    Number.isSafeInteger(raw.clusterCount) && raw.clusterCount >= 2 && raw.clusterCount <= 32 &&
+    Number.isSafeInteger(raw.clusterRadius) && raw.clusterRadius >= 1 && raw.clusterRadius <= 4096 &&
+    Number.isSafeInteger(raw.clusterSearchRadius) && raw.clusterSearchRadius >= 1 && raw.clusterSearchRadius <= 4096;
   const hasDiversity = Number.isSafeInteger(raw.minBiomes) && raw.minBiomes >= 2 && raw.minBiomes <= 32 &&
     Number.isSafeInteger(raw.biomeDiversityRadius) && raw.biomeDiversityRadius >= 1 && raw.biomeDiversityRadius <= 128;
 
@@ -137,6 +142,10 @@ function sanitizeConfig(raw) {
     structure: hasStructure ? raw.structure : "",
     minStructures: hasStructure ? raw.minStructures : 0,
     structureRadius: hasStructure ? raw.structureRadius : 0,
+    clusterStructure: hasCluster ? raw.clusterStructure : "",
+    clusterCount: hasCluster ? raw.clusterCount : 0,
+    clusterRadius: hasCluster ? raw.clusterRadius : 0,
+    clusterSearchRadius: hasCluster ? raw.clusterSearchRadius : 0,
     minBiomes: hasDiversity ? raw.minBiomes : 0,
     biomeDiversityRadius: hasDiversity ? raw.biomeDiversityRadius : 0,
   };
@@ -272,6 +281,36 @@ function readConfig() {
     throw new Error("Select a structure type and enter both a minimum count and radius.");
   }
 
+  const clusterStructure = $("cluster-structure").value;
+  if (!["", "village", "igloo", "pillager_outpost"].includes(clusterStructure)) {
+    throw new Error("Select a valid Overworld structure type for the cluster.");
+  }
+  const clusterCountInput = $("cluster-count");
+  const clusterCountText = clusterCountInput.value.trim();
+  const clusterCount = Number(clusterCountText);
+  if (clusterCountInput.validity.badInput ||
+      (clusterCountText && (!/^[0-9]+$/.test(clusterCountText) || clusterCount < 2 || clusterCount > 32))) {
+    throw new Error("Enter a cluster count from 2 to 32.");
+  }
+  const clusterRadiusInput = $("cluster-radius");
+  const clusterRadiusText = clusterRadiusInput.value.trim();
+  const clusterRadius = Number(clusterRadiusText);
+  if (clusterRadiusInput.validity.badInput ||
+      (clusterRadiusText && (!/^[0-9]+$/.test(clusterRadiusText) || clusterRadius < 1 || clusterRadius > 4096))) {
+    throw new Error("Enter a cluster radius from 1 to 4096 whole blocks.");
+  }
+  const clusterSearchRadiusInput = $("cluster-search-radius");
+  const clusterSearchRadiusText = clusterSearchRadiusInput.value.trim();
+  const clusterSearchRadius = Number(clusterSearchRadiusText);
+  if (clusterSearchRadiusInput.validity.badInput ||
+      (clusterSearchRadiusText && (!/^[0-9]+$/.test(clusterSearchRadiusText) || clusterSearchRadius < 1 || clusterSearchRadius > 4096))) {
+    throw new Error("Enter a cluster search radius from 1 to 4096 whole blocks.");
+  }
+  if ((clusterStructure || clusterCountText || clusterRadiusText || clusterSearchRadiusText) &&
+      (!clusterStructure || !clusterCountText || !clusterRadiusText || !clusterSearchRadiusText)) {
+    throw new Error("Select a cluster structure and enter count, cluster radius, and search radius.");
+  }
+
   const minBiomesInput = $("min-biomes");
   const minBiomesText = minBiomesInput.value.trim();
   const minBiomes = Number(minBiomesText);
@@ -312,6 +351,10 @@ function readConfig() {
     structure,
     minStructures: structure ? minStructures : 0,
     structureRadius: structure ? structureRadius : 0,
+    clusterStructure,
+    clusterCount: clusterStructure ? clusterCount : 0,
+    clusterRadius: clusterStructure ? clusterRadius : 0,
+    clusterSearchRadius: clusterStructure ? clusterSearchRadius : 0,
     minBiomes: minBiomesText ? minBiomes : 0,
     biomeDiversityRadius: biomeDiversityRadiusText ? biomeDiversityRadius : 0,
   };
@@ -338,6 +381,10 @@ function applyConfigToForm(config) {
   $("structure-type").value = config.structure || "";
   $("min-structures").value = config.structure ? String(config.minStructures) : "";
   $("structure-radius").value = config.structure ? String(config.structureRadius) : "";
+  $("cluster-structure").value = config.clusterStructure || "";
+  $("cluster-count").value = config.clusterStructure ? String(config.clusterCount) : "";
+  $("cluster-radius").value = config.clusterStructure ? String(config.clusterRadius) : "";
+  $("cluster-search-radius").value = config.clusterStructure ? String(config.clusterSearchRadius) : "";
   $("min-biomes").value = config.minBiomes ? String(config.minBiomes) : "";
   $("biome-diversity-radius").value = config.minBiomes ? String(config.biomeDiversityRadius) : "";
   $("max-results").value = config.maxResults ? String(config.maxResults) : "";
@@ -361,7 +408,9 @@ function formatRecipeSummary(config) {
   const {
     mode, version, spawnRadius, hutRadius, targetBiome, centerBiome,
     nearbyBiome, nearbyRadius, minVillages, villageRadius,
-    structure, minStructures, structureRadius, minBiomes, biomeDiversityRadius,
+    structure, minStructures, structureRadius,
+    clusterStructure, clusterCount, clusterRadius, clusterSearchRadius,
+    minBiomes, biomeDiversityRadius,
     maxResults, maxTimeSeconds,
   } = config;
   const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
@@ -377,10 +426,13 @@ function formatRecipeSummary(config) {
   const structureLabel = structure
     ? ` · At least ${minStructures} ${structureNames[structure][minStructures === 1 ? 0 : 1]} within ${structureRadius} Overworld blocks`
     : "";
+  const clusterLabel = clusterStructure
+    ? ` · Cluster of ${clusterCount} ${structureNames[clusterStructure][1]} within ${clusterRadius} blocks inside ${clusterSearchRadius} Overworld blocks`
+    : "";
   const diversityLabel = minBiomes ? ` · At least ${minBiomes} distinct biomes within ${biomeDiversityRadius} Overworld blocks at Y=64` : "";
   const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
   const timeLimitLabel = maxTimeSeconds ? ` · Time limit ${maxTimeSeconds}s` : "";
-  return `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${structureLabel}${diversityLabel}${limitLabel}${timeLimitLabel}`;
+  return `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${structureLabel}${clusterLabel}${diversityLabel}${limitLabel}${timeLimitLabel}`;
 }
 
 function favoriteKey(result, config) {
@@ -896,6 +948,7 @@ function syncConditionCount() {
   if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
   if ($("min-villages").value.trim() && $("village-radius").value.trim()) count += 1;
   if ($("structure-type").value && $("min-structures").value.trim() && $("structure-radius").value.trim()) count += 1;
+  if ($("cluster-structure").value && $("cluster-count").value.trim() && $("cluster-radius").value.trim() && $("cluster-search-radius").value.trim()) count += 1;
   if ($("min-biomes").value.trim() && $("biome-diversity-radius").value.trim()) count += 1;
   $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
 }
@@ -1449,6 +1502,12 @@ function buildShareUrl(config) {
     params.set("min_structures", String(config.minStructures));
     params.set("structure_radius", String(config.structureRadius));
   }
+  if (config.clusterStructure) {
+    params.set("cluster_structure", config.clusterStructure);
+    params.set("cluster_count", String(config.clusterCount));
+    params.set("cluster_radius", String(config.clusterRadius));
+    params.set("cluster_search_radius", String(config.clusterSearchRadius));
+  }
   if (config.minBiomes) {
     params.set("min_biomes", String(config.minBiomes));
     params.set("biome_diversity_radius", String(config.biomeDiversityRadius));
@@ -1489,6 +1548,8 @@ function hydrateFromUrl() {
   if (mode === "double" || mode === "quad") $("mode").value = mode;
   const structure = params.get("structure");
   if (["village", "igloo", "pillager_outpost"].includes(structure)) $("structure-type").value = structure;
+  const clusterStructure = params.get("cluster_structure");
+  if (["village", "igloo", "pillager_outpost"].includes(clusterStructure)) $("cluster-structure").value = clusterStructure;
 
   const startSeed = params.get("start_seed");
   if (startSeed) $("start-seed").value = startSeed;
@@ -1508,6 +1569,9 @@ function hydrateFromUrl() {
     ["village_radius", "village-radius"],
     ["min_structures", "min-structures"],
     ["structure_radius", "structure-radius"],
+    ["cluster_count", "cluster-count"],
+    ["cluster_radius", "cluster-radius"],
+    ["cluster_search_radius", "cluster-search-radius"],
     ["min_biomes", "min-biomes"],
     ["biome_diversity_radius", "biome-diversity-radius"],
     ["max_results", "max-results"],
@@ -1558,6 +1622,10 @@ for (const id of ["min-villages", "village-radius"]) {
   $(id).addEventListener("input", syncConditionCount);
 }
 for (const id of ["structure-type", "min-structures", "structure-radius"]) {
+  $(id).addEventListener("input", syncConditionCount);
+  $(id).addEventListener("change", syncConditionCount);
+}
+for (const id of ["cluster-structure", "cluster-count", "cluster-radius", "cluster-search-radius"]) {
   $(id).addEventListener("input", syncConditionCount);
   $(id).addEventListener("change", syncConditionCount);
 }

@@ -39,6 +39,10 @@ fn base_request(start_seed: i64, count: i64) -> ScanRequest {
         structure_type: None,
         min_structures: None,
         structure_radius: None,
+        cluster_structure: None,
+        cluster_count: None,
+        cluster_radius: None,
+        cluster_search_radius: None,
     }
 }
 
@@ -129,6 +133,10 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
                 structure_type: None,
                 min_structures: None,
                 structure_radius: None,
+                cluster_structure: None,
+                cluster_count: None,
+                cluster_radius: None,
+                cluster_search_radius: None,
             };
             let decoded = decode_response(&handle_scan(&encode_request(&req))).unwrap();
             let AbiResponse::Ok {
@@ -172,6 +180,10 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             structure_type: None,
             min_structures: None,
             structure_radius: None,
+            cluster_structure: None,
+            cluster_count: None,
+            cluster_radius: None,
+            cluster_search_radius: None,
         };
         let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
         let AbiResponse::Ok {
@@ -232,6 +244,10 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         structure_type: None,
         min_structures: None,
         structure_radius: None,
+        cluster_structure: None,
+        cluster_count: None,
+        cluster_radius: None,
+        cluster_search_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&double_req))).unwrap();
     let AbiResponse::Ok {
@@ -293,6 +309,10 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         structure_type: None,
         min_structures: None,
         structure_radius: None,
+        cluster_structure: None,
+        cluster_count: None,
+        cluster_radius: None,
+        cluster_search_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
     let AbiResponse::Ok { matches, .. } = decoded else {
@@ -575,6 +595,7 @@ fn reports_structured_validation_errors_without_panicking() {
         };
         assert_eq!(matches.len(), expected);
     }
+
     for (radius, expected) in [(903_u32, 0_usize), (904_u32, 1_usize)] {
         let req = ScanRequest {
             target_kind: AbiTargetKind::CustomNether,
@@ -592,6 +613,7 @@ fn reports_structured_validation_errors_without_panicking() {
         };
         assert_eq!(matches.len(), expected);
     }
+
 
     // Biome diversity validation errors
     assert_err(
@@ -674,6 +696,7 @@ fn reports_structured_validation_errors_without_panicking() {
         };
         assert_eq!(matches.len(), expected);
     }
+
 
     // Generalized Overworld structure-count validation errors (ABI v4 codes 22..=26)
     assert_err(
@@ -785,6 +808,111 @@ fn reports_structured_validation_errors_without_panicking() {
             min_structures: Some(1),
             structure_radius: Some(radius),
             ..base_request(257, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
+
+
+    // Structure cluster validation errors
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(273),
+            cluster_search_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteStructureCluster,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(99),
+            cluster_count: Some(2),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterStructure,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(1),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(33),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(0),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(4097),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterSearchRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: 2_147_483_136.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            cluster_structure: Some(OverworldStructure::PillagerOutpost.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(256),
+            cluster_search_radius: Some(1),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureClusterArea,
+    );
+    // Non-zero extended flag bit beyond supported cluster flags is rejected as MalformedRequest.
+    let mut bad_flags2 = encode_request(&base_request(0, 1));
+    bad_flags2[66] = 1 << 4;
+    assert_err(&bad_flags2, AbiErrorCode::MalformedRequest);
+
+    // Structure cluster roundtrip boundaries on seed 2120.
+    for (structure, count, cluster_r, search_r, expected) in [
+        (OverworldStructure::Village, 2_u32, 272_u32, 1601_u32, 0_usize),
+        (OverworldStructure::Village, 2_u32, 273_u32, 1600_u32, 0_usize),
+        (OverworldStructure::Village, 2_u32, 273_u32, 1601_u32, 1_usize),
+        (OverworldStructure::PillagerOutpost, 2_u32, 329_u32, 1500_u32, 0_usize),
+        (OverworldStructure::PillagerOutpost, 2_u32, 330_u32, 1500_u32, 1_usize),
+    ] {
+        let req = ScanRequest {
+            cluster_structure: Some(structure.abi_code()),
+            cluster_count: Some(count),
+            cluster_radius: Some(cluster_r),
+            cluster_search_radius: Some(search_r),
+            ..base_request(2120, 1)
         };
         let AbiResponse::Ok { matches, .. } =
             decode_response(&handle_scan(&encode_request(&req))).unwrap()

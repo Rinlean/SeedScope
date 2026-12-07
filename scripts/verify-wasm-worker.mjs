@@ -315,6 +315,40 @@ const harnessHtml = `<!doctype html>
         },
       });
 
+      // Structure cluster boundaries on seed 2120 (village cluster r=272 vs r=273 inside 1601)
+      out.clusterVillage272 = await runWorkerScan(worker1, {
+        jobId: "cluster-village-272",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 272,
+          clusterSearchRadius: 1601,
+        },
+      });
+      out.clusterVillage273 = await runWorkerScan(worker1, {
+        jobId: "cluster-village-273",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+      });
+
       // Validation errors (validate message + scan overflow + unsafe JS Number)
       out.validateBadBiome = await sendAndWait(
         worker1,
@@ -737,6 +771,12 @@ try {
   assert.equal(suite.outpost1433.terminal.type, "done");
   assert.equal(suite.outpost1433.matches.length, 1);
   assert.equal(suite.outpost1433.matches[0].seed, "2120");
+
+  assert.equal(suite.clusterVillage272.terminal.type, "done");
+  assert.equal(suite.clusterVillage272.matches.length, 0);
+  assert.equal(suite.clusterVillage273.terminal.type, "done");
+  assert.equal(suite.clusterVillage273.matches.length, 1);
+  assert.equal(suite.clusterVillage273.matches[0].seed, "2120");
 
   // Verify validation & error reporting keep worker alive
   assert.equal(suite.validateBadBiome.type, "validated");

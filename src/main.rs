@@ -90,6 +90,9 @@ fn main() {
             if filters.structure_count.is_some() {
                 extras.push("Overworld structure count");
             }
+            if filters.structure_cluster.is_some() {
+                extras.push("Overworld structure cluster");
+            }
             if filters.biome_diversity.is_some() {
                 extras.push("biome diversity");
             }

@@ -161,7 +161,7 @@ function structureRequestForView(view) {
   return { minX, maxX, minZ, maxZ };
 }
 
-function isRecipeStructureMatch(pin, targetPt, recipe) {
+function isRecipeStructureMatch(pin, targetPt, recipe, matchedCluster = null) {
   if (!recipe || !targetPt) return false;
   const dx = pin.x - targetPt.x;
   const dz = pin.z - targetPt.z;
@@ -172,13 +172,101 @@ function isRecipeStructureMatch(pin, targetPt, recipe) {
   if (recipe.structure === pin.kind && recipe.structureRadius) {
     if (distSq <= recipe.structureRadius * recipe.structureRadius) return true;
   }
+  if (recipe.clusterStructure === pin.kind && recipe.clusterSearchRadius) {
+    if (matchedCluster) {
+      if (matchedCluster.pinKeys.has(pinKey(pin))) return true;
+    } else if (distSq <= recipe.clusterSearchRadius * recipe.clusterSearchRadius) {
+      return true;
+    }
+  }
   return false;
 }
 
 function isRecipeStructureKind(kind, recipe) {
   if (!recipe) return false;
   if (kind === "village" && recipe.minVillages) return true;
-  return recipe.structure === kind;
+  return recipe.structure === kind || recipe.clusterStructure === kind;
+}
+
+function findMatchedStructureCluster(structures, targetPt, recipe) {
+  if (!recipe?.clusterStructure || !recipe.clusterCount || !recipe.clusterRadius || !recipe.clusterSearchRadius || !targetPt) {
+    return null;
+  }
+  const minCount = recipe.clusterCount;
+  const r = recipe.clusterRadius;
+  const searchSq = recipe.clusterSearchRadius * recipe.clusterSearchRadius;
+  const eligible = structures.filter((pin) => {
+    if (pin.kind !== recipe.clusterStructure) return false;
+    const dx = pin.x - targetPt.x;
+    const dz = pin.z - targetPt.z;
+    return dx * dx + dz * dz <= searchSq;
+  });
+  if (eligible.length < minCount) return null;
+
+  const maxDiam = 2 * r;
+  const maxDiamSq = maxDiam * maxDiam;
+  const rSq = r * r;
+  const rSqTol = rSq * (1 + 1e-12);
+
+  if (minCount === 2) {
+    for (let i = 0; i < eligible.length; i++) {
+      const a = eligible[i];
+      for (let j = i + 1; j < eligible.length; j++) {
+        const b = eligible[j];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        if (dx * dx + dz * dz <= maxDiamSq) {
+          return {
+            centerX: (a.x + b.x) / 2,
+            centerZ: (a.z + b.z) / 2,
+            pinKeys: new Set([pinKey(a), pinKey(b)]),
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  for (let i = 0; i < eligible.length; i++) {
+    const a = eligible[i];
+    for (let j = i + 1; j < eligible.length; j++) {
+      const b = eligible[j];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 === 0 || d2 > maxDiamSq) continue;
+      const mx = 0.5 * dx;
+      const mz = 0.5 * dz;
+      const h2 = Math.max(0, rSq - 0.25 * d2);
+      const scale = Math.sqrt(h2 / d2);
+      const centers = h2 > 0
+        ? [[mx - dz * scale, mz + dx * scale], [mx + dz * scale, mz - dx * scale]]
+        : [[mx, mz]];
+      for (const [cx, cz] of centers) {
+        const members = [a, b];
+        for (let k = 0; k < eligible.length; k++) {
+          if (k === i || k === j) continue;
+          const p = eligible[k];
+          const px = p.x - a.x;
+          const pz = p.z - a.z;
+          if (px * px + pz * pz > maxDiamSq) continue;
+          const ddx = px - cx;
+          const ddz = pz - cz;
+          if (ddx * ddx + ddz * ddz <= rSqTol) {
+            members.push(p);
+          }
+        }
+        if (members.length >= minCount) {
+          return {
+            centerX: a.x + cx,
+            centerZ: a.z + cz,
+            pinKeys: new Set(members.map(pinKey)),
+          };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function pinKey(pin) {
@@ -349,6 +437,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     debounceTimer: null,
     structures: [],
     structuresKey: null,
+    matchedCluster: null,
     structureRequestSeq: 0,
     structureAbortController: null,
     structureDebounceTimer: null,
@@ -683,6 +772,17 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         if (recipe.structure && recipe.structureRadius) {
           addCircle(tx, tz, recipe.structureRadius, "plot-ring plot-ring--structure");
         }
+        if (recipe.clusterStructure && recipe.clusterSearchRadius) {
+          addCircle(tx, tz, recipe.clusterSearchRadius, "plot-ring plot-ring--structure");
+          if (mapState.matchedCluster && recipe.clusterRadius) {
+            addCircle(
+              toPercentX(mapState.matchedCluster.centerX),
+              toPercentZ(mapState.matchedCluster.centerZ),
+              recipe.clusterRadius,
+              "plot-ring plot-ring--cluster",
+            );
+          }
+        }
         addCircle(ax, az, recipe.hutRadius, "plot-ring plot-ring--afk");
       }
 
@@ -734,6 +834,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     structureBar.hidden = !mapState.showStructures || !sampleStructures || seed === null;
 
     if (!mapState.showStructures) {
+      mapState.matchedCluster = null;
       structuresLayer.replaceChildren();
       structurePinEls = [];
       field.dataset.structureCount = "0";
@@ -743,6 +844,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const fragment = doc.createDocumentFragment();
     const nextEls = [];
     const targetPt = points[0];
+    mapState.matchedCluster = findMatchedStructureCluster(mapState.structures, targetPt, recipe);
     let visibleCount = 0;
     for (const [index, pin] of mapState.structures.entries()) {
       if (!mapState.enabledStructures.has(pin.kind)) continue;
@@ -750,7 +852,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       if (!meta) continue;
       const el = doc.createElement("span");
       el.className = `plot-structure-pin plot-structure-pin--${pin.kind}`;
-      const matched = mapState.showHighlights && isRecipeStructureMatch(pin, targetPt, recipe);
+      const matched = mapState.showHighlights && isRecipeStructureMatch(pin, targetPt, recipe, mapState.matchedCluster);
       if (matched) el.classList.add("is-recipe-match");
       const key = pinKey(pin);
       if (mapState.selectedPinKey === key) el.classList.add("is-highlighted");
@@ -1009,6 +1111,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
           mapState.structuresKey = key;
           field.dataset.structureState = "ready";
           renderStructurePins();
+          renderOverlay(computeScaleBar(view.halfSpan).scaleBlocks);
           updateReadout();
         })
         .catch((error) => {

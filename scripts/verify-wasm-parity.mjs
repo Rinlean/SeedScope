@@ -107,6 +107,18 @@ function buildApiQuery(req) {
   if (req.structureRadius !== undefined && req.structureRadius !== null) {
     params.set("structure_radius", String(req.structureRadius));
   }
+  if (req.clusterStructure !== undefined && req.clusterStructure !== null) {
+    params.set("cluster_structure", String(req.clusterStructure));
+  }
+  if (req.clusterCount !== undefined && req.clusterCount !== null) {
+    params.set("cluster_count", String(req.clusterCount));
+  }
+  if (req.clusterRadius !== undefined && req.clusterRadius !== null) {
+    params.set("cluster_radius", String(req.clusterRadius));
+  }
+  if (req.clusterSearchRadius !== undefined && req.clusterSearchRadius !== null) {
+    params.set("cluster_search_radius", String(req.clusterSearchRadius));
+  }
   if (req.minBiomes !== undefined && req.minBiomes !== null) {
     params.set("min_biomes", String(req.minBiomes));
   }
@@ -713,6 +725,126 @@ async function main() {
           assert.equal(res.results[0].seed, "257");
         },
       },
+      {
+        label: "structure-cluster-village-2120-r272 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 272,
+          clusterSearchRadius: 1601,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-cluster-village-2120-s1600 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1600,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-cluster-village-2120-r273-s1601 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-cluster-outpost-2120-r330-v1.21.1 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "pillager_outpost",
+          clusterCount: 2,
+          clusterRadius: 330,
+          clusterSearchRadius: 1500,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-cluster-triple-village-0-10000",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "10000",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 3,
+          clusterRadius: 550,
+          clusterSearchRadius: 2000,
+        },
+        check(res) {
+          assert.equal(res.results.length, 9);
+          assert.equal(res.results[0].seed, "2142");
+        },
+      },
+      {
+        label: "structure-cluster-estimated-spawn-2000-550",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "2000",
+          count: "550",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 320,
+          clusterSearchRadius: 1500,
+        },
+        check(res) {
+          assert.deepEqual(
+            res.results.map((r) => r.seed),
+            ["2142", "2260", "2491"],
+          );
+        },
+      },
     ];
 
     for (const testCase of cases) {
@@ -1283,6 +1415,109 @@ async function main() {
           structure: "pillager_outpost",
           minStructures: 1,
           structureRadius: 1,
+        },
+      },
+      {
+        label: "cluster-incomplete",
+        expectedError: "IncompleteStructureCluster",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+        },
+      },
+      {
+        label: "cluster-unsupported-structure",
+        expectedError: "InvalidClusterStructure",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "desert_pyramid",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+      },
+      {
+        label: "cluster-count-1",
+        expectedError: "InvalidClusterCount",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 1,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+      },
+      {
+        label: "cluster-radius-0",
+        expectedError: "InvalidClusterRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 0,
+          clusterSearchRadius: 1601,
+        },
+      },
+      {
+        label: "cluster-search-radius-4097",
+        expectedError: "InvalidClusterSearchRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 4097,
+        },
+      },
+      {
+        label: "cluster-outpost-area-out-of-bounds",
+        expectedError: "InvalidStructureClusterArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: 2147483136,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          clusterStructure: "pillager_outpost",
+          clusterCount: 2,
+          clusterRadius: 256,
+          clusterSearchRadius: 1,
         },
       },
     ];

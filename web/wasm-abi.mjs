@@ -2,8 +2,8 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 6;
-export const REQUEST_HEADER_BYTES = 96;
+export const ABI_VERSION = 7;
+export const REQUEST_HEADER_BYTES = 112;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 28;
 export const BIOME_RESPONSE_HEADER_BYTES = 16;
@@ -20,6 +20,10 @@ const REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS = 1 << 4;
 const REQ_FLAG_HAS_STRUCTURE_TYPE = 1 << 5;
 const REQ_FLAG_HAS_MIN_STRUCTURES = 1 << 6;
 const REQ_FLAG_HAS_STRUCTURE_RADIUS = 1 << 7;
+const REQ_FLAG2_HAS_CLUSTER_STRUCTURE = 1 << 0;
+const REQ_FLAG2_HAS_CLUSTER_COUNT = 1 << 1;
+const REQ_FLAG2_HAS_CLUSTER_RADIUS = 1 << 2;
+const REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS = 1 << 3;
 const RESP_FLAG_EXPLICIT_TARGET = 1 << 0;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
@@ -72,6 +76,12 @@ export const ERROR_CODES = Object.freeze({
   26: "InvalidStructureCountArea",
   27: "InvalidBiomeMapRequest",
   28: "InvalidStructureMapRequest",
+  29: "InvalidClusterStructure",
+  30: "InvalidClusterCount",
+  31: "InvalidClusterRadius",
+  32: "InvalidClusterSearchRadius",
+  33: "IncompleteStructureCluster",
+  34: "InvalidStructureClusterArea",
 });
 
 const textEncoder = new TextEncoder();
@@ -243,6 +253,73 @@ export function encodeRequest(params) {
         : 0xffffffff;
   }
 
+  let flags2 = 0;
+  let clusterStructure = 0;
+  if (
+    params.clusterStructure !== undefined &&
+    params.clusterStructure !== null &&
+    params.clusterStructure !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_STRUCTURE;
+    if (
+      typeof params.clusterStructure === "string" &&
+      Object.hasOwn(STRUCTURE_CODES, params.clusterStructure)
+    ) {
+      clusterStructure = STRUCTURE_CODES[params.clusterStructure];
+    } else if (
+      typeof params.clusterStructure === "number" &&
+      Number.isInteger(params.clusterStructure) &&
+      params.clusterStructure >= 0 &&
+      params.clusterStructure <= 0xffffffff
+    ) {
+      clusterStructure = params.clusterStructure;
+    } else {
+      clusterStructure = 0xffffffff;
+    }
+  }
+
+  let clusterCount = 0;
+  if (
+    params.clusterCount !== undefined &&
+    params.clusterCount !== null &&
+    params.clusterCount !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_COUNT;
+    const rawCount = Number(params.clusterCount);
+    clusterCount =
+      Number.isInteger(rawCount) && rawCount >= 0 && rawCount <= 0xffffffff
+        ? rawCount
+        : 0xffffffff;
+  }
+
+  let clusterRadius = 0;
+  if (
+    params.clusterRadius !== undefined &&
+    params.clusterRadius !== null &&
+    params.clusterRadius !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_RADIUS;
+    const rawRadius = Number(params.clusterRadius);
+    clusterRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
+  let clusterSearchRadius = 0;
+  if (
+    params.clusterSearchRadius !== undefined &&
+    params.clusterSearchRadius !== null &&
+    params.clusterSearchRadius !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS;
+    const rawRadius = Number(params.clusterSearchRadius);
+    clusterSearchRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
   const totalBytes =
     REQUEST_HEADER_BYTES +
     targetBiome.byteLength +
@@ -267,7 +344,7 @@ export function encodeRequest(params) {
   view.setUint16(60, targetBiome.byteLength, true);
   view.setUint16(62, centerBiome.byteLength, true);
   view.setUint16(64, nearbyBiome.byteLength, true);
-  view.setUint16(66, 0, true);
+  view.setUint16(66, flags2, true);
   view.setUint32(68, minVillages, true);
   view.setUint32(72, villageRadius, true);
   view.setUint32(76, minBiomes, true);
@@ -275,6 +352,10 @@ export function encodeRequest(params) {
   view.setUint32(84, structureType, true);
   view.setUint32(88, minStructures, true);
   view.setUint32(92, structureRadius, true);
+  view.setUint32(96, clusterStructure, true);
+  view.setUint32(100, clusterCount, true);
+  view.setUint32(104, clusterRadius, true);
+  view.setUint32(108, clusterSearchRadius, true);
 
   let cursor = REQUEST_HEADER_BYTES;
   bytes.set(targetBiome, cursor);

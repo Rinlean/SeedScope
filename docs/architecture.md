@@ -90,11 +90,26 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-The browser WASM binary interface is ABI v6, with a 96-byte search request header
-carrying the structure kind and count/radius values, a 28-byte biome-grid request
+The browser WASM binary interface is ABI v7, with a 112-byte search request header
+carrying the structure kind, count/radius, and structure-cluster values, a 28-byte biome-grid request
 (`wasm_biomes`), and a 32-byte structure-pin request (`wasm_structures`) for
 interactive result maps. `web/search-runner.mjs` passes these fields to the WASM
 adapter or serializes the same HTTP query parameters.
+
+### Overworld structure clusters
+
+`StructureClusterFilter` in `SearchFilters` pairs a verified `OverworldStructure`
+(`village`, `igloo`, or `pillager_outpost`) with `cluster_count` (2–32),
+`cluster_radius` (1–4096 whole Overworld blocks), and `cluster_search_radius`
+(1–4096 whole Overworld blocks). It requires at least `cluster_count` confirmed
+starts whose chunk centers fall inside the inclusive horizontal circle of radius
+`cluster_search_radius` around the evaluated target and all fit inside some
+closed horizontal circle of radius `cluster_radius`. The engine applies a cheap
+lower-48-bit geometry prefilter before seeding Cubiomes and skips viability
+checks on isolated candidates whose neighbor count within `2 × cluster_radius`
+cannot form a cluster. The loopback API accepts `cluster_structure`,
+`cluster_count`, `cluster_radius`, and `cluster_search_radius` together, and the
+inspection map highlights matched cluster pins with an enclosing cluster ring.
 
 The supported set intentionally excludes `desert_pyramid` and
 `jungle_pyramid`. Both inherit `SinglePieceStructure.findGenerationPoint`,
@@ -216,6 +231,7 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `nearby_biome`, `nearby_biome_radius` | Optional pair of a canonical Overworld biome name and a whole radius of 1–128 blocks. The engine samples inside the inclusive horizontal circle at Y=64. Incomplete or invalid pairs, duplicates, and out-of-bounds sampling areas return HTTP 400. |
 | `min_villages`, `village_radius` | Optional pair requiring 1–256 biome-confirmed Overworld villages within a whole radius of 1–4096 blocks. The inclusive horizontal circle is measured to village chunk centers; Cubiomes confirms each placement with `isViableStructurePos(Village, ...)`. Incomplete or invalid pairs return HTTP 400. |
 | `structure`, `min_structures`, `structure_radius` | Optional triple for `village`, `igloo`, or `pillager_outpost`; requires 1–256 viable starts whose chunk centers fall within the inclusive horizontal circle of 1–4096 Overworld blocks. Incomplete triples, unsupported types, and out-of-range values return HTTP 400. |
+| `cluster_structure`, `cluster_count`, `cluster_radius`, `cluster_search_radius` | Optional quadruple for `village`, `igloo`, or `pillager_outpost`; requires `cluster_count` (2–32) confirmed starts within `cluster_search_radius` (1–4096 blocks) of the target that all fit inside a closed horizontal circle of radius `cluster_radius` (1–4096 blocks). Incomplete quadruples, unsupported types, and out-of-range values return HTTP 400. |
 | `min_biomes`, `biome_diversity_radius` | Optional pair requiring 2–32 distinct Overworld biomes at Y=64 inside the closed horizontal circle around the floored resolved target, with a whole radius of 1–128 Overworld blocks. Incomplete or invalid pairs return HTTP 400. |
 | `spawn_radius` | Finite positive distance from the selected target, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |

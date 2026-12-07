@@ -14,7 +14,7 @@ pub mod wasm_abi;
 
 use biome::{
     BiomeDiversityFilter, BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter,
-    StructureCountFilter, VillageCountFilter,
+    StructureClusterFilter, StructureCountFilter, VillageCountFilter,
 };
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
@@ -25,6 +25,7 @@ pub struct SearchFilters {
     pub nearby_biome: Option<NearbyBiomeFilter>,
     pub village_count: Option<VillageCountFilter>,
     pub structure_count: Option<StructureCountFilter>,
+    pub structure_cluster: Option<StructureClusterFilter>,
     pub biome_diversity: Option<BiomeDiversityFilter>,
 }
 
@@ -37,6 +38,9 @@ impl SearchFilters {
                 .is_none_or(|filter| filter.supports_target(target))
             && self
                 .structure_count
+                .is_none_or(|filter| filter.supports_target(target))
+            && self
+                .structure_cluster
                 .is_none_or(|filter| filter.supports_target(target))
             && self
                 .biome_diversity
@@ -345,6 +349,11 @@ pub fn find_confirmed_double_with_filters(
                     return None;
                 }
             }
+            if let Some(cluster_filter) = filters.structure_cluster {
+                if !cluster_filter.has_candidate_cluster(first.seed, recipe.target) {
+                    return None;
+                }
+            }
             oracle.apply_seed(first.seed);
             if !oracle.matches_biome_filter(recipe.target, target_biome) {
                 return None;
@@ -360,6 +369,11 @@ pub fn find_confirmed_double_with_filters(
             }
             if let Some(structure_filter) = filters.structure_count {
                 if !oracle.matches_structure_count(first.seed, recipe.target, structure_filter) {
+                    return None;
+                }
+            }
+            if let Some(cluster_filter) = filters.structure_cluster {
+                if !oracle.matches_structure_cluster(first.seed, recipe.target, cluster_filter) {
                     return None;
                 }
             }
@@ -485,6 +499,11 @@ pub fn find_confirmed_quad_with_filters(
                     return None;
                 }
             }
+            if let Some(cluster_filter) = filters.structure_cluster {
+                if !cluster_filter.has_candidate_cluster(first.seed, recipe.target) {
+                    return None;
+                }
+            }
             oracle.apply_seed(first.seed);
             if !oracle.matches_biome_filter(recipe.target, target_biome) {
                 return None;
@@ -500,6 +519,11 @@ pub fn find_confirmed_quad_with_filters(
             }
             if let Some(structure_filter) = filters.structure_count {
                 if !oracle.matches_structure_count(first.seed, recipe.target, structure_filter) {
+                    return None;
+                }
+            }
+            if let Some(cluster_filter) = filters.structure_cluster {
+                if !oracle.matches_structure_cluster(first.seed, recipe.target, cluster_filter) {
                     return None;
                 }
             }
