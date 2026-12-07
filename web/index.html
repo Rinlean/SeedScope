@@ -16,6 +16,7 @@
       <nav aria-label="Main navigation">
         <a class="active" href="#finder">Seed finder</a>
         <a href="#results">Results</a>
+        <a href="#favorites">Favorites</a>
         <a href="#about">About</a>
       </nav>
       <span class="engine-dot" id="engine-badge"><i></i> Local engine ready</span>
@@ -88,6 +89,7 @@
           <label class="seed-range">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
           <label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /> seeds</label>
           <label class="seed-range">Max matches <input id="max-results" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="∞" /></label>
+          <label class="seed-range">Max time (s) <input id="max-time" type="number" min="1" max="3600" step="1" inputmode="numeric" placeholder="∞" /></label>
           <div class="search-actions">
             <button type="button" class="button" id="toggle-search" hidden>Stop</button>
             <button type="submit" class="button primary search-button" id="start-search"><span aria-hidden="true">⌕</span> Search</button>
@@ -104,6 +106,15 @@
           </div>
 
           <div class="tip"><span>☀</span><p>Use the target radius to limit how far the candidate AFK point can be from the target. The flat radius limits how far the huts can be from that point.</p></div>
+
+          <div class="sessions-panel" id="saved-sessions-panel">
+            <div class="sessions-header">
+              <h3>Saved sessions <span class="count-pill" id="sessions-count">0</span></h3>
+              <button type="button" class="button small" id="clear-sessions" disabled>Clear</button>
+            </div>
+            <p class="sessions-empty" id="sessions-empty">Paused and completed searches are saved locally in this browser.</p>
+            <ul class="sessions-list" id="sessions-list" hidden></ul>
+          </div>
         </aside>
 
         <section class="inspection card" id="result-inspection" aria-labelledby="result-inspection-heading">
@@ -116,6 +127,7 @@
             <div class="inspection-seed-row">
               <div class="inspection-seed"><span>Seed</span> <code id="inspection-seed"></code></div>
               <button type="button" class="button small" id="copy-seed">Copy seed</button>
+              <button type="button" class="button small" id="favorite-selected" aria-pressed="false">☆ Favorite</button>
               <span id="copy-seed-status" role="status"></span>
             </div>
             <p id="inspection-recipe"></p>
@@ -132,11 +144,31 @@
             <div class="heading-icon result-icon">✦</div>
             <div><h2>Matching seeds</h2><p id="results-status">Confirmed matches from the current search</p></div>
           </div>
-          <div class="results-actions"><span class="result-count"><strong id="result-count">0</strong> found</span><button class="button small" id="export-results" disabled>↓ Export CSV</button></div>
+          <div class="results-actions"><span class="result-count"><strong id="result-count">0</strong> found</span><button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button><button type="button" class="button small" id="export-results" disabled>↓ Export CSV</button></div>
         </div>
         <div class="empty-state" id="empty-state"><span class="empty-icon">✦</span><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
         <div class="table-wrap" hidden id="results-table-wrap">
-          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th>Inspect</th></tr></thead><tbody id="results-body"></tbody></table>
+          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th>Actions</th></tr></thead><tbody id="results-body"></tbody></table>
+        </div>
+      </section>
+
+      <section class="results card" id="favorites" aria-labelledby="favorites-heading">
+        <div class="results-heading">
+          <div class="card-heading">
+            <div class="heading-icon favorite-icon" aria-hidden="true">★</div>
+            <div><h2 id="favorites-heading">Favorite seeds</h2><p id="favorites-status">Saved locally in this browser with exact 64-bit seeds and accepted recipes</p></div>
+          </div>
+          <div class="results-actions favorites-actions">
+            <span class="result-count"><strong id="favorites-count">0</strong> saved</span>
+            <input id="favorites-filter" class="favorites-filter" type="search" placeholder="Filter seed or recipe…" aria-label="Filter favorite seeds" />
+            <button type="button" class="button small" id="copy-favorites" disabled>Copy seeds</button>
+            <button type="button" class="button small" id="export-favorites" disabled>↓ Export CSV</button>
+            <button type="button" class="button small" id="clear-favorites" disabled>Clear</button>
+          </div>
+        </div>
+        <div class="empty-state" id="favorites-empty"><span class="empty-icon">☆</span><p id="favorites-empty-title">No favorite seeds yet</p><small id="favorites-empty-detail">Star a confirmed match in the results table or inspection panel to keep it across reloads.</small></div>
+        <div class="table-wrap" hidden id="favorites-table-wrap">
+          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th>Recipe</th><th>Actions</th></tr></thead><tbody id="favorites-body"></tbody></table>
         </div>
       </section>
 

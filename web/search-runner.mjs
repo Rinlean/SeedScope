@@ -52,6 +52,7 @@ export function createHttpRunner(apiBase) {
   }
 
   return {
+    kind: "http",
     engineName: "the Rust engine",
     badgeLabel: "Local engine ready",
     stopNotice: "Stopping after the current request finishes…",
@@ -275,6 +276,7 @@ export function createWasmRunner({
   }
 
   return {
+    kind: "wasm",
     engineName: "the in-browser WASM engine",
     badgeLabel: "In-browser engine",
     stopNotice: "Stopping search…",

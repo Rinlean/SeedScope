@@ -143,6 +143,7 @@ window.__fillForm = (cfg) => {
   set("min-biomes", cfg.minBiomes ?? "");
   set("biome-diversity-radius", cfg.biomeDiversityRadius ?? "");
   set("max-results", cfg.maxResults ?? "");
+  set("max-time", cfg.maxTime ?? "");
   set("start-seed", cfg.startSeed);
   set("seed-count", cfg.count);
 };
@@ -568,6 +569,16 @@ const scenarios = [
       assert.equal(out.csv.text.split("\n").length, 4);
     },
   },
+  {
+    name: "max-time-inspection-label",
+    cfg: { target: "origin", mode: "double", startSeed: "2120", count: "1", maxTime: "60", inspect: [0] },
+    expect(out) {
+      assert.equal(out.rows.length, 1);
+      assert.equal(out.rows[0][0], "2120");
+      assert.equal(out.resultsStatus, "Search complete");
+      assert.match(out.inspections[0].recipe, /Time limit 60s/);
+    },
+  },
 ];
 
   const normalize = (out) => ({
@@ -595,20 +606,50 @@ try {
     if (method === "Page.lifecycleEvent" && params.name === "load") loaded.add(params.loaderId);
   });
 
-  async function openTarget(targetName) {
+  async function navigateUrl(url, label = url) {
     responses = [];
-    const navigation = await command("Page.navigate", { url: targets[targetName] });
-    assert.equal(navigation.errorText, undefined, `${targetName}: Chrome failed to navigate`);
+    const navigation = await command("Page.navigate", { url });
+    assert.equal(navigation.errorText, undefined, `${label}: Chrome failed to navigate`);
     if (!loaded.has(navigation.loaderId)) {
       await receive(
         ({ method, params }) =>
           method === "Page.lifecycleEvent" && params.name === "load" && params.loaderId === navigation.loaderId,
       );
     }
+    return navigation;
+  }
+
+  async function evalExpr(label, expression) {
+    const { result, exceptionDetails } = await command("Runtime.evaluate", {
+      expression: `Promise.resolve(${expression})`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) {
+      throw new Error(`${label}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+    }
+    return result.value;
+  }
+
+  async function openTarget(targetName, { clearStorage = true } = {}) {
+    const navigation = await navigateUrl(targets[targetName], targetName);
     const doc = responses.find(({ type, loaderId }) => type === "Document" && loaderId === navigation.loaderId);
     const headers = new Headers(doc.response.headers);
     assert.equal(headers.get("cross-origin-opener-policy"), null);
     assert.equal(headers.get("cross-origin-embedder-policy"), null);
+    if (clearStorage) {
+      const hadStorage = await evalExpr(
+        `${targetName}/clearStorage`,
+        `(() => { const had = localStorage.length > 0; localStorage.clear(); return had; })()`,
+      );
+      if (hadStorage) {
+        const cleanNav = await navigateUrl(targets[targetName], `${targetName}:clean`);
+        const cleanDoc = responses.find(({ type, loaderId }) => type === "Document" && loaderId === cleanNav.loaderId);
+        const cleanHeaders = new Headers(cleanDoc.response.headers);
+        assert.equal(cleanHeaders.get("cross-origin-opener-policy"), null);
+        assert.equal(cleanHeaders.get("cross-origin-embedder-policy"), null);
+      }
+    }
   }
 
   async function evaluateOnTarget(targetName, label, expression) {
@@ -802,72 +843,59 @@ try {
   assert.equal(cancelledNative.out.scanned, "1");
   console.log(`ok cancel-new-search-native (replacement done in ${cancelledNative.secondElapsedMs.toFixed(0)}ms)`);
 
-  // Shareable recipe URL roundtrip: copy link with exact 64-bit seed + all filters + max_results, reload URL, verify hydration.
+  // Shareable recipe URL roundtrip: copy link with exact 64-bit seed + all filters + max_results + max_time,
+  // and verify URL hydration takes strict precedence over a stored session in localStorage!
   await openTarget("wasm");
-  const shareUrl = await (async () => {
-    const { result, exceptionDetails } = await command("Runtime.evaluate", {
-      expression: `(async () => {
-        window.__fillForm({
-          target: "custom", dimension: "nether", x: "500", z: "490", version: "1.21.1", mode: "double",
-          spawnRadius: 16, hutRadius: 128, targetBiome: "swamp", centerBiome: "swamp",
-          nearbyBiome: "plains", nearbyRadius: "85", minVillages: "1", villageRadius: "904",
-          structure: "pillager_outpost", minStructures: "1", structureRadius: "389",
-          minBiomes: "2", biomeDiversityRadius: "85", maxResults: "5",
-          startSeed: "-9007199254754573", count: "25",
-        });
-        document.getElementById("share-recipe").click();
-        await new Promise((r) => setTimeout(r, 50));
-        return { notice: document.getElementById("engine-notice").textContent, url: window.__copied.at(-1) };
-      })()`,
-      awaitPromise: true,
-      returnByValue: true,
+  // First seed localStorage with a completed session so URL precedence is verified against real persisted data.
+  await evalExpr(
+    "seed-stored-session-for-url-precedence",
+    `window.__driveSearch({ target: "origin", mode: "double", startSeed: "0", count: "10000" })`,
+  );
+  const shareUrl = await evalExpr("build-share-url", `(async () => {
+    window.__fillForm({
+      target: "custom", dimension: "nether", x: "500", z: "490", version: "1.21.1", mode: "double",
+      spawnRadius: 16, hutRadius: 128, targetBiome: "swamp", centerBiome: "swamp",
+      nearbyBiome: "plains", nearbyRadius: "85", minVillages: "1", villageRadius: "904",
+      structure: "pillager_outpost", minStructures: "1", structureRadius: "389",
+      minBiomes: "2", biomeDiversityRadius: "85", maxResults: "5", maxTime: "30",
+      startSeed: "-9007199254754573", count: "25",
     });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    assert.equal(result.value.notice, "Recipe link copied to clipboard.");
-    assert.ok(result.value.url.includes("start_seed=-9007199254754573"), result.value.url);
-    assert.ok(result.value.url.includes("max_results=5"), result.value.url);
-    return result.value.url;
-  })();
-  responses = [];
-  const navShare = await command("Page.navigate", { url: shareUrl });
-  assert.equal(navShare.errorText, undefined);
-  if (!loaded.has(navShare.loaderId)) {
-    await receive(
-      ({ method, params }) =>
-        method === "Page.lifecycleEvent" && params.name === "load" && params.loaderId === navShare.loaderId,
-    );
-  }
-  const hydrated = await (async () => {
-    const { result, exceptionDetails } = await command("Runtime.evaluate", {
-      expression: `({
-        version: document.getElementById("version").value,
-        mode: document.getElementById("mode").value,
-        customPressed: document.getElementById("target-custom").getAttribute("aria-pressed"),
-        dimension: document.getElementById("target-dimension").value,
-        x: document.getElementById("target-x").value,
-        z: document.getElementById("target-z").value,
-        spawnRadius: document.getElementById("spawn-radius").value,
-        targetBiome: document.getElementById("target-biome").value,
-        centerBiome: document.getElementById("center-biome").value,
-        nearbyBiome: document.getElementById("nearby-biome").value,
-        nearbyRadius: document.getElementById("nearby-biome-radius").value,
-        minVillages: document.getElementById("min-villages").value,
-        villageRadius: document.getElementById("village-radius").value,
-        structure: document.getElementById("structure-type").value,
-        minStructures: document.getElementById("min-structures").value,
-        structureRadius: document.getElementById("structure-radius").value,
-        minBiomes: document.getElementById("min-biomes").value,
-        biomeDiversityRadius: document.getElementById("biome-diversity-radius").value,
-        maxResults: document.getElementById("max-results").value,
-        startSeed: document.getElementById("start-seed").value,
-        count: document.getElementById("seed-count").value,
-        conditionCount: document.getElementById("overworld-count").textContent,
-      })`,
-      returnByValue: true,
-    });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  })();
+    document.getElementById("share-recipe").click();
+    await new Promise((r) => setTimeout(r, 50));
+    return { notice: document.getElementById("engine-notice").textContent, url: window.__copied.at(-1) };
+  })()`);
+  assert.equal(shareUrl.notice, "Recipe link copied to clipboard.");
+  assert.ok(shareUrl.url.includes("start_seed=-9007199254754573"), shareUrl.url);
+  assert.ok(shareUrl.url.includes("max_results=5"), shareUrl.url);
+  assert.ok(shareUrl.url.includes("max_time=30"), shareUrl.url);
+  await navigateUrl(shareUrl.url, "share-url-hydration");
+  const hydrated = await evalExpr("read-hydrated-url", `({
+    version: document.getElementById("version").value,
+    mode: document.getElementById("mode").value,
+    customPressed: document.getElementById("target-custom").getAttribute("aria-pressed"),
+    dimension: document.getElementById("target-dimension").value,
+    x: document.getElementById("target-x").value,
+    z: document.getElementById("target-z").value,
+    spawnRadius: document.getElementById("spawn-radius").value,
+    targetBiome: document.getElementById("target-biome").value,
+    centerBiome: document.getElementById("center-biome").value,
+    nearbyBiome: document.getElementById("nearby-biome").value,
+    nearbyRadius: document.getElementById("nearby-biome-radius").value,
+    minVillages: document.getElementById("min-villages").value,
+    villageRadius: document.getElementById("village-radius").value,
+    structure: document.getElementById("structure-type").value,
+    minStructures: document.getElementById("min-structures").value,
+    structureRadius: document.getElementById("structure-radius").value,
+    minBiomes: document.getElementById("min-biomes").value,
+    biomeDiversityRadius: document.getElementById("biome-diversity-radius").value,
+    maxResults: document.getElementById("max-results").value,
+    maxTime: document.getElementById("max-time").value,
+    startSeed: document.getElementById("start-seed").value,
+    count: document.getElementById("seed-count").value,
+    conditionCount: document.getElementById("overworld-count").textContent,
+    activeRows: document.getElementById("results-body").rows.length,
+    savedSessionsCount: document.getElementById("sessions-count").textContent,
+  })`);
   assert.deepEqual(hydrated, {
     version: "1.21.1",
     mode: "double",
@@ -888,14 +916,270 @@ try {
     minBiomes: "2",
     biomeDiversityRadius: "85",
     maxResults: "5",
+    maxTime: "30",
     startSeed: "-9007199254754573",
     count: "25",
     conditionCount: "7 required conditions",
+    activeRows: 0,
+    savedSessionsCount: "1",
   });
-  console.log("ok shareable-recipe-url (exact 64-bit seed, Nether target, all filters, and max_results roundtripped)");
+  console.log("ok shareable-recipe-url (exact 64-bit seed, filters, max_results, max_time, and URL precedence over stored session)");
+
+  // Browser favorites: star from results table + inspection panel, filter, persist across reload, inspect, copy, CSV export, remove, clear.
+  for (const targetName of ["wasm", "native"]) {
+    await openTarget(targetName);
+    const favSetup = await evalExpr(`${targetName}/favorites-setup`, `(async () => {
+      const $ = (id) => document.getElementById(id);
+      await window.__driveSearch({ target: "origin", mode: "double", startSeed: "0", count: "10000" });
+      // Star first match (2120) from table, star second match (2142) from inspection panel
+      const tableStars = [...$("results-body").querySelectorAll(".favorite-result")];
+      tableStars[0].click();
+      document.querySelectorAll(".inspect-result")[1].click();
+      $("favorite-selected").click();
+      const selectedPressed = $("favorite-selected").getAttribute("aria-pressed");
+      const tableSecondPressed = tableStars[1].getAttribute("aria-pressed");
+      // Active results "Starred only" filter
+      $("filter-favorites").click();
+      const visibleAfterFilter = [...$("results-body").rows].filter((r) => !r.hidden).map((r) => r.cells[0].textContent);
+      $("filter-favorites").click();
+      // Also run exact negative 64-bit seed and star it
+      await window.__driveSearch({ target: "origin", mode: "double", startSeed: "-9007199254754573", count: "1" });
+      $("results-body").querySelector(".favorite-result").click();
+      return {
+        selectedPressed,
+        tableSecondPressed,
+        visibleAfterFilter,
+        favCount: $("favorites-count").textContent,
+      };
+    })()`);
+    assert.equal(favSetup.selectedPressed, "true");
+    assert.equal(favSetup.tableSecondPressed, "true");
+    assert.deepEqual(favSetup.visibleAfterFilter, ["2120", "2142"]);
+    assert.equal(favSetup.favCount, "3");
+
+    // Reload WITHOUT clearing localStorage and verify favorites persistence + inspect + filter + copy + CSV + remove + clear.
+    await openTarget(targetName, { clearStorage: false });
+    const favAfterReload = await evalExpr(`${targetName}/favorites-reload`, `(async () => {
+      const $ = (id) => document.getElementById(id);
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const allFavSeeds = [...$("favorites-body").rows].map((r) => r.cells[0].textContent);
+      // Filter favorites by exact 64-bit seed substring
+      $("favorites-filter").value = "-9007199254754573";
+      $("favorites-filter").dispatchEvent(new Event("input", { bubbles: true }));
+      const filteredSeeds = [...$("favorites-body").rows].map((r) => r.cells[0].textContent);
+      // Inspect saved favorite directly
+      $("favorites-body").querySelector(".inspect-favorite").click();
+      const inspectedSeed = $("inspection-seed").textContent;
+      const inspectedRecipe = $("inspection-recipe").textContent;
+      const inspectedFavPressed = $("favorite-selected").getAttribute("aria-pressed");
+      // Clear filter, copy all favorite seeds, export CSV
+      $("favorites-filter").value = "";
+      $("favorites-filter").dispatchEvent(new Event("input", { bubbles: true }));
+      $("copy-favorites").click();
+      await sleep(50);
+      const copiedSeeds = window.__copied.at(-1);
+      $("export-favorites").click();
+      const dl = window.__downloads.at(-1);
+      const csvText = await dl.blob.text();
+      // Remove middle favorite (2142) individually
+      $("favorites-body").querySelectorAll(".remove-favorite")[1].click();
+      const afterRemove = [...$("favorites-body").rows].map((r) => r.cells[0].textContent);
+      return {
+        allFavSeeds,
+        filteredSeeds,
+        inspectedSeed,
+        inspectedRecipe,
+        inspectedFavPressed,
+        copiedSeeds,
+        csvFilename: dl.download,
+        csvText,
+        afterRemove,
+      };
+    })()`);
+    assert.deepEqual(favAfterReload.allFavSeeds, ["2120", "2142", "-9007199254754573"]);
+    assert.deepEqual(favAfterReload.filteredSeeds, ["-9007199254754573"]);
+    assert.equal(favAfterReload.inspectedSeed, "-9007199254754573");
+    assert.match(favAfterReload.inspectedRecipe, /Java Edition 1\.21\.4 Overworld · Double witch huts/);
+    assert.equal(favAfterReload.inspectedFavPressed, "true");
+    assert.equal(favAfterReload.copiedSeeds, "2120\n2142\n-9007199254754573");
+    assert.equal(favAfterReload.csvFilename, "seedscope-favorites.csv");
+    assert.ok(favAfterReload.csvText.startsWith("seed,version,mode,afk_x,afk_z,huts,recipe\n"));
+    assert.ok(favAfterReload.csvText.includes("\n-9007199254754573,1.21.4,double,"));
+    assert.deepEqual(favAfterReload.afterRemove, ["2120", "-9007199254754573"]);
+
+    // Verify individual removal persisted across reload, then clear all favorites
+    await openTarget(targetName, { clearStorage: false });
+    const favCleared = await evalExpr(`${targetName}/favorites-clear`, `(() => {
+      const $ = (id) => document.getElementById(id);
+      const beforeClear = [...$("favorites-body").rows].map((r) => r.cells[0].textContent);
+      $("clear-favorites").click();
+      return {
+        beforeClear,
+        afterClearCount: $("favorites-count").textContent,
+        emptyHidden: $("favorites-empty").hidden,
+      };
+    })()`);
+    assert.deepEqual(favCleared.beforeClear, ["2120", "-9007199254754573"]);
+    assert.equal(favCleared.afterClearCount, "0");
+    assert.equal(favCleared.emptyHidden, false);
+    console.log(`ok favorites-${targetName} (star/unstar, filter, reload persistence, inspect, copy, CSV, remove, clear)`);
+  }
+
+  // Persistent saved sessions: pause WASM >2^53 search, reload page, verify exact state restored, Continue to completion with zero skips/duplicates!
+  await openTarget("wasm");
+  const pausedBeforeReload = await evalExpr("session-pause-before-reload", `(async () => {
+    const $ = (id) => document.getElementById(id);
+    const parseNum = (s) => Number(s.replace(/[^0-9]/g, ""));
+    window.__fillForm(${JSON.stringify(bigCfg)});
+    $("start-search").click();
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { obs.disconnect(); reject(new Error("Timed out waiting for progress")); }, 30000);
+      const check = () => {
+        const scanned = parseNum($("scanned-label").textContent);
+        if (!window.__isRunning() || (scanned > 0 && scanned < 160000)) {
+          clearTimeout(timer);
+          obs.disconnect();
+          resolve();
+        }
+      };
+      const obs = new MutationObserver(check);
+      obs.observe($("scanned-label"), { childList: true, characterData: true, subtree: true });
+      obs.observe($("results"), { attributes: true, attributeFilter: ["aria-busy"] });
+      check();
+    });
+    if (window.__isRunning()) {
+      $("toggle-search").click();
+      await window.__waitSettled(30000);
+    }
+    return {
+      pausedScanned: parseNum($("scanned-label").textContent),
+      pausedRows: [...$("results-body").rows].map((row) => [...row.cells].slice(0, 4).map((c) => c.textContent)),
+      toggleText: $("toggle-search").textContent,
+      toggleHidden: $("toggle-search").hidden,
+    };
+  })()`);
+  assert.ok(
+    pausedBeforeReload.pausedScanned > 0 && pausedBeforeReload.pausedScanned < 160000,
+    `expected mid-scan pause before reload, got ${pausedBeforeReload.pausedScanned}`,
+  );
+  assert.equal(pausedBeforeReload.toggleText, "Continue");
+  assert.equal(pausedBeforeReload.toggleHidden, false);
+
+  // Reload page without clearing localStorage, verify restoration, then click Continue!
+  await openTarget("wasm", { clearStorage: false });
+  const resumedAfterReload = await evalExpr("session-resume-after-reload", `(async () => {
+    const $ = (id) => document.getElementById(id);
+    const parseNum = (s) => Number(s.replace(/[^0-9]/g, ""));
+    const restored = {
+      startSeed: $("start-seed").value,
+      count: $("seed-count").value,
+      scanned: parseNum($("scanned-label").textContent),
+      rows: [...$("results-body").rows].map((row) => [...row.cells].slice(0, 4).map((c) => c.textContent)),
+      toggleText: $("toggle-search").textContent,
+      toggleHidden: $("toggle-search").hidden,
+      resultsStatus: $("results-status").textContent,
+      sessionsCount: $("sessions-count").textContent,
+    };
+    const scanIdx = window.__workerLog.scans.length;
+    $("toggle-search").click();
+    await window.__waitSettled();
+    const firstResumed = window.__workerLog.scans.slice(scanIdx).find((s) => s.taskId === 0);
+    const out = await window.__snapshot([0]);
+    return { restored, firstResumedStart: firstResumed ? firstResumed.startSeed : null, out };
+  })()`);
+  assert.equal(resumedAfterReload.restored.startSeed, "9007199254740992");
+  assert.equal(resumedAfterReload.restored.count, "160000");
+  assert.equal(resumedAfterReload.restored.scanned, pausedBeforeReload.pausedScanned);
+  assert.deepEqual(resumedAfterReload.restored.rows, pausedBeforeReload.pausedRows);
+  assert.equal(resumedAfterReload.restored.toggleText, "Continue");
+  assert.equal(resumedAfterReload.restored.toggleHidden, false);
+  assert.equal(resumedAfterReload.restored.resultsStatus, "Search paused");
+  assert.equal(resumedAfterReload.restored.sessionsCount, "1");
+  assert.equal(
+    resumedAfterReload.firstResumedStart,
+    (9007199254740992n + BigInt(pausedBeforeReload.pausedScanned)).toString(),
+    "Reloaded Continue must resume at exact BigInt seed boundary",
+  );
+  assert.deepEqual(
+    resumedAfterReload.out.rows,
+    bigUninterrupted.rows,
+    "Reload + Continue on >2^53 WASM search must match uninterrupted run with zero skips or duplicates",
+  );
+
+  // Reload again after completion and verify completed session revisits exact 64-bit matches + saved sessions load/delete
+  await openTarget("wasm", { clearStorage: false });
+  const completedReloaded = await evalExpr("session-completed-reload", `(async () => {
+    const $ = (id) => document.getElementById(id);
+    const restoredComplete = {
+      status: $("results-status").textContent,
+      toggleHidden: $("toggle-search").hidden,
+      rows: [...$("results-body").rows].map((row) => [...row.cells].slice(0, 4).map((c) => c.textContent)),
+    };
+    // Run a second distinct search so 2 sessions exist, then load the first session back from Saved sessions
+    await window.__driveSearch({ target: "origin", mode: "double", startSeed: "-9007199254754573", count: "1" });
+    const countWithTwo = $("sessions-count").textContent;
+    $("sessions-list").querySelectorAll(".load-session")[1].click();
+    const reloadedFirstRows = [...$("results-body").rows].map((row) => [...row.cells].slice(0, 4).map((c) => c.textContent));
+    return { restoredComplete, countWithTwo, reloadedFirstRows };
+  })()`);
+  assert.equal(completedReloaded.restoredComplete.status, "Search complete");
+  assert.equal(completedReloaded.restoredComplete.toggleHidden, true);
+  assert.deepEqual(completedReloaded.restoredComplete.rows, bigUninterrupted.rows);
+  assert.equal(completedReloaded.countWithTwo, "2");
+  assert.deepEqual(completedReloaded.reloadedFirstRows, bigUninterrupted.rows);
+  console.log(`ok saved-session-reload-resume (paused at ${pausedBeforeReload.pausedScanned}/160000 -> reloaded -> resumed exact ${bigUninterrupted.rows.length} >2^53 matches)`);
+
+  // Optional scan time limit (max_time): validation + clean stop without stale worker chunks across WASM, native /app/, and static ?api=
+  for (const targetName of Object.keys(targets)) {
+    await openTarget(targetName);
+    const timeLimitOut = await evalExpr(`${targetName}/max-time-limit`, `(async () => {
+      const $ = (id) => document.getElementById(id);
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const parseNum = (s) => Number(s.replace(/[^0-9]/g, ""));
+      // Invalid max_time validation check
+      window.__fillForm({ target: "origin", mode: "double", startSeed: "0", count: "100", maxTime: "3601" });
+      $("start-search").click();
+      const invalidNotice = $("engine-notice").textContent;
+      // Valid 1-second time limit on an estimated-spawn scan (takes >10s unbounded on both WASM and native)
+      const startedAt = performance.now();
+      window.__fillForm({ target: "spawn", mode: "double", threads: 2, startSeed: "0", count: "200000", maxTime: "1" });
+      $("start-search").click();
+      await window.__waitSettled(20000);
+      const elapsedMs = performance.now() - startedAt;
+      const scannedAtStop = parseNum($("scanned-label").textContent);
+      const rowsAtStop = $("results-body").rows.length;
+      const notice = $("engine-notice").textContent;
+      const resultsStatus = $("results-status").textContent;
+      const toggleHidden = $("toggle-search").hidden;
+      await sleep(250);
+      return {
+        invalidNotice,
+        elapsedMs,
+        scannedAtStop,
+        afterWaitScanned: parseNum($("scanned-label").textContent),
+        rowsAtStop,
+        afterWaitRows: $("results-body").rows.length,
+        notice,
+        resultsStatus,
+        toggleHidden,
+        cancelCount: window.__workerLog.cancels.length,
+      };
+    })()`);
+    assert.equal(timeLimitOut.invalidNotice, "Enter a max time limit from 1 to 3600 seconds.");
+    assert.equal(timeLimitOut.resultsStatus, "Search complete");
+    assert.equal(timeLimitOut.toggleHidden, true);
+    assert.match(timeLimitOut.notice, /Reached time limit of 1s after scanning [\d,]+ of 200,000 seeds\./);
+    assert.ok(timeLimitOut.scannedAtStop < 200_000, `${targetName}: expected stop before 200k, got ${timeLimitOut.scannedAtStop}`);
+    assert.equal(timeLimitOut.afterWaitScanned, timeLimitOut.scannedAtStop, `${targetName}: stale progress after time limit`);
+    assert.equal(timeLimitOut.afterWaitRows, timeLimitOut.rowsAtStop, `${targetName}: stale rows after time limit`);
+    if (targetName === "wasm") {
+      assert.ok(timeLimitOut.cancelCount >= 1, "WASM time limit must cancel active workers");
+    }
+    console.log(`ok max-time-limit-${targetName} (stopped cleanly in ${timeLimitOut.elapsedMs.toFixed(0)}ms at ${timeLimitOut.scannedAtStop.toLocaleString()}/200,000 seeds)`);
+  }
 
   console.log(
-    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, and shareable recipe URLs across browser WASM Workers, native /app/, and static ?api= loopback.`,
+    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, and scan time limits across browser WASM Workers, native /app/, and static ?api= loopback.`,
   );
 } finally {
   native.kill();
