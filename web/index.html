@@ -78,8 +78,10 @@
         </div>
         <div class="finder-footer">
           <button type="button" class="button secondary" id="reset-search">↶ Clear</button>
+          <button type="button" class="button secondary" id="share-recipe">↗ Share link</button>
           <label class="seed-range">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
           <label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /> seeds</label>
+          <label class="seed-range">Max matches <input id="max-results" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="∞" /></label>
           <div class="search-actions">
             <button type="button" class="button" id="toggle-search" hidden>Stop</button>
             <button type="submit" class="button primary search-button" id="start-search"><span aria-hidden="true">⌕</span> Search</button>

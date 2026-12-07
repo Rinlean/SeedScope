@@ -17,8 +17,15 @@ function readConfig() {
   const rawCount = $("seed-count").value.trim();
   const rawSpawnRadius = $("spawn-radius").value.trim();
   const rawHutRadius = $("hut-radius").value.trim();
+  const maxResultsInput = $("max-results");
+  const maxResultsText = maxResultsInput.value.trim();
+  const maxResults = Number(maxResultsText);
   if (!rawStartSeed || !rawCount || !rawSpawnRadius || !rawHutRadius) {
     throw new Error("Start seed, seed count, target radius, and hut radius are required.");
+  }
+  if (maxResultsInput.validity.badInput ||
+      (maxResultsText && (!/^[0-9]+$/.test(maxResultsText) || maxResults < 1 || maxResults > 10000))) {
+    throw new Error("Enter a max matches limit from 1 to 10000.");
   }
 
   const mode = $("mode").value;
@@ -131,6 +138,7 @@ function readConfig() {
     version: $("version").value,
     startSeed: startSeed.toString(),
     count,
+    maxResults: maxResultsText ? maxResults : 0,
     spawnRadius,
     hutRadius,
     threads,
@@ -239,7 +247,7 @@ function appendResults(results) {
 
 function inspectResult(button) {
   const result = state.results[Number(button.dataset.resultIndex)];
-  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius, minBiomes, biomeDiversityRadius } = state.resultConfig;
+  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius, minBiomes, biomeDiversityRadius, maxResults } = state.resultConfig;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button.setAttribute("aria-pressed", "true");
@@ -252,7 +260,8 @@ function inspectResult(button) {
   const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
   const villageLabel = minVillages ? ` · At least ${minVillages} village${minVillages === 1 ? "" : "s"} within ${villageRadius} Overworld blocks` : "";
   const diversityLabel = minBiomes ? ` · At least ${minBiomes} distinct biomes within ${biomeDiversityRadius} Overworld blocks at Y=64` : "";
-  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${diversityLabel}`;
+  const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
+  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${diversityLabel}${limitLabel}`;
   const estimatedSpawn = targetKind === "spawn";
   const nether = target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -379,6 +388,7 @@ function startSearch(event) {
 
 async function runSearch() {
   const job = state.job;
+  let limitReached = false;
   const runId = ++state.runId;
   const pauseController = new AbortController();
   const cancelController = new AbortController();
@@ -417,13 +427,33 @@ async function runSearch() {
       cancelSignal,
       onProgress(batch) {
         if (!isCurrent()) return;
-        appendResults(batch.results);
+        if (job.config.maxResults > 0) {
+          const remaining = Math.max(0, job.config.maxResults - state.results.length);
+          const toAppend = remaining < batch.results.length ? batch.results.slice(0, remaining) : batch.results;
+          appendResults(toAppend);
+        } else {
+          appendResults(batch.results);
+        }
         job.scanned = batch.scanned;
         job.elapsedSeconds += batch.elapsedSeconds;
         setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
+        if (job.config.maxResults > 0 && state.results.length >= job.config.maxResults) {
+          limitReached = true;
+          cancelController.abort("limit");
+        }
       },
     });
     if (!isCurrent()) return;
+    if (limitReached) {
+      state.job = null;
+      showSearchStatus(
+        `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached limit of ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} after scanning ${job.scanned.toLocaleString()} seeds.`,
+        "Search complete",
+        "No matches found",
+        "The full seed range was scanned without a confirmed match."
+      );
+      return;
+    }
     if (outcome.done) {
       const matches = state.results.length;
       state.job = null;
@@ -438,6 +468,16 @@ async function runSearch() {
     showPausedStatus(job);
   } catch (error) {
     if (!isCurrent()) return;
+    if (limitReached) {
+      state.job = null;
+      showSearchStatus(
+        `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached limit of ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} after scanning ${job.scanned.toLocaleString()} seeds.`,
+        "Search complete",
+        "No matches found",
+        "The full seed range was scanned without a confirmed match."
+      );
+      return;
+    }
     if (pauseSignal.aborted || cancelSignal.aborted) {
       showPausedStatus(job);
       return;
@@ -477,6 +517,108 @@ async function runSearch() {
       syncSearchButtons();
     }
   }
+}
+
+function buildShareUrl(config) {
+  const currentParams = new URLSearchParams(window.location.search);
+  const url = new URL(window.location.href);
+  url.search = "";
+  for (const key of ["api", "runner"]) {
+    for (const value of currentParams.getAll(key)) url.searchParams.append(key, value);
+  }
+
+  const params = url.searchParams;
+  params.set("version", config.version);
+  params.set("mode", config.mode);
+  params.set("start_seed", config.startSeed);
+  params.set("count", String(config.count));
+  params.set("spawn_radius", String(config.spawnRadius));
+  params.set("hut_radius", String(config.hutRadius));
+  if (config.targetKind === "spawn") {
+    params.set("target", "estimated_spawn");
+  } else if (config.target) {
+    params.set("target_x", String(config.target.x));
+    params.set("target_z", String(config.target.z));
+    if (config.target.dimension === "nether") params.set("target_dimension", "nether");
+  }
+  if (config.targetBiome) params.set("target_biome", config.targetBiome);
+  if (config.centerBiome) params.set("center_biome", config.centerBiome);
+  if (config.nearbyBiome) {
+    params.set("nearby_biome", config.nearbyBiome);
+    params.set("nearby_biome_radius", String(config.nearbyRadius));
+  }
+  if (config.minVillages) {
+    params.set("min_villages", String(config.minVillages));
+    params.set("village_radius", String(config.villageRadius));
+  }
+  if (config.minBiomes) {
+    params.set("min_biomes", String(config.minBiomes));
+    params.set("biome_diversity_radius", String(config.biomeDiversityRadius));
+  }
+  if (config.maxResults) params.set("max_results", String(config.maxResults));
+  return url.toString();
+}
+
+async function shareRecipe() {
+  let config;
+  try {
+    config = readConfig();
+  } catch (error) {
+    $("engine-notice").textContent = error.message;
+    return;
+  }
+  const url = buildShareUrl(config);
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+    await navigator.clipboard.writeText(url);
+    $("engine-notice").textContent = "Recipe link copied to clipboard.";
+  } catch {
+    $("engine-notice").textContent = `Clipboard unavailable. Copy link: ${url}`;
+  }
+}
+
+function hydrateFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const version = params.get("version");
+  if (version === "1.21.1" || version === "1.21.4") $("version").value = version;
+  const mode = params.get("mode");
+  if (mode === "double" || mode === "quad") $("mode").value = mode;
+
+  const startSeed = params.get("start_seed");
+  if (startSeed) $("start-seed").value = startSeed;
+  const count = params.get("count");
+  if (count) {
+    $("seed-count").value = count;
+    state.seedCountEdited = true;
+  }
+  for (const [param, id] of [
+    ["spawn_radius", "spawn-radius"],
+    ["hut_radius", "hut-radius"],
+    ["target_biome", "target-biome"],
+    ["center_biome", "center-biome"],
+    ["nearby_biome", "nearby-biome"],
+    ["nearby_biome_radius", "nearby-biome-radius"],
+    ["min_villages", "min-villages"],
+    ["village_radius", "village-radius"],
+    ["min_biomes", "min-biomes"],
+    ["biome_diversity_radius", "biome-diversity-radius"],
+    ["max_results", "max-results"],
+  ]) {
+    const value = params.get(param);
+    if (value !== null) $(id).value = value;
+  }
+
+  if (params.get("target") === "estimated_spawn") {
+    selectTarget("spawn");
+  } else if (params.has("target_x") && params.has("target_z")) {
+    selectTarget("custom");
+    $("target-x").value = params.get("target_x");
+    $("target-z").value = params.get("target_z");
+    $("target-dimension").value = params.get("target_dimension") === "nether" ? "nether" : "overworld";
+  }
+  syncConditionCount();
+  syncTargetLabel();
+  syncModeLabel();
 }
 
 function toggleSearch() {
@@ -521,6 +663,7 @@ for (const id of ["min-biomes", "biome-diversity-radius"]) {
 $("search-form").addEventListener("submit", startSearch);
 $("toggle-search").addEventListener("click", toggleSearch);
 $("reset-search").addEventListener("click", reset);
+$("share-recipe").addEventListener("click", shareRecipe);
 $("results-body").addEventListener("click", (event) => {
   const button = event.target.closest(".inspect-result");
   if (button) inspectResult(button);
@@ -535,4 +678,5 @@ $("export-results").addEventListener("click", () => {
   URL.revokeObjectURL(link.href);
 });
 
+hydrateFromUrl();
 reset();
