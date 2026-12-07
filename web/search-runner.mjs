@@ -123,6 +123,36 @@ export function createHttpRunner(apiBase) {
         throw error;
       }
     },
+    async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
+      const params = new URLSearchParams({
+        seed: String(seed),
+        version,
+        scale: String(scale),
+        x: String(x),
+        z: String(z),
+        width: String(width),
+        height: String(height),
+      });
+      let response;
+      try {
+        response = await fetch(`${apiBase}/api/biomes?${params}`, { signal });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        error.unreachable = true;
+        throw error;
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        const error = new Error(payload.error || "Failed to generate biome map.");
+        error.status = response.status;
+        throw error;
+      }
+      const biomes = new Uint8Array(await response.arrayBuffer());
+      if (biomes.byteLength !== width * height) {
+        throw new Error("Biome map response size mismatch.");
+      }
+      return { width, height, scale, biomes };
+    },
   };
 }
 
@@ -187,6 +217,7 @@ export function createWasmRunner({
 } = {}) {
   let compiled = null;
   let pool = []; // Array<{ worker: Worker, ready: Promise<void> }>
+  let mapSlot = null; // Dedicated worker for interactive biome map rendering
   let poolAbort = new AbortController();
   let nextRequest = 0;
 
@@ -199,9 +230,9 @@ export function createWasmRunner({
     return compiled;
   }
 
-  function request(worker, message, doneTypes, signal) {
+  function request(worker, message, doneTypes, signal, { abortOnPoolReset = true } = {}) {
     const key = message.requestId ?? message.jobId;
-    const resetSignal = poolAbort.signal;
+    const resetSignal = abortOnPoolReset ? poolAbort.signal : null;
     return new Promise((resolve, reject) => {
       const onMessage = ({ data }) => {
         if ((data.requestId ?? data.jobId) !== key) return;
@@ -225,16 +256,38 @@ export function createWasmRunner({
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
         signal?.removeEventListener("abort", onAbort);
-        resetSignal.removeEventListener("abort", onReset);
+        resetSignal?.removeEventListener("abort", onReset);
       };
       if (signal?.aborted) return void resolve({ aborted: true });
-      if (resetSignal.aborted) return void reject(new Error("Search worker was terminated"));
+      if (resetSignal?.aborted) return void reject(new Error("Search worker was terminated"));
       worker.addEventListener("message", onMessage);
       worker.addEventListener("error", onError);
       signal?.addEventListener("abort", onAbort, { once: true });
-      resetSignal.addEventListener("abort", onReset, { once: true });
+      resetSignal?.addEventListener("abort", onReset, { once: true });
       worker.postMessage(message);
     });
+  }
+
+  async function ensureMapWorker() {
+    if (!mapSlot) {
+      const wasmModule = await compile();
+      const worker = new Worker(workerUrl, { type: "module" });
+      const slot = { worker, ready: null };
+      slot.ready = request(
+        worker,
+        { type: "init", requestId: `map-init-${nextRequest++}`, wasmModule },
+        ["ready"],
+        undefined,
+        { abortOnPoolReset: false },
+      ).catch((error) => {
+        if (mapSlot === slot) mapSlot = null;
+        worker.terminate();
+        throw error;
+      });
+      mapSlot = slot;
+    }
+    await mapSlot.ready;
+    return mapSlot.worker;
   }
 
   async function ensurePool(size) {
@@ -459,6 +512,31 @@ export function createWasmRunner({
         }
         fillIdle();
       });
+    },
+    async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
+      const prepared = await raceAbort(ensureMapWorker(), signal);
+      if (prepared.aborted) throw new DOMException("Biome sample aborted", "AbortError");
+      const worker = prepared.value;
+      const res = await request(
+        worker,
+        {
+          type: "biomes",
+          requestId: `biomes-${nextRequest++}`,
+          params: { seed: String(seed), version, scale, x, z, width, height },
+        },
+        ["biomes"],
+        signal,
+        { abortOnPoolReset: false },
+      );
+      if (res.aborted || signal?.aborted) {
+        throw new DOMException("Biome sample aborted", "AbortError");
+      }
+      return {
+        width: res.width,
+        height: res.height,
+        scale: res.scale,
+        biomes: res.biomes,
+      };
     },
   };
 }

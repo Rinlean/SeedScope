@@ -9,8 +9,9 @@ use mc_seed_finder::{
     },
     structures::OverworldStructure,
     wasm_abi::{
-        decode_response, encode_request, handle_scan, handle_validate, AbiErrorCode, AbiResponse,
-        AbiTargetKind, ScanRequest, ABI_VERSION,
+        decode_biome_response, decode_response, encode_biome_request, encode_request,
+        handle_biomes, handle_scan, handle_validate, AbiErrorCode, AbiResponse, AbiTargetKind,
+        BiomeGridRequest, BiomeGridResponse, ScanRequest, ABI_VERSION,
     },
     HutSearchRecipe,
 };
@@ -806,5 +807,120 @@ fn reports_structured_validation_errors_without_panicking() {
             has_explicit_target: false,
             matches: Vec::new(),
         }
+    );
+}
+
+#[test]
+fn biome_grid_abi_matches_oracle_and_validates_inputs() {
+    use mc_seed_finder::biome::{BiomeMapRequest, BiomeOracle};
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        let seed = -9_007_199_254_754_573_i64;
+        for (scale, origin_x, origin_z, width, height) in [
+            (1, -4320, -11200, 8, 8),
+            (4, -60, -110, 32, 24),
+            (16, -16, -16, 32, 32),
+            (64, -8, -8, 16, 16),
+        ] {
+            let expected = oracle.sample_biome_grid(
+                seed,
+                BiomeMapRequest::new(scale, origin_x, origin_z, width, height).unwrap(),
+            );
+            let req = BiomeGridRequest {
+                version,
+                seed,
+                scale,
+                origin_x,
+                origin_z,
+                width,
+                height,
+            };
+            let decoded = decode_biome_response(&handle_biomes(&encode_biome_request(&req)))
+                .expect("biome response decodes");
+            assert_eq!(
+                decoded,
+                BiomeGridResponse::Ok {
+                    width,
+                    height,
+                    scale,
+                    biomes: expected,
+                }
+            );
+        }
+    }
+
+    // Version-specific biome distinction (dark_forest in 1.21.1 vs pale_garden in 1.21.4)
+    let v1 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        version: JavaVersion::V1_21_1,
+        seed: 257,
+        scale: 1,
+        origin_x: -4320,
+        origin_z: -11200,
+        width: 1,
+        height: 1,
+    })))
+    .unwrap();
+    let v4 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        version: JavaVersion::V1_21_4,
+        seed: 257,
+        scale: 1,
+        origin_x: -4320,
+        origin_z: -11200,
+        width: 1,
+        height: 1,
+    })))
+    .unwrap();
+    assert_ne!(v1, v4);
+
+    // Validation errors
+    let assert_biome_err = |wire: &[u8], expected_code: AbiErrorCode| {
+        let decoded = decode_biome_response(&handle_biomes(wire)).expect("error envelope decodes");
+        match decoded {
+            BiomeGridResponse::Err { code, message } => {
+                assert_eq!(code, expected_code, "message={message}");
+                assert!(!message.is_empty());
+            }
+            BiomeGridResponse::Ok { .. } => panic!("expected error {expected_code:?}, got Ok"),
+        }
+    };
+
+    assert_biome_err(&[0_u8; 8], AbiErrorCode::MalformedRequest);
+
+    let base = BiomeGridRequest {
+        version: JavaVersion::V1_21_4,
+        seed: 2120,
+        scale: 4,
+        origin_x: 0,
+        origin_z: 0,
+        width: 16,
+        height: 16,
+    };
+    let mut bad_ver = encode_biome_request(&base);
+    bad_ver[0..4].copy_from_slice(&(ABI_VERSION + 1).to_le_bytes());
+    assert_biome_err(&bad_ver, AbiErrorCode::UnsupportedAbiVersion);
+
+    let mut bad_java = encode_biome_request(&base);
+    bad_java[4] = 9;
+    assert_biome_err(&bad_java, AbiErrorCode::InvalidJavaVersion);
+
+    let mut bad_reserved = encode_biome_request(&base);
+    bad_reserved[5] = 1;
+    assert_biome_err(&bad_reserved, AbiErrorCode::MalformedRequest);
+
+    assert_biome_err(
+        &encode_biome_request(&BiomeGridRequest { scale: 8, ..base }),
+        AbiErrorCode::InvalidBiomeMapRequest,
+    );
+    assert_biome_err(
+        &encode_biome_request(&BiomeGridRequest { width: 0, ..base }),
+        AbiErrorCode::InvalidBiomeMapRequest,
+    );
+    assert_biome_err(
+        &encode_biome_request(&BiomeGridRequest {
+            height: 257,
+            ..base
+        }),
+        AbiErrorCode::InvalidBiomeMapRequest,
     );
 }

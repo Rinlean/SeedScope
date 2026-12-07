@@ -90,8 +90,9 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-The browser WASM binary interface is ABI v4, with a 96-byte request header
-carrying the structure kind and count/radius values. `web/search-runner.mjs`
+The browser WASM binary interface is ABI v5, with a 96-byte search request header
+carrying the structure kind and count/radius values plus a 28-byte biome-grid request
+(`wasm_biomes`) for interactive result maps. `web/search-runner.mjs`
 passes these fields to the WASM adapter or serializes the same HTTP query
 parameters.
 
@@ -124,13 +125,20 @@ interval. Confirmed results stay available for CSV export while paused.
 
 ### Result inspection
 
-Each confirmed row can open a coordinate view for the evaluated target,
-hut chunk centers, and candidate AFK point. The plot uses the same block
-scale on both axes, with north toward decreasing Z. The adjacent list
-provides exact coordinates and identifies coincident points individually.
-The recipe labels come from the accepted search settings, so editing the
-form does not relabel already-confirmed results. Copy and CSV use the
-original signed decimal seed string from the API.
+Each confirmed row opens an interactive Overworld inspection map plotting the
+evaluated target, hut chunk centers, and candidate AFK point over a
+Cubiomes-generated biome layer sampled at Y=64 (supporting Java 1.21.1 and
+1.21.4). The map uses the same block scale on both axes with north toward
+decreasing Z, supports pointer drag-to-pan, scroll-wheel and button zoom
+(`1:1`, `1:4`, `1:16`, and `1:64` sampling scales), keyboard navigation, fit
+reset, and live cursor coordinate and biome readouts. Match overlays highlight
+the target search radius, candidate AFK hut radius, AFK-to-hut connectors,
+active condition radii, and optional biome highlighting (including one-click
+highlighting of matched recipe biomes). Clicking an entry in the adjacent exact
+coordinates list highlights and centers that marker and displays its sampled
+biome. The recipe labels come from the accepted search settings, so editing the
+form does not relabel already-confirmed results. Copy and CSV use the original
+signed decimal seed string from the API.
 
 ### Shareable recipes, scan limits, favorites, and saved sessions
 
@@ -180,6 +188,7 @@ The development API binds to loopback and uses the query string rather than a JS
 | `GET /` | Redirects to the bundled app |
 | `GET /app/` | Browser UI served directly from the executable |
 | `GET /api/health` | `{"ok":true}` |
+| `GET /api/biomes?…` | Raw `width × height` Overworld biome ID bytes at Y=64 (`application/octet-stream`), or HTTP 400 for invalid parameters |
 | `GET /api/search?…` | A completed search, or HTTP 400 for a rejected interval, numeric range, or thread count |
 | `POST /api/jobs/start?job=…&…` | Starts a job from the same search parameters and returns `{}` |
 | `POST /api/jobs/batch?job=…&offset=…` | Runs or replays one batch and returns its matches and progress |

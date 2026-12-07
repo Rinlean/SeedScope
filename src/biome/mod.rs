@@ -46,6 +46,22 @@ extern "C" {
         z: c_int,
         width: c_int,
     ) -> c_int;
+    fn oracle_biome_grid_size(
+        handle: *const c_void,
+        scale: c_int,
+        width: c_int,
+        height: c_int,
+    ) -> usize;
+    fn oracle_biome_grid(
+        handle: *const c_void,
+        cache: *mut c_int,
+        scale: c_int,
+        x: c_int,
+        y: c_int,
+        z: c_int,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
     fn oracle_java_overworld_biome(name: *const c_char, patch: c_int) -> c_int;
     fn oracle_free(handle: *mut c_void);
 }
@@ -400,6 +416,79 @@ impl VillageCountFilter {
     }
 }
 
+/// Validated Overworld biome-grid request at Y=64 for map rendering.
+/// Coordinates `origin_x` and `origin_z` are in grid units of `scale` blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BiomeMapRequest {
+    scale: u16,
+    origin_x: i32,
+    origin_z: i32,
+    width: u16,
+    height: u16,
+}
+
+impl BiomeMapRequest {
+    pub const MAX_DIMENSION: u16 = 256;
+
+    pub fn new(scale: u16, origin_x: i32, origin_z: i32, width: u16, height: u16) -> Option<Self> {
+        if !matches!(scale, 1 | 4 | 16 | 64) {
+            return None;
+        }
+        if !(1..=Self::MAX_DIMENSION).contains(&width)
+            || !(1..=Self::MAX_DIMENSION).contains(&height)
+        {
+            return None;
+        }
+        if !Self::axis_in_bounds(scale, origin_x, width)
+            || !Self::axis_in_bounds(scale, origin_z, height)
+        {
+            return None;
+        }
+        Some(Self {
+            scale,
+            origin_x,
+            origin_z,
+            width,
+            height,
+        })
+    }
+
+    fn axis_in_bounds(scale: u16, origin: i32, size: u16) -> bool {
+        let origin = i64::from(origin);
+        let size = i64::from(size);
+        if scale == 1 {
+            // Cubiomes subtracts 2 from low coordinates for 1:1 Voronoi sampling.
+            return origin >= i64::from(i32::MIN + 2) && origin + size <= i64::from(i32::MAX);
+        }
+        let scale = i64::from(scale);
+        let min_block = origin.saturating_mul(scale);
+        let max_block = (origin + size).saturating_mul(scale);
+        let safe_min = i64::from(i32::MIN + 64);
+        let safe_max = i64::from(i32::MAX - 64);
+        min_block >= safe_min && max_block <= safe_max
+    }
+
+    pub fn scale(self) -> u16 {
+        self.scale
+    }
+
+    pub fn origin_x(self) -> i32 {
+        self.origin_x
+    }
+
+    pub fn origin_z(self) -> i32 {
+        self.origin_z
+    }
+
+    pub fn width(self) -> u16 {
+        self.width
+    }
+
+    pub fn height(self) -> u16 {
+        self.height
+    }
+}
+
 pub struct BiomeOracle {
     handle: *mut c_void,
     nearby_cache: Vec<c_int>,
@@ -583,6 +672,43 @@ impl BiomeOracle {
         filter: VillageCountFilter,
     ) -> bool {
         self.matches_structure_count(seed, target, filter.as_structure_filter())
+    }
+
+    /// Generates an Overworld biome ID grid at Y=64 in row-major (`dz * width + dx`) order.
+    pub fn sample_biome_grid(&mut self, seed: i64, request: BiomeMapRequest) -> Vec<u8> {
+        self.apply_seed(seed);
+        let scale = c_int::from(request.scale);
+        let width = c_int::from(request.width);
+        let height = c_int::from(request.height);
+        let count = usize::from(request.width) * usize::from(request.height);
+        let size = unsafe { oracle_biome_grid_size(self.handle, scale, width, height) };
+        assert!(size >= count, "invalid biome grid cache size");
+        if self.nearby_cache.len() < size {
+            self.nearby_cache.resize(size, 0);
+        }
+        // Cubiomes expects block Y for 1:1 Voronoi ranges and quart-block Y for 1:4+ ranges.
+        let sample_y = if request.scale == 1 {
+            SAMPLE_Y
+        } else {
+            SAMPLE_Y / 4
+        };
+        let status = unsafe {
+            oracle_biome_grid(
+                self.handle,
+                self.nearby_cache.as_mut_ptr(),
+                scale,
+                request.origin_x,
+                sample_y,
+                request.origin_z,
+                width,
+                height,
+            )
+        };
+        assert_eq!(status, 0, "failed to generate biome grid");
+        self.nearby_cache[..count]
+            .iter()
+            .map(|&id| u8::try_from(id).unwrap_or(u8::MAX))
+            .collect()
     }
 }
 
@@ -946,5 +1072,63 @@ mod tests {
                 StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1211).unwrap()
             ));
         }
+    }
+
+    #[test]
+    fn biome_map_request_validates_scales_dimensions_and_overflow_bounds() {
+        for valid_scale in [1, 4, 16, 64] {
+            assert!(BiomeMapRequest::new(valid_scale, -32, -32, 64, 64).is_some());
+        }
+        for invalid_scale in [0, 2, 3, 8, 12, 32, 128, 256] {
+            assert!(BiomeMapRequest::new(invalid_scale, 0, 0, 16, 16).is_none());
+        }
+        assert!(BiomeMapRequest::new(4, 0, 0, 0, 16).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 16, 0).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 257, 16).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 16, 257).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 256, 256).is_some());
+        assert!(BiomeMapRequest::new(1, i32::MIN + 1, 0, 1, 1).is_none());
+        assert!(BiomeMapRequest::new(1, i32::MIN + 2, 0, 1, 1).is_some());
+        assert!(BiomeMapRequest::new(1, i32::MAX, 0, 2, 1).is_none());
+        assert!(BiomeMapRequest::new(64, 40_000_000, 0, 16, 16).is_none());
+        assert!(BiomeMapRequest::new(64, -40_000_000, 0, 16, 16).is_none());
+    }
+
+    #[test]
+    fn biome_grid_matches_version_profiles_and_point_samples() {
+        for (version, expected_name) in [
+            (JavaVersion::V1_21_1, "dark_forest"),
+            (JavaVersion::V1_21_4, "pale_garden"),
+        ] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+            let expected = CenterBiome::parse_for_java_version(expected_name, version).unwrap();
+            let req_1 = BiomeMapRequest::new(1, -4320, -11200, 1, 1).unwrap();
+            assert_eq!(oracle.sample_biome_grid(257, req_1), vec![expected.0 as u8]);
+            // At scale 1:4 around (-4320, -11200), the surrounding quart neighborhood contains pale_garden only in 1.21.4.
+            let patch_4 =
+                oracle.sample_biome_grid(257, BiomeMapRequest::new(4, -1082, -2802, 5, 5).unwrap());
+            assert!(
+                patch_4.contains(&(expected.0 as u8)),
+                "{version} missing {expected_name} in 1:4 patch: {patch_4:?}"
+            );
+        }
+
+        // Seed 2120 confirmed witch huts (-200, -392) and (8, -328) sit in swamp (id 6).
+        let mut oracle = BiomeOracle::java_1_21_4();
+        let swamp = CenterBiome::parse_for_java_version("swamp", JavaVersion::V1_21_4)
+            .unwrap()
+            .0 as u8;
+        let grid =
+            oracle.sample_biome_grid(2120, BiomeMapRequest::new(4, -60, -110, 80, 40).unwrap());
+        assert_eq!(grid.len(), 80 * 40);
+        // (-200, -392) -> quart (-50, -98) -> offset (10, 12)
+        assert_eq!(grid[12 * 80 + 10], swamp);
+        // (8, -328) -> quart (2, -82) -> offset (62, 28)
+        assert_eq!(grid[28 * 80 + 62], swamp);
+
+        // Signed 64-bit seed > 2^53 preserves exact biome grid across scales.
+        let big = -9_007_199_254_754_573_i64;
+        let big_grid = oracle.sample_biome_grid(big, BiomeMapRequest::new(16, -4, -4, 8, 8).unwrap());
+        assert_eq!(big_grid.len(), 64);
     }
 }

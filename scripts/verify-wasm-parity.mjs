@@ -1314,8 +1314,42 @@ async function main() {
     assert.equal(badVer.ok, false);
     assert.equal(badVer.errorName, "UnsupportedAbiVersion");
 
+    // Biome grid byte-for-byte parity between WASM wasm_biomes and native GET /api/biomes
+    const biomeCases = [
+      { label: "biome-2120-s4-1.21.4", seed: "2120", version: "1.21.4", scale: 4, x: -60, z: -110, width: 64, height: 48 },
+      { label: "biome-257-s1-1.21.1", seed: "257", version: "1.21.1", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
+      { label: "biome-257-s1-1.21.4", seed: "257", version: "1.21.4", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
+      { label: "biome-neg64-s16-1.21.4", seed: "-9007199254754573", version: "1.21.4", scale: 16, x: -16, z: -16, width: 32, height: 32 },
+      { label: "biome-big64-s64-1.21.1", seed: "9007199254740993", version: "1.21.1", scale: 64, x: -8, z: -8, width: 16, height: 16 },
+    ];
+    for (const bc of biomeCases) {
+      const qs = new URLSearchParams({
+        seed: bc.seed,
+        version: bc.version,
+        scale: String(bc.scale),
+        x: String(bc.x),
+        z: String(bc.z),
+        width: String(bc.width),
+        height: String(bc.height),
+      });
+      const apiResp = await fetch(`${server.url}/api/biomes?${qs}`);
+      assert.equal(apiResp.status, 200, `${bc.label}: expected /api/biomes 200`);
+      const apiBytes = new Uint8Array(await apiResp.arrayBuffer());
+      const wasmRes = engine.biomes(bc);
+      assert.equal(wasmRes.ok, true, `${bc.label}: expected WASM biomes ok`);
+      assert.equal(wasmRes.abiVersion, ABI_VERSION, bc.label);
+      assert.equal(wasmRes.width, bc.width, bc.label);
+      assert.equal(wasmRes.height, bc.height, bc.label);
+      assert.equal(wasmRes.scale, bc.scale, bc.label);
+      assert.deepEqual(wasmRes.biomes, apiBytes, `${bc.label}: WASM biome bytes differ from native /api/biomes`);
+    }
+
+    const badBiomeScale = engine.biomes({ seed: "2120", version: "1.21.4", scale: 8, x: 0, z: 0, width: 16, height: 16 });
+    assert.equal(badBiomeScale.ok, false);
+    assert.equal(badBiomeScale.errorName, "InvalidBiomeMapRequest");
+
     console.log(
-      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, and ${invalidCases.length + 2} validation error cases matched native output.`,
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, and ${invalidCases.length + 3} validation error cases matched native output.`,
     );
   } finally {
     await server.stop();
