@@ -75,7 +75,7 @@ pub fn find_confirmed_double_near_spawn_with_biome(
         version,
         SearchFilters {
             nearby_biome,
-            village_count: None,
+            ..SearchFilters::default()
         },
         threads,
     )
@@ -150,7 +150,7 @@ pub fn find_confirmed_quad_near_spawn_with_biome(
         version,
         SearchFilters {
             nearby_biome,
-            village_count: None,
+            ..SearchFilters::default()
         },
         threads,
     )
@@ -249,9 +249,14 @@ fn find_near_spawn<M: Send + Sync>(
                             return None;
                         }
                     }
+                    if let Some(filter) = filters.nearby_biome {
+                        if !oracle.matches_nearby_biome(exact.target, filter) {
+                            return None;
+                        }
+                    }
                     filters
-                        .nearby_biome
-                        .is_none_or(|filter| oracle.matches_nearby_biome(exact.target, filter))
+                        .biome_diversity
+                        .is_none_or(|filter| oracle.matches_biome_diversity(exact.target, filter))
                         .then_some(EstimatedSpawnMatch { target, hit })
                 })
                 .collect()
@@ -418,6 +423,67 @@ mod tests {
                 SearchFilters {
                     nearby_biome: None,
                     village_count: Some(filter),
+                    biome_diversity: None,
+                },
+                Some(workers),
+            );
+            let actual: Vec<_> = hits
+                .iter()
+                .map(|row| (row.hit.seed, row.target, row.hit.hut_coords()))
+                .collect();
+            assert_eq!(actual, expected, "workers={workers}");
+        }
+    }
+
+    #[test]
+    fn biome_diversity_filters_estimated_spawn_around_each_seeds_estimate() {
+        use crate::biome::BiomeDiversityFilter;
+        let version = JavaVersion::V1_21_4;
+        let recipe = EstimatedSpawnRecipe {
+            target_radius: 512.0,
+            hut_radius: 128.0,
+            center_biome: None,
+            target_biome: None,
+        };
+        let (_, baseline) = find_confirmed_double_near_spawn(2000, 550, recipe, version, Some(1));
+        let filter = BiomeDiversityFilter::new(2, 32).unwrap();
+        let mut oracle = BiomeOracle::for_java_version(version);
+        let expected: Vec<_> = baseline
+            .iter()
+            .filter_map(|row| {
+                oracle.apply_seed(row.hit.seed);
+                let target = (f64::from(row.target.0), f64::from(row.target.1));
+                oracle.matches_biome_diversity(target, filter).then_some((
+                    row.hit.seed,
+                    row.target,
+                    row.hit.hut_coords(),
+                ))
+            })
+            .collect();
+        let origin_expected: Vec<_> = baseline
+            .iter()
+            .filter_map(|row| {
+                oracle.apply_seed(row.hit.seed);
+                oracle
+                    .matches_biome_diversity((0.0, 0.0), filter)
+                    .then_some((row.hit.seed, row.target, row.hit.hut_coords()))
+            })
+            .collect();
+        assert!(!expected.is_empty());
+        assert!(expected.len() < baseline.len());
+        assert_ne!(
+            expected, origin_expected,
+            "regression requires a window where estimated spawn differs from origin"
+        );
+        for workers in [1, 4] {
+            let (_, hits) = find_confirmed_double_near_spawn_with_filters(
+                2000,
+                550,
+                recipe,
+                version,
+                SearchFilters {
+                    biome_diversity: Some(filter),
+                    ..SearchFilters::default()
                 },
                 Some(workers),
             );

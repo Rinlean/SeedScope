@@ -80,14 +80,24 @@ fn main() {
                 (false, true) => " and match the required Overworld target biome",
                 (false, false) => "",
             };
-            let extra_requirements = match (
-                filters.nearby_biome.is_some(),
-                filters.village_count.is_some(),
-            ) {
-                (true, true) => " and meet the nearby biome and Overworld village count conditions",
-                (true, false) => " and meet the nearby biome condition",
-                (false, true) => " and meet the Overworld village count condition",
-                (false, false) => "",
+            let mut extras = Vec::new();
+            if filters.nearby_biome.is_some() {
+                extras.push("nearby biome");
+            }
+            if filters.village_count.is_some() {
+                extras.push("Overworld village count");
+            }
+            if filters.biome_diversity.is_some() {
+                extras.push("biome diversity");
+            }
+            let extra_requirements = if extras.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " and meet the {} condition{}",
+                    extras.join(" and "),
+                    if extras.len() == 1 { "" } else { "s" }
+                )
             };
             configure_threads(threads);
             println!("Threads: {} (Rayon)", rayon::current_num_threads());

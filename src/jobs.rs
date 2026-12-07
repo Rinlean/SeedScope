@@ -149,7 +149,7 @@ impl SearchJob {
             recipe,
             SearchFilters {
                 nearby_biome,
-                village_count: None,
+                ..SearchFilters::default()
             },
             mode,
             version,

@@ -107,6 +107,25 @@ function readConfig() {
     throw new Error("Enter both a minimum village count and a village radius.");
   }
 
+  const minBiomesInput = $("min-biomes");
+  const minBiomesText = minBiomesInput.value.trim();
+  const minBiomes = Number(minBiomesText);
+  if (minBiomesInput.validity.badInput ||
+      (minBiomesText && (!/^[0-9]+$/.test(minBiomesText) || minBiomes < 2 || minBiomes > 32))) {
+    throw new Error("Enter a minimum distinct biome count from 2 to 32.");
+  }
+  const biomeDiversityRadiusInput = $("biome-diversity-radius");
+  const biomeDiversityRadiusText = biomeDiversityRadiusInput.value.trim();
+  const biomeDiversityRadius = Number(biomeDiversityRadiusText);
+  if (biomeDiversityRadiusInput.validity.badInput ||
+      (biomeDiversityRadiusText && (!/^[0-9]+$/.test(biomeDiversityRadiusText) ||
+        biomeDiversityRadius < 1 || biomeDiversityRadius > 128))) {
+    throw new Error("Enter a biome diversity radius from 1 to 128 whole blocks.");
+  }
+  if (Boolean(minBiomesText) !== Boolean(biomeDiversityRadiusText)) {
+    throw new Error("Enter both a minimum distinct biome count and a diversity radius.");
+  }
+
   return {
     mode,
     version: $("version").value,
@@ -123,6 +142,8 @@ function readConfig() {
     nearbyRadius,
     minVillages: minVillagesText ? minVillages : 0,
     villageRadius: villageRadiusText ? villageRadius : 0,
+    minBiomes: minBiomesText ? minBiomes : 0,
+    biomeDiversityRadius: biomeDiversityRadiusText ? biomeDiversityRadius : 0,
   };
 }
 
@@ -161,7 +182,8 @@ function selectTarget(kind) {
 function syncDefaultSeedCount() {
   if (state.seedCountEdited) return;
   const count = $("seed-count");
-  const nearby = $("nearby-biome").value.trim() || $("nearby-biome-radius").value;
+  const nearby = $("nearby-biome").value.trim() || $("nearby-biome-radius").value ||
+    $("min-biomes").value.trim() || $("biome-diversity-radius").value;
   count.value = state.targetKind === "spawn" || nearby ? "10000" : count.defaultValue;
 }
 
@@ -171,6 +193,7 @@ function syncConditionCount() {
   if ($("center-biome").value.trim()) count += 1;
   if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
   if ($("min-villages").value.trim() && $("village-radius").value.trim()) count += 1;
+  if ($("min-biomes").value.trim() && $("biome-diversity-radius").value.trim()) count += 1;
   $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
 }
 
@@ -216,7 +239,7 @@ function appendResults(results) {
 
 function inspectResult(button) {
   const result = state.results[Number(button.dataset.resultIndex)];
-  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius } = state.resultConfig;
+  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius, minBiomes, biomeDiversityRadius } = state.resultConfig;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button.setAttribute("aria-pressed", "true");
@@ -228,7 +251,8 @@ function inspectResult(button) {
   const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
   const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
   const villageLabel = minVillages ? ` · At least ${minVillages} village${minVillages === 1 ? "" : "s"} within ${villageRadius} Overworld blocks` : "";
-  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}`;
+  const diversityLabel = minBiomes ? ` · At least ${minBiomes} distinct biomes within ${biomeDiversityRadius} Overworld blocks at Y=64` : "";
+  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${diversityLabel}`;
   const estimatedSpawn = targetKind === "spawn";
   const nether = target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -483,6 +507,12 @@ for (const id of ["min-villages", "village-radius"]) {
   $(id).addEventListener("input", syncConditionCount);
 }
 for (const id of ["nearby-biome", "nearby-biome-radius"]) {
+  $(id).addEventListener("input", () => {
+    syncConditionCount();
+    syncDefaultSeedCount();
+  });
+}
+for (const id of ["min-biomes", "biome-diversity-radius"]) {
   $(id).addEventListener("input", () => {
     syncConditionCount();
     syncDefaultSeedCount();

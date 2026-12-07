@@ -6,7 +6,9 @@
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mc_seed_finder::{
-    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter},
+    biome::{
+        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter,
+    },
     conditions::{supports_search_area, CoordinateDimension},
     spawn::EstimatedSpawnRecipe,
     HutSearchRecipe, SearchFilters, DOUBLE_HUT_CONDITION,
@@ -148,6 +150,14 @@ pub struct SearchAreaArgs {
     /// Overworld village search radius in whole Overworld blocks (1–4096).
     #[arg(long, requires = "min_villages")]
     village_radius: Option<u16>,
+
+    /// Minimum number of distinct Overworld biomes within --biome-diversity-radius at Y=64 (2–32).
+    #[arg(long, requires = "biome_diversity_radius")]
+    min_biomes: Option<u16>,
+
+    /// Biome diversity radius in whole Overworld blocks (1–128).
+    #[arg(long, requires = "min_biomes")]
+    biome_diversity_radius: Option<u16>,
 }
 
 pub enum SearchRecipe {
@@ -231,6 +241,23 @@ impl SearchAreaArgs {
             }
             _ => return Err("--min-villages and --village-radius must be used together"),
         };
+        let biome_diversity = match (self.min_biomes, self.biome_diversity_radius) {
+            (None, None) => None,
+            (Some(min_biomes), Some(radius)) => {
+                if !(BiomeDiversityFilter::MIN_BIOMES..=BiomeDiversityFilter::MAX_BIOMES)
+                    .contains(&min_biomes)
+                {
+                    return Err("--min-biomes must be a whole number from 2 to 32");
+                }
+                let filter = BiomeDiversityFilter::new(min_biomes, radius)
+                    .ok_or("--biome-diversity-radius must be a whole number from 1 to 128")?;
+                if !self.estimated_spawn && !filter.supports_target(target) {
+                    return Err("biome diversity search area is out of bounds");
+                }
+                Some(filter)
+            }
+            _ => return Err("--min-biomes and --biome-diversity-radius must be used together"),
+        };
         let recipe = if self.estimated_spawn {
             spawn_recipe.center_biome = center_biome;
             spawn_recipe.target_biome = target_biome;
@@ -253,6 +280,7 @@ impl SearchAreaArgs {
             SearchFilters {
                 nearby_biome,
                 village_count,
+                biome_diversity,
             },
         ))
     }
@@ -681,6 +709,75 @@ mod tests {
                     "512",
                     "--target-x",
                     "2147483500",
+                    "--target-z",
+                    "0",
+                    "--spawn-radius",
+                    "1",
+                    "--hut-radius",
+                    "1",
+                ][..],
+                false,
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(
+                ["mc-seed-finder", "search"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            );
+            let accepted = parsed.ok().is_some_and(|cli| {
+                let Command::Search {
+                    area, java_version, ..
+                } = cli.command
+                else {
+                    panic!("expected Search")
+                };
+                area.recipe(java_version).is_ok()
+            });
+            assert_eq!(accepted, valid, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn biome_diversity_cli_validates_the_pair_bounds_and_area() {
+        for (args, valid) in [
+            (
+                &["--min-biomes", "2", "--biome-diversity-radius", "64"][..],
+                true,
+            ),
+            (
+                &["--min-biomes", "32", "--biome-diversity-radius", "128"][..],
+                true,
+            ),
+            (&["--min-biomes", "2"][..], false),
+            (&["--biome-diversity-radius", "64"][..], false),
+            (
+                &["--min-biomes", "1", "--biome-diversity-radius", "64"][..],
+                false,
+            ),
+            (
+                &["--min-biomes", "33", "--biome-diversity-radius", "64"][..],
+                false,
+            ),
+            (
+                &["--min-biomes", "2", "--biome-diversity-radius", "0"][..],
+                false,
+            ),
+            (
+                &["--min-biomes", "2", "--biome-diversity-radius", "129"][..],
+                false,
+            ),
+            (
+                &["--min-biomes", "2", "--biome-diversity-radius", "64.5"][..],
+                false,
+            ),
+            (
+                &[
+                    "--min-biomes",
+                    "2",
+                    "--biome-diversity-radius",
+                    "85",
+                    "--target-x",
+                    "-2147483640",
                     "--target-z",
                     "0",
                     "--spawn-radius",

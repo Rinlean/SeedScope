@@ -12,7 +12,10 @@ pub mod spawn;
 pub mod structures;
 pub mod wasm_abi;
 
-use biome::{BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter};
+use biome::{
+    BiomeDiversityFilter, BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter,
+    VillageCountFilter,
+};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
 
@@ -21,6 +24,7 @@ use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
 pub struct SearchFilters {
     pub nearby_biome: Option<NearbyBiomeFilter>,
     pub village_count: Option<VillageCountFilter>,
+    pub biome_diversity: Option<BiomeDiversityFilter>,
 }
 
 impl SearchFilters {
@@ -29,6 +33,9 @@ impl SearchFilters {
             .is_none_or(|filter| filter.supports_target(target))
             && self
                 .village_count
+                .is_none_or(|filter| filter.supports_target(target))
+            && self
+                .biome_diversity
                 .is_none_or(|filter| filter.supports_target(target))
     }
 }
@@ -289,7 +296,7 @@ pub fn find_confirmed_double_with_biome_filters(
         target_biome,
         SearchFilters {
             nearby_biome,
-            village_count: None,
+            ..SearchFilters::default()
         },
         threads,
     )
@@ -342,9 +349,14 @@ pub fn find_confirmed_double_with_filters(
                     return None;
                 }
             }
+            if let Some(filter) = filters.nearby_biome {
+                if !oracle.matches_nearby_biome(recipe.target, filter) {
+                    return None;
+                }
+            }
             filters
-                .nearby_biome
-                .is_none_or(|filter| oracle.matches_nearby_biome(recipe.target, filter))
+                .biome_diversity
+                .is_none_or(|filter| oracle.matches_biome_diversity(recipe.target, filter))
                 .then_some(hit)
         })
         .collect();
@@ -414,7 +426,7 @@ pub fn find_confirmed_quad_with_biome_filters(
         target_biome,
         SearchFilters {
             nearby_biome,
-            village_count: None,
+            ..SearchFilters::default()
         },
         threads,
     )
@@ -467,9 +479,14 @@ pub fn find_confirmed_quad_with_filters(
                     return None;
                 }
             }
+            if let Some(filter) = filters.nearby_biome {
+                if !oracle.matches_nearby_biome(recipe.target, filter) {
+                    return None;
+                }
+            }
             filters
-                .nearby_biome
-                .is_none_or(|filter| oracle.matches_nearby_biome(recipe.target, filter))
+                .biome_diversity
+                .is_none_or(|filter| oracle.matches_biome_diversity(recipe.target, filter))
                 .then_some(hit)
         })
         .collect();

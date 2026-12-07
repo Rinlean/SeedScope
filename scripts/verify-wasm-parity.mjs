@@ -98,6 +98,12 @@ function buildApiQuery(req) {
   if (req.villageRadius !== undefined && req.villageRadius !== null) {
     params.set("village_radius", String(req.villageRadius));
   }
+  if (req.minBiomes !== undefined && req.minBiomes !== null) {
+    params.set("min_biomes", String(req.minBiomes));
+  }
+  if (req.biomeDiversityRadius !== undefined && req.biomeDiversityRadius !== null) {
+    params.set("biome_diversity_radius", String(req.biomeDiversityRadius));
+  }
   return params.toString();
 }
 
@@ -540,6 +546,45 @@ async function main() {
           assert.ok(res.results.length > 0, "expected estimated-spawn village matches");
         },
       },
+      {
+        label: "biome-diversity-nether-257-r1 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minBiomes: 2,
+          biomeDiversityRadius: 1,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "biome-diversity-nether-257-r85 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minBiomes: 2,
+          biomeDiversityRadius: 85,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "257");
+        },
+      },
     ];
 
     for (const testCase of cases) {
@@ -937,6 +982,67 @@ async function main() {
           hutRadius: 1,
           minVillages: 1,
           villageRadius: 512,
+        },
+      },
+      {
+        label: "biome-diversity-incomplete",
+        expectedError: "IncompleteBiomeDiversity",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          minBiomes: 2,
+        },
+      },
+      {
+        label: "biome-diversity-min-1",
+        expectedError: "InvalidMinBiomes",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          minBiomes: 1,
+          biomeDiversityRadius: 64,
+        },
+      },
+      {
+        label: "biome-diversity-radius-129",
+        expectedError: "InvalidBiomeDiversityRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          minBiomes: 2,
+          biomeDiversityRadius: 129,
+        },
+      },
+      {
+        label: "biome-diversity-area-out-of-bounds",
+        expectedError: "InvalidBiomeDiversityArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: -2147483640,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          minBiomes: 2,
+          biomeDiversityRadius: 85,
         },
       },
     ];
