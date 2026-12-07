@@ -137,6 +137,8 @@ window.__fillForm = (cfg) => {
   set("nearby-biome-radius", cfg.nearbyRadius ?? "");
   set("min-villages", cfg.minVillages ?? "");
   set("village-radius", cfg.villageRadius ?? "");
+  set("min-biomes", cfg.minBiomes ?? "");
+  set("biome-diversity-radius", cfg.biomeDiversityRadius ?? "");
   set("start-seed", cfg.startSeed);
   set("seed-count", cfg.count);
 };
@@ -502,6 +504,21 @@ const scenarios = [
       if (radius === 480) {
         assert.equal(out.rows[0][0], "2120");
         assert.match(out.inspections[0].recipe, /At least 1 village within 480 Overworld blocks/);
+      }
+    },
+  })),
+  ...[1, 85].map((radius) => ({
+    name: `biome-diversity-${radius}`,
+    cfg: {
+      target: "custom", dimension: "nether", x: "500", z: "490", mode: "double", startSeed: "257", count: "1",
+      spawnRadius: 16, minBiomes: "2", biomeDiversityRadius: String(radius),
+      inspect: radius === 85 ? [0] : [],
+    },
+    expect(out) {
+      assert.equal(out.rows.length, radius === 85 ? 1 : 0);
+      if (radius === 85) {
+        assert.equal(out.rows[0][0], "257");
+        assert.match(out.inspections[0].recipe, /At least 2 distinct biomes within 85 Overworld blocks at Y=64/);
       }
     },
   })),

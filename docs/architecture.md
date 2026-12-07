@@ -81,6 +81,15 @@ circle around the evaluated target, using Cubiomes
 behavior is verified against vanilla fixtures. The loopback API accepts the
 same query parameters, `min_villages` and `village_radius`.
 
+### Biome diversity
+
+`BiomeDiversityFilter` in `SearchFilters` requires `min_biomes` (2–32) and
+`biome_diversity_radius` (1–128 whole Overworld blocks). It counts distinct
+Overworld biomes at Y=64 inside the closed horizontal circle around the
+floored resolved target. The loopback API accepts `min_biomes` and
+`biome_diversity_radius`; searches with this filter use batches of up to 100
+seeds.
+
 ### Bounded native jobs
 
 `jobs::SearchJob` holds one recipe, mode, seed interval, and batch size.
@@ -133,6 +142,7 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `target_biome` | Optional canonical Overworld biome name at the evaluated target. The engine samples floored X/Z at block Y=64. With estimated spawn it checks each seed's estimate. With Nether coordinates it checks the projected Overworld point. Every supplied biome condition must match. |
 | `nearby_biome`, `nearby_biome_radius` | Optional pair of a canonical Overworld biome name and a whole radius of 1–128 blocks. The engine samples inside the inclusive horizontal circle at Y=64. Incomplete or invalid pairs, duplicates, and out-of-bounds sampling areas return HTTP 400. |
 | `min_villages`, `village_radius` | Optional pair requiring 1–256 biome-confirmed Overworld villages within a whole radius of 1–4096 blocks. The inclusive horizontal circle is measured to village chunk centers; Cubiomes confirms each placement with `isViableStructurePos(Village, ...)`. Incomplete or invalid pairs return HTTP 400. |
+| `min_biomes`, `biome_diversity_radius` | Optional pair requiring 2–32 distinct Overworld biomes at Y=64 inside the closed horizontal circle around the floored resolved target, with a whole radius of 1–128 Overworld blocks. Incomplete or invalid pairs return HTTP 400. |
 | `spawn_radius` | Finite positive distance from the selected target, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
@@ -153,6 +163,7 @@ cumulative `scanned` count for the next offset. Each batch evaluates up to
 biome condition. The response reports `startSeed` for that batch, `requested` for the full
 interval, `elapsedSeconds` for that batch, and `nextSeed` as a decimal string
 or `null` at completion. Its `results` contain the matches from that batch.
+Nearby-biome and biome-diversity searches evaluate up to 100 seeds per batch.
 If a response is lost, retry the same offset. The server replays its last
 completed batch, including the final one. Unknown jobs, other offsets, and
 requests to advance a completed job return HTTP 409.

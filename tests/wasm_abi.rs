@@ -31,6 +31,8 @@ fn base_request(start_seed: i64, count: i64) -> ScanRequest {
         nearby_biome_radius: None,
         min_villages: None,
         village_radius: None,
+        min_biomes: None,
+        biome_diversity_radius: None,
     }
 }
 
@@ -116,6 +118,8 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
                 nearby_biome_radius: Some(radius),
                 min_villages: None,
                 village_radius: None,
+                min_biomes: None,
+                biome_diversity_radius: None,
             };
             let decoded = decode_response(&handle_scan(&encode_request(&req))).unwrap();
             let AbiResponse::Ok {
@@ -154,6 +158,8 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             nearby_biome_radius: Some(1),
             min_villages: None,
             village_radius: None,
+            min_biomes: None,
+            biome_diversity_radius: None,
         };
         let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
         let AbiResponse::Ok {
@@ -209,6 +215,8 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         nearby_biome_radius: None,
         min_villages: None,
         village_radius: None,
+        min_biomes: None,
+        biome_diversity_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&double_req))).unwrap();
     let AbiResponse::Ok {
@@ -265,6 +273,8 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         nearby_biome_radius: Some(1),
         min_villages: None,
         village_radius: None,
+        min_biomes: None,
+        biome_diversity_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
     let AbiResponse::Ok { matches, .. } = decoded else {
@@ -555,6 +565,88 @@ fn reports_structured_validation_errors_without_panicking() {
             target_radius: 16.0,
             min_villages: Some(1),
             village_radius: Some(radius),
+            ..base_request(257, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
+
+    // Biome diversity validation errors
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_biomes: Some(2),
+            biome_diversity_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteBiomeDiversity,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_biomes: None,
+            biome_diversity_radius: Some(64),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteBiomeDiversity,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_biomes: Some(1),
+            biome_diversity_radius: Some(64),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinBiomes,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_biomes: Some(33),
+            biome_diversity_radius: Some(64),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinBiomes,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_biomes: Some(2),
+            biome_diversity_radius: Some(0),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidBiomeDiversityRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_biomes: Some(2),
+            biome_diversity_radius: Some(129),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidBiomeDiversityRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: -2_147_483_640.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            min_biomes: Some(2),
+            biome_diversity_radius: Some(85),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidBiomeDiversityArea,
+    );
+
+    // Biome diversity roundtrip on seed 257 Nether projection (r=1 fails, r=85 matches)
+    for (radius, expected) in [(1_u32, 0_usize), (85_u32, 1_usize)] {
+        let req = ScanRequest {
+            target_kind: AbiTargetKind::CustomNether,
+            target_x: 500.0,
+            target_z: 490.0,
+            target_radius: 16.0,
+            min_biomes: Some(2),
+            biome_diversity_radius: Some(radius),
             ..base_request(257, 1)
         };
         let AbiResponse::Ok { matches, .. } =

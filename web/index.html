@@ -68,6 +68,11 @@
               <label class="field"><span>Village radius (Overworld blocks)</span><input id="village-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1024" aria-describedby="village-count-hint" /></label>
             </div>
             <p class="condition-hint" id="village-count-hint">Fill in both fields to require 1–256 biome-confirmed Overworld villages within 1–4096 blocks of the target.</p>
+            <div class="nearby-biome-fields">
+              <label class="field"><span>Min distinct biomes <small>Optional</small></span><input id="min-biomes" type="number" min="2" max="32" step="1" inputmode="numeric" placeholder="3" aria-describedby="biome-diversity-hint" /></label>
+              <label class="field"><span>Diversity radius (Overworld blocks)</span><input id="biome-diversity-radius" type="number" min="1" max="128" step="1" inputmode="numeric" placeholder="64" aria-describedby="biome-diversity-hint" /></label>
+            </div>
+            <p class="condition-hint" id="biome-diversity-hint">Fill in both fields to require 2–32 distinct Overworld biomes within 1–128 blocks of the target at Y=64.</p>
           </div>
           <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Feature Cluster" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature Cluster</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
         </div>

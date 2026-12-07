@@ -86,6 +86,10 @@ export function createHttpRunner(apiBase) {
         params.set("min_villages", config.minVillages);
         params.set("village_radius", config.villageRadius);
       }
+      if (config.minBiomes) {
+        params.set("min_biomes", config.minBiomes);
+        params.set("biome_diversity_radius", config.biomeDiversityRadius);
+      }
       try {
         await post("start", params, signal);
         return { aborted: false };
@@ -135,11 +139,15 @@ function wasmParams(config) {
     nearbyBiomeRadius: config.nearbyBiome ? config.nearbyRadius : undefined,
     minVillages: config.minVillages ? config.minVillages : undefined,
     villageRadius: config.minVillages ? config.villageRadius : undefined,
+    minBiomes: config.minBiomes ? config.minBiomes : undefined,
+    biomeDiversityRadius: config.minBiomes ? config.biomeDiversityRadius : undefined,
   };
 }
 
 function chunkLimits(config) {
-  if (config.nearbyBiome) return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
+  if (config.nearbyBiome || config.minBiomes) {
+    return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
+  }
   if (config.targetKind === "spawn") return { chunk: SPAWN_CHUNK, subChunk: SPAWN_SUBCHUNK };
   return { chunk: FIXED_CHUNK, subChunk: FIXED_SUBCHUNK };
 }

@@ -5,7 +5,9 @@
 //! linear memory without converting seeds through IEEE-754 `Number`.
 
 use crate::{
-    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter},
+    biome::{
+        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter,
+    },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
@@ -13,15 +15,20 @@ use crate::{
     HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 2;
-pub const REQUEST_HEADER_BYTES: usize = 76;
+pub const ABI_VERSION: u32 = 3;
+pub const REQUEST_HEADER_BYTES: usize = 84;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS: u8 = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES: u8 = 1 << 1;
 const REQ_FLAG_HAS_VILLAGE_RADIUS: u8 = 1 << 2;
-const REQ_FLAGS_SUPPORTED: u8 =
-    REQ_FLAG_HAS_NEARBY_RADIUS | REQ_FLAG_HAS_MIN_VILLAGES | REQ_FLAG_HAS_VILLAGE_RADIUS;
+const REQ_FLAG_HAS_MIN_BIOMES: u8 = 1 << 3;
+const REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS: u8 = 1 << 4;
+const REQ_FLAGS_SUPPORTED: u8 = REQ_FLAG_HAS_NEARBY_RADIUS
+    | REQ_FLAG_HAS_MIN_VILLAGES
+    | REQ_FLAG_HAS_VILLAGE_RADIUS
+    | REQ_FLAG_HAS_MIN_BIOMES
+    | REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS;
 const RESP_FLAG_EXPLICIT_TARGET: u8 = 1 << 0;
 
 #[repr(u8)]
@@ -65,6 +72,10 @@ pub enum AbiErrorCode {
     InvalidVillageRadius = 15,
     IncompleteVillageCount = 16,
     InvalidVillageCountArea = 17,
+    InvalidMinBiomes = 18,
+    InvalidBiomeDiversityRadius = 19,
+    IncompleteBiomeDiversity = 20,
+    InvalidBiomeDiversityArea = 21,
 }
 
 impl AbiErrorCode {
@@ -87,6 +98,10 @@ impl AbiErrorCode {
             15 => Some(Self::InvalidVillageRadius),
             16 => Some(Self::IncompleteVillageCount),
             17 => Some(Self::InvalidVillageCountArea),
+            18 => Some(Self::InvalidMinBiomes),
+            19 => Some(Self::InvalidBiomeDiversityRadius),
+            20 => Some(Self::IncompleteBiomeDiversity),
+            21 => Some(Self::InvalidBiomeDiversityArea),
             _ => None,
         }
     }
@@ -109,6 +124,8 @@ pub struct ScanRequest {
     pub nearby_biome_radius: Option<u32>,
     pub min_villages: Option<u32>,
     pub village_radius: Option<u32>,
+    pub min_biomes: Option<u32>,
+    pub biome_diversity_radius: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +198,20 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
         }
         None => 0_u32,
     };
+    let min_biomes = match req.min_biomes {
+        Some(min) => {
+            flags |= REQ_FLAG_HAS_MIN_BIOMES;
+            min
+        }
+        None => 0_u32,
+    };
+    let biome_diversity_radius = match req.biome_diversity_radius {
+        Some(radius) => {
+            flags |= REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS;
+            radius
+        }
+        None => 0_u32,
+    };
 
     let mut out = Vec::with_capacity(
         REQUEST_HEADER_BYTES + target_biome.len() + center_biome.len() + nearby_biome.len(),
@@ -203,6 +234,8 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     out.extend_from_slice(&0_u16.to_le_bytes());
     out.extend_from_slice(&min_villages.to_le_bytes());
     out.extend_from_slice(&village_radius.to_le_bytes());
+    out.extend_from_slice(&min_biomes.to_le_bytes());
+    out.extend_from_slice(&biome_diversity_radius.to_le_bytes());
     out.extend_from_slice(target_biome);
     out.extend_from_slice(center_biome);
     out.extend_from_slice(nearby_biome);
@@ -324,7 +357,7 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     if raw.len() < REQUEST_HEADER_BYTES {
         return Err((
             AbiErrorCode::MalformedRequest,
-            "request buffer is shorter than the 76-byte header",
+            "request buffer is shorter than the 84-byte header",
         ));
     }
     if read_u32(raw, 0) != ABI_VERSION {
@@ -367,6 +400,8 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     let has_nearby_radius = (flags & REQ_FLAG_HAS_NEARBY_RADIUS) != 0;
     let has_min_villages = (flags & REQ_FLAG_HAS_MIN_VILLAGES) != 0;
     let has_village_radius = (flags & REQ_FLAG_HAS_VILLAGE_RADIUS) != 0;
+    let has_min_biomes = (flags & REQ_FLAG_HAS_MIN_BIOMES) != 0;
+    let has_biome_diversity_radius = (flags & REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS) != 0;
 
     let start_seed = read_i64(raw, 8);
     let count = read_i64(raw, 16);
@@ -387,6 +422,8 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     }
     let min_villages = read_u32(raw, 68);
     let village_radius = read_u32(raw, 72);
+    let min_biomes = read_u32(raw, 76);
+    let biome_diversity_radius = read_u32(raw, 80);
 
     let expected_len =
         REQUEST_HEADER_BYTES + target_biome_len + center_biome_len + nearby_biome_len;
@@ -547,6 +584,53 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         }
     };
 
+    let biome_diversity = match (has_min_biomes, has_biome_diversity_radius) {
+        (false, false) => {
+            if min_biomes != 0 || biome_diversity_radius != 0 {
+                return Err((
+                    AbiErrorCode::MalformedRequest,
+                    "biome diversity fields must be zero when unset",
+                ));
+            }
+            None
+        }
+        (true, false) | (false, true) => {
+            return Err((
+                AbiErrorCode::IncompleteBiomeDiversity,
+                "minimum distinct biomes and diversity radius must be provided together",
+            ));
+        }
+        (true, true) => {
+            let min = u16::try_from(min_biomes)
+                .ok()
+                .filter(|v| {
+                    (BiomeDiversityFilter::MIN_BIOMES..=BiomeDiversityFilter::MAX_BIOMES)
+                        .contains(v)
+                })
+                .ok_or((
+                    AbiErrorCode::InvalidMinBiomes,
+                    "minimum distinct biomes must be a whole number from 2 to 32",
+                ))?;
+            let radius = u16::try_from(biome_diversity_radius)
+                .ok()
+                .filter(|v| (1..=BiomeDiversityFilter::MAX_RADIUS).contains(v))
+                .ok_or((
+                    AbiErrorCode::InvalidBiomeDiversityRadius,
+                    "biome diversity radius must be a whole number from 1 to 128",
+                ))?;
+            let filter =
+                BiomeDiversityFilter::new(min, radius).expect("validated biome diversity bounds");
+            if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
+            {
+                return Err((
+                    AbiErrorCode::InvalidBiomeDiversityArea,
+                    "biome diversity search area is out of bounds",
+                ));
+            }
+            Some(filter)
+        }
+    };
+
     let recipe = match target_kind {
         AbiTargetKind::EstimatedSpawn => JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
             target_radius,
@@ -576,6 +660,7 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         filters: SearchFilters {
             nearby_biome,
             village_count,
+            biome_diversity,
         },
         fixed_target,
         has_explicit_target,

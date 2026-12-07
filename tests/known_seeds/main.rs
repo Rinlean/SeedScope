@@ -129,8 +129,8 @@ fn village_count_filters_double_quad_and_spawn_without_changing_cluster_order() 
         };
         for (radius, expected) in [(479, 0), (480, 1)] {
             let filters = SearchFilters {
-                nearby_biome: None,
                 village_count: VillageCountFilter::new(1, radius),
+                ..SearchFilters::default()
             };
             let (_, hits) = mc_seed_finder::find_confirmed_double_with_filters(
                 2120,
@@ -156,8 +156,8 @@ fn village_count_filters_double_quad_and_spawn_without_changing_cluster_order() 
         };
         for (radius, expected) in [(903, 0), (904, 1)] {
             let filters = SearchFilters {
-                nearby_biome: None,
                 village_count: VillageCountFilter::new(1, radius),
+                ..SearchFilters::default()
             };
             let (_, hits) = mc_seed_finder::find_confirmed_double_with_filters(
                 257,
@@ -184,8 +184,8 @@ fn village_count_filters_double_quad_and_spawn_without_changing_cluster_order() 
         };
         for (min_count, expected) in [(2, 1), (3, 0)] {
             let filters = SearchFilters {
-                nearby_biome: None,
                 village_count: VillageCountFilter::new(min_count, 1024),
+                ..SearchFilters::default()
             };
             let (_, hits) = mc_seed_finder::find_confirmed_quad_with_filters(
                 54382,

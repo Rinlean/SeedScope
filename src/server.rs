@@ -1,5 +1,7 @@
 use crate::{
-    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter},
+    biome::{
+        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter,
+    },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
@@ -175,11 +177,12 @@ impl LoopbackJobs {
             JobRecipe::Fixed { .. } => self.batch_size,
             JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
         };
-        let batch_size = if params.filters.nearby_biome.is_some() {
-            batch_size.min(NEARBY_BIOME_BATCH_SIZE)
-        } else {
-            batch_size
-        };
+        let batch_size =
+            if params.filters.nearby_biome.is_some() || params.filters.biome_diversity.is_some() {
+                batch_size.min(NEARBY_BIOME_BATCH_SIZE)
+            } else {
+                batch_size
+            };
         let Ok(search) = params.job(batch_size) else {
             return invalid_job_request();
         };
@@ -347,6 +350,22 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         }
         _ => return None,
     };
+    let biome_diversity = match (
+        single_query_value(query, "min_biomes")?,
+        single_query_value(query, "biome_diversity_radius")?,
+    ) {
+        (None, None) => None,
+        (Some(min_biomes), Some(radius)) => {
+            let filter = BiomeDiversityFilter::new(min_biomes.parse().ok()?, radius.parse().ok()?)?;
+            if let JobRecipe::Fixed { recipe, .. } = recipe {
+                if !filter.supports_target(recipe.target) {
+                    return None;
+                }
+            }
+            Some(filter)
+        }
+        _ => return None,
+    };
     let mode = if query_value(query, "mode") == Some("double") {
         JobMode::Double
     } else {
@@ -359,6 +378,7 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         filters: SearchFilters {
             nearby_biome,
             village_count,
+            biome_diversity,
         },
         projected_target,
         threads,
@@ -1166,6 +1186,50 @@ mod tests {
                 let (status, one_shot) = execute_search_query(&query);
                 assert_eq!(status, 200, "{one_shot}");
                 assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+            }
+        }
+    }
+
+    #[test]
+    fn biome_diversity_api_rejects_incomplete_or_invalid_pairs() {
+        for suffix in [
+            "min_biomes=2",
+            "biome_diversity_radius=64",
+            "min_biomes=&biome_diversity_radius=64",
+            "min_biomes=2&biome_diversity_radius=",
+            "min_biomes=2&min_biomes=3&biome_diversity_radius=64",
+            "min_biomes=2&%6din_biomes=3&biome_diversity_radius=64",
+            "min_biomes=1&biome_diversity_radius=64",
+            "min_biomes=33&biome_diversity_radius=64",
+            "min_biomes=2&biome_diversity_radius=0",
+            "min_biomes=2&biome_diversity_radius=129",
+            "min_biomes=2&biome_diversity_radius=64.5",
+            "min_biomes=2&biome_diversity_radius=85&target_x=-2147483640&target_z=0&spawn_radius=1&hut_radius=1",
+        ] {
+            let query = format!("count=1&{suffix}");
+            assert_eq!(execute_search_query(&query).0, 400, "{query}");
+            let mut jobs = LoopbackJobs::new(1);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn biome_diversity_api_matches_fixed_and_nether_targets_and_jobs() {
+        for version in ["1.21.1", "1.21.4"] {
+            let base = format!(
+                "count=1&start_seed=257&mode=double&target_x=500&target_z=490&target_dimension=nether&spawn_radius=16&version={version}"
+            );
+            // At (4000, 3920) seed 257 is inside swamp: r=1 has 1 biome (fails min_biomes=2); r=85 has swamp+plains+more (passes min_biomes=2).
+            for (radius, matched) in [(1, false), (85, true)] {
+                let query = format!("{base}&min_biomes=2&biome_diversity_radius={radius}");
+                let (status, one_shot) = execute_search_query(&query);
+                assert_eq!(status, 200, "{one_shot}");
+                assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+                let mut jobs = LoopbackJobs::new(1);
+                assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+                let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+                assert_eq!(status, 200);
+                assert_eq!(result_entries(&batch), result_entries(&one_shot));
             }
         }
     }
