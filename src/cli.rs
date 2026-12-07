@@ -7,10 +7,12 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mc_seed_finder::{
     biome::{
-        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter,
+        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureCountFilter,
+        VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     spawn::EstimatedSpawnRecipe,
+    structures::OverworldStructure,
     HutSearchRecipe, SearchFilters, DOUBLE_HUT_CONDITION,
 };
 
@@ -151,6 +153,18 @@ pub struct SearchAreaArgs {
     #[arg(long, requires = "min_villages")]
     village_radius: Option<u16>,
 
+    /// Verified Overworld structure type (village, igloo, or pillager_outpost).
+    #[arg(long, requires_all = ["min_structures", "structure_radius"])]
+    structure: Option<String>,
+
+    /// Minimum number of confirmed starts for --structure within --structure-radius (1–256).
+    #[arg(long, requires_all = ["structure", "structure_radius"])]
+    min_structures: Option<u16>,
+
+    /// Overworld structure search radius in whole Overworld blocks (1–4096).
+    #[arg(long, requires_all = ["structure", "min_structures"])]
+    structure_radius: Option<u16>,
+
     /// Minimum number of distinct Overworld biomes within --biome-diversity-radius at Y=64 (2–32).
     #[arg(long, requires = "biome_diversity_radius")]
     min_biomes: Option<u16>,
@@ -241,6 +255,27 @@ impl SearchAreaArgs {
             }
             _ => return Err("--min-villages and --village-radius must be used together"),
         };
+        let structure_count =
+            match (self.structure, self.min_structures, self.structure_radius) {
+                (None, None, None) => None,
+                (Some(name), Some(min_count), Some(radius)) => {
+                    let structure: OverworldStructure = name
+                        .parse()
+                        .map_err(|_| "--structure must be village, igloo, or pillager_outpost")?;
+                    if !(1..=StructureCountFilter::MAX_MIN_COUNT).contains(&min_count) {
+                        return Err("--min-structures must be a whole number from 1 to 256");
+                    }
+                    let filter = StructureCountFilter::new(structure, min_count, radius)
+                        .ok_or("--structure-radius must be a whole number from 1 to 4096")?;
+                    if !self.estimated_spawn && !filter.supports_target(target) {
+                        return Err("structure search area is out of bounds");
+                    }
+                    Some(filter)
+                }
+                _ => return Err(
+                    "--structure, --min-structures, and --structure-radius must be used together",
+                ),
+            };
         let biome_diversity = match (self.min_biomes, self.biome_diversity_radius) {
             (None, None) => None,
             (Some(min_biomes), Some(radius)) => {
@@ -280,6 +315,7 @@ impl SearchAreaArgs {
             SearchFilters {
                 nearby_biome,
                 village_count,
+                structure_count,
                 biome_diversity,
             },
         ))
@@ -778,6 +814,155 @@ mod tests {
                     "85",
                     "--target-x",
                     "-2147483640",
+                    "--target-z",
+                    "0",
+                    "--spawn-radius",
+                    "1",
+                    "--hut-radius",
+                    "1",
+                ][..],
+                false,
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(
+                ["mc-seed-finder", "search"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            );
+            let accepted = parsed.ok().is_some_and(|cli| {
+                let Command::Search {
+                    area, java_version, ..
+                } = cli.command
+                else {
+                    panic!("expected Search")
+                };
+                area.recipe(java_version).is_ok()
+            });
+            assert_eq!(accepted, valid, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn structure_count_cli_validates_triple_types_bounds_and_area() {
+        for (args, valid) in [
+            (
+                &[
+                    "--structure",
+                    "igloo",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "1914",
+                ][..],
+                true,
+            ),
+            (
+                &[
+                    "--structure",
+                    "pillager_outpost",
+                    "--min-structures",
+                    "256",
+                    "--structure-radius",
+                    "4096",
+                ][..],
+                true,
+            ),
+            (
+                &[
+                    "--structure",
+                    "village",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "480",
+                    "--min-villages",
+                    "1",
+                    "--village-radius",
+                    "480",
+                ][..],
+                true,
+            ),
+            (&["--structure", "igloo"][..], false),
+            (
+                &["--structure", "igloo", "--min-structures", "1"][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "desert_pyramid",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "1024",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "jungle_pyramid",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "1024",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "igloo",
+                    "--min-structures",
+                    "0",
+                    "--structure-radius",
+                    "1024",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "igloo",
+                    "--min-structures",
+                    "257",
+                    "--structure-radius",
+                    "1024",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "igloo",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "0",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "igloo",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "4097",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--structure",
+                    "pillager_outpost",
+                    "--min-structures",
+                    "1",
+                    "--structure-radius",
+                    "1",
+                    "--target-x",
+                    "2147483136",
                     "--target-z",
                     "0",
                     "--spawn-radius",

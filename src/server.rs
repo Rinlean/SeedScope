@@ -1,11 +1,13 @@
 use crate::{
     biome::{
-        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter,
+        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureCountFilter,
+        VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
+    structures::OverworldStructure,
     HutSearchRecipe, SearchFilters,
 };
 use std::{
@@ -350,6 +352,28 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         }
         _ => return None,
     };
+    let structure_count = match (
+        single_query_value(query, "structure")?,
+        single_query_value(query, "min_structures")?,
+        single_query_value(query, "structure_radius")?,
+    ) {
+        (None, None, None) => None,
+        (Some(name), Some(min_count), Some(radius)) => {
+            let structure: OverworldStructure = name.parse().ok()?;
+            let filter = StructureCountFilter::new(
+                structure,
+                min_count.parse().ok()?,
+                radius.parse().ok()?,
+            )?;
+            if let JobRecipe::Fixed { recipe, .. } = recipe {
+                if !filter.supports_target(recipe.target) {
+                    return None;
+                }
+            }
+            Some(filter)
+        }
+        _ => return None,
+    };
     let biome_diversity = match (
         single_query_value(query, "min_biomes")?,
         single_query_value(query, "biome_diversity_radius")?,
@@ -378,6 +402,7 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         filters: SearchFilters {
             nearby_biome,
             village_count,
+            structure_count,
             biome_diversity,
         },
         projected_target,
@@ -1230,6 +1255,67 @@ mod tests {
                 let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
                 assert_eq!(status, 200);
                 assert_eq!(result_entries(&batch), result_entries(&one_shot));
+            }
+        }
+    }
+
+    #[test]
+    fn structure_count_api_rejects_incomplete_unsupported_or_invalid_triples() {
+        for suffix in [
+            "structure=igloo",
+            "structure=igloo&min_structures=1",
+            "structure=igloo&structure_radius=1914",
+            "min_structures=1&structure_radius=1914",
+            "structure=&min_structures=1&structure_radius=1914",
+            "structure=desert_pyramid&min_structures=1&structure_radius=1024",
+            "structure=jungle_pyramid&min_structures=1&structure_radius=1024",
+            "structure=igloo&structure=village&min_structures=1&structure_radius=1024",
+            "structure=igloo&min_structures=1&min_structures=2&structure_radius=1024",
+            "structure=igloo&min_structures=1&%73tructure_radius=1024",
+            "structure=igloo&min_structures=0&structure_radius=1024",
+            "structure=igloo&min_structures=257&structure_radius=1024",
+            "structure=igloo&min_structures=1&structure_radius=0",
+            "structure=igloo&min_structures=1&structure_radius=4097",
+            "structure=igloo&min_structures=1&structure_radius=1913.5",
+            "structure=pillager_outpost&min_structures=1&structure_radius=1&target_x=2147483136&target_z=0&spawn_radius=1&hut_radius=1",
+        ] {
+            let query = format!("count=1&{suffix}");
+            assert_eq!(execute_search_query(&query).0, 400, "{query}");
+            let mut jobs = LoopbackJobs::new(1);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn structure_count_api_matches_igloo_and_outpost_boundaries_and_jobs() {
+        for version in ["1.21.1", "1.21.4"] {
+            // Seed 2120 origin double + igloo boundary (1913 vs 1914) and outpost boundary (1432 vs 1433)
+            for (structure, r_miss, r_hit) in
+                [("igloo", 1913, 1914), ("pillager_outpost", 1432, 1433)]
+            {
+                for (radius, matched) in [(r_miss, false), (r_hit, true)] {
+                    let query = format!(
+                        "count=1&start_seed=2120&mode=double&structure={structure}&min_structures=1&structure_radius={radius}&version={version}"
+                    );
+                    let (status, one_shot) = execute_search_query(&query);
+                    assert_eq!(status, 200, "{one_shot}");
+                    assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+                    let mut jobs = LoopbackJobs::new(1);
+                    assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+                    let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+                    assert_eq!(status, 200);
+                    assert_eq!(result_entries(&batch), result_entries(&one_shot));
+                }
+            }
+            // Seed 257 Nether projection + pillager_outpost boundary (388 vs 389) composed with village filter
+            let nether_base = format!(
+                "count=1&start_seed=257&mode=double&target_x=500&target_z=490&target_dimension=nether&spawn_radius=16&min_villages=1&village_radius=904&structure=pillager_outpost&min_structures=1&version={version}"
+            );
+            for (radius, matched) in [(388, false), (389, true)] {
+                let query = format!("{nether_base}&structure_radius={radius}");
+                let (status, one_shot) = execute_search_query(&query);
+                assert_eq!(status, 200, "{one_shot}");
+                assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
             }
         }
     }

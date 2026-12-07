@@ -2,8 +2,8 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 3;
-export const REQUEST_HEADER_BYTES = 84;
+export const ABI_VERSION = 4;
+export const REQUEST_HEADER_BYTES = 96;
 export const RESPONSE_HEADER_BYTES = 24;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
@@ -11,12 +11,20 @@ const REQ_FLAG_HAS_MIN_VILLAGES = 1 << 1;
 const REQ_FLAG_HAS_VILLAGE_RADIUS = 1 << 2;
 const REQ_FLAG_HAS_MIN_BIOMES = 1 << 3;
 const REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS = 1 << 4;
+const REQ_FLAG_HAS_STRUCTURE_TYPE = 1 << 5;
+const REQ_FLAG_HAS_MIN_STRUCTURES = 1 << 6;
+const REQ_FLAG_HAS_STRUCTURE_RADIUS = 1 << 7;
 const RESP_FLAG_EXPLICIT_TARGET = 1 << 0;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
 
 const MODE_CODES = Object.freeze({ double: 0, quad: 1 });
 const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1 });
+export const STRUCTURE_CODES = Object.freeze({
+  village: 0,
+  igloo: 1,
+  pillager_outpost: 2,
+});
 export const TARGET_KINDS = Object.freeze({
   origin: 0,
   overworld: 1,
@@ -46,6 +54,11 @@ export const ERROR_CODES = Object.freeze({
   19: "InvalidBiomeDiversityRadius",
   20: "IncompleteBiomeDiversity",
   21: "InvalidBiomeDiversityArea",
+  22: "InvalidStructureType",
+  23: "InvalidMinStructures",
+  24: "InvalidStructureRadius",
+  25: "IncompleteStructureCount",
+  26: "InvalidStructureCountArea",
 });
 
 const textEncoder = new TextEncoder();
@@ -170,6 +183,53 @@ export function encodeRequest(params) {
         : 0xffffffff;
   }
 
+  let structureType = 0;
+  if (
+    params.structure !== undefined &&
+    params.structure !== null &&
+    params.structure !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_STRUCTURE_TYPE;
+    if (typeof params.structure === "string" && Object.hasOwn(STRUCTURE_CODES, params.structure)) {
+      structureType = STRUCTURE_CODES[params.structure];
+    } else if (
+      typeof params.structure === "number" &&
+      Number.isInteger(params.structure) &&
+      params.structure >= 0 &&
+      params.structure <= 0xffffffff
+    ) {
+      structureType = params.structure;
+    } else {
+      structureType = 0xffffffff;
+    }
+  }
+
+  let minStructures = 0;
+  if (
+    params.minStructures !== undefined &&
+    params.minStructures !== null &&
+    params.minStructures !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_MIN_STRUCTURES;
+    const rawMin = Number(params.minStructures);
+    minStructures =
+      Number.isInteger(rawMin) && rawMin >= 0 && rawMin <= 0xffffffff ? rawMin : 0xffffffff;
+  }
+
+  let structureRadius = 0;
+  if (
+    params.structureRadius !== undefined &&
+    params.structureRadius !== null &&
+    params.structureRadius !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_STRUCTURE_RADIUS;
+    const rawRadius = Number(params.structureRadius);
+    structureRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
   const totalBytes =
     REQUEST_HEADER_BYTES +
     targetBiome.byteLength +
@@ -199,6 +259,9 @@ export function encodeRequest(params) {
   view.setUint32(72, villageRadius, true);
   view.setUint32(76, minBiomes, true);
   view.setUint32(80, biomeDiversityRadius, true);
+  view.setUint32(84, structureType, true);
+  view.setUint32(88, minStructures, true);
+  view.setUint32(92, structureRadius, true);
 
   let cursor = REQUEST_HEADER_BYTES;
   bytes.set(targetBiome, cursor);

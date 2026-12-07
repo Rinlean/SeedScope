@@ -253,6 +253,68 @@ const harnessHtml = `<!doctype html>
         },
       });
 
+      // Generalized structure count boundaries (igloo 1913 vs 1914; pillager_outpost 1432 vs 1433)
+      out.igloo1913 = await runWorkerScan(worker1, {
+        jobId: "igloo-1913",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1913,
+        },
+      });
+      out.igloo1914 = await runWorkerScan(worker1, {
+        jobId: "igloo-1914",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1914,
+        },
+      });
+      out.outpost1432 = await runWorkerScan(worker1, {
+        jobId: "outpost-1432",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1432,
+        },
+      });
+      out.outpost1433 = await runWorkerScan(worker1, {
+        jobId: "outpost-1433",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1433,
+        },
+      });
+
       // Validation errors (validate message + scan overflow + unsafe JS Number)
       out.validateBadBiome = await sendAndWait(
         worker1,
@@ -663,6 +725,18 @@ try {
   assert.equal(suite.village480.terminal.type, "done");
   assert.equal(suite.village480.matches.length, 1);
   assert.equal(suite.village480.matches[0].seed, "2120");
+
+  assert.equal(suite.igloo1913.terminal.type, "done");
+  assert.equal(suite.igloo1913.matches.length, 0);
+  assert.equal(suite.igloo1914.terminal.type, "done");
+  assert.equal(suite.igloo1914.matches.length, 1);
+  assert.equal(suite.igloo1914.matches[0].seed, "2120");
+
+  assert.equal(suite.outpost1432.terminal.type, "done");
+  assert.equal(suite.outpost1432.matches.length, 0);
+  assert.equal(suite.outpost1433.terminal.type, "done");
+  assert.equal(suite.outpost1433.matches.length, 1);
+  assert.equal(suite.outpost1433.matches[0].seed, "2120");
 
   // Verify validation & error reporting keep worker alive
   assert.equal(suite.validateBadBiome.type, "validated");

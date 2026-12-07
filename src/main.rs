@@ -87,6 +87,9 @@ fn main() {
             if filters.village_count.is_some() {
                 extras.push("Overworld village count");
             }
+            if filters.structure_count.is_some() {
+                extras.push("Overworld structure count");
+            }
             if filters.biome_diversity.is_some() {
                 extras.push("biome diversity");
             }

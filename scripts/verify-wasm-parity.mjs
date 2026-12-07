@@ -98,6 +98,15 @@ function buildApiQuery(req) {
   if (req.villageRadius !== undefined && req.villageRadius !== null) {
     params.set("village_radius", String(req.villageRadius));
   }
+  if (req.structure !== undefined && req.structure !== null) {
+    params.set("structure", String(req.structure));
+  }
+  if (req.minStructures !== undefined && req.minStructures !== null) {
+    params.set("min_structures", String(req.minStructures));
+  }
+  if (req.structureRadius !== undefined && req.structureRadius !== null) {
+    params.set("structure_radius", String(req.structureRadius));
+  }
   if (req.minBiomes !== undefined && req.minBiomes !== null) {
     params.set("min_biomes", String(req.minBiomes));
   }
@@ -585,6 +594,125 @@ async function main() {
           assert.equal(res.results[0].seed, "257");
         },
       },
+      {
+        label: "structure-igloo-boundary-1913 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1913,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-igloo-boundary-1914 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1914,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-outpost-boundary-1432 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1432,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-outpost-boundary-1433 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1433,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-outpost-nether-257-388-v1.21.1 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 904,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 388,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-outpost-nether-257-389-v1.21.1 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 904,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 389,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "257");
+        },
+      },
     ];
 
     for (const testCase of cases) {
@@ -719,6 +847,37 @@ async function main() {
           hutRadius: 128,
           minVillages: 1,
           villageRadius: 480,
+        },
+      },
+      {
+        label: "cli-structure-outpost-2120-1433",
+        args: [
+          "search",
+          "1",
+          "--start-seed",
+          "2120",
+          "--mode",
+          "double",
+          "--structure",
+          "pillager_outpost",
+          "--min-structures",
+          "1",
+          "--structure-radius",
+          "1433",
+          "--threads",
+          "2",
+        ],
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1433,
         },
       },
     ];
@@ -1043,6 +1202,87 @@ async function main() {
           hutRadius: 1,
           minBiomes: 2,
           biomeDiversityRadius: 85,
+        },
+      },
+      {
+        label: "structure-incomplete",
+        expectedError: "IncompleteStructureCount",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+        },
+      },
+      {
+        label: "structure-unsupported-desert-pyramid",
+        expectedError: "InvalidStructureType",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "desert_pyramid",
+          minStructures: 1,
+          structureRadius: 1024,
+        },
+      },
+      {
+        label: "structure-min-0",
+        expectedError: "InvalidMinStructures",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 0,
+          structureRadius: 1024,
+        },
+      },
+      {
+        label: "structure-radius-4097",
+        expectedError: "InvalidStructureRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 4097,
+        },
+      },
+      {
+        label: "structure-outpost-area-out-of-bounds",
+        expectedError: "InvalidStructureCountArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: 2147483136,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1,
         },
       },
     ];

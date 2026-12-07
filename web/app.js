@@ -114,6 +114,29 @@ function readConfig() {
     throw new Error("Enter both a minimum village count and a village radius.");
   }
 
+  const structure = $("structure-type").value;
+  if (!["", "village", "igloo", "pillager_outpost"].includes(structure)) {
+    throw new Error("Select a valid Overworld structure type.");
+  }
+  const minStructuresInput = $("min-structures");
+  const minStructuresText = minStructuresInput.value.trim();
+  const minStructures = Number(minStructuresText);
+  if (minStructuresInput.validity.badInput ||
+      (minStructuresText && (!/^[0-9]+$/.test(minStructuresText) || minStructures < 1 || minStructures > 256))) {
+    throw new Error("Enter a minimum structure count from 1 to 256.");
+  }
+  const structureRadiusInput = $("structure-radius");
+  const structureRadiusText = structureRadiusInput.value.trim();
+  const structureRadius = Number(structureRadiusText);
+  if (structureRadiusInput.validity.badInput ||
+      (structureRadiusText && (!/^[0-9]+$/.test(structureRadiusText) || structureRadius < 1 || structureRadius > 4096))) {
+    throw new Error("Enter a structure radius from 1 to 4096 whole blocks.");
+  }
+  if ((structure || minStructuresText || structureRadiusText) &&
+      (!structure || !minStructuresText || !structureRadiusText)) {
+    throw new Error("Select a structure type and enter both a minimum count and radius.");
+  }
+
   const minBiomesInput = $("min-biomes");
   const minBiomesText = minBiomesInput.value.trim();
   const minBiomes = Number(minBiomesText);
@@ -150,6 +173,9 @@ function readConfig() {
     nearbyRadius,
     minVillages: minVillagesText ? minVillages : 0,
     villageRadius: villageRadiusText ? villageRadius : 0,
+    structure,
+    minStructures: structure ? minStructures : 0,
+    structureRadius: structure ? structureRadius : 0,
     minBiomes: minBiomesText ? minBiomes : 0,
     biomeDiversityRadius: biomeDiversityRadiusText ? biomeDiversityRadius : 0,
   };
@@ -201,6 +227,7 @@ function syncConditionCount() {
   if ($("center-biome").value.trim()) count += 1;
   if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
   if ($("min-villages").value.trim() && $("village-radius").value.trim()) count += 1;
+  if ($("structure-type").value && $("min-structures").value.trim() && $("structure-radius").value.trim()) count += 1;
   if ($("min-biomes").value.trim() && $("biome-diversity-radius").value.trim()) count += 1;
   $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
 }
@@ -247,7 +274,7 @@ function appendResults(results) {
 
 function inspectResult(button) {
   const result = state.results[Number(button.dataset.resultIndex)];
-  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius, minBiomes, biomeDiversityRadius, maxResults } = state.resultConfig;
+  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius, structure, minStructures, structureRadius, minBiomes, biomeDiversityRadius, maxResults } = state.resultConfig;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button.setAttribute("aria-pressed", "true");
@@ -259,9 +286,17 @@ function inspectResult(button) {
   const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
   const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
   const villageLabel = minVillages ? ` · At least ${minVillages} village${minVillages === 1 ? "" : "s"} within ${villageRadius} Overworld blocks` : "";
+  const structureNames = {
+    village: ["village", "villages"],
+    igloo: ["igloo", "igloos"],
+    pillager_outpost: ["pillager outpost", "pillager outposts"],
+  };
+  const structureLabel = structure
+    ? ` · At least ${minStructures} ${structureNames[structure][minStructures === 1 ? 0 : 1]} within ${structureRadius} Overworld blocks`
+    : "";
   const diversityLabel = minBiomes ? ` · At least ${minBiomes} distinct biomes within ${biomeDiversityRadius} Overworld blocks at Y=64` : "";
   const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
-  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${diversityLabel}${limitLabel}`;
+  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${structureLabel}${diversityLabel}${limitLabel}`;
   const estimatedSpawn = targetKind === "spawn";
   const nether = target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -551,6 +586,11 @@ function buildShareUrl(config) {
     params.set("min_villages", String(config.minVillages));
     params.set("village_radius", String(config.villageRadius));
   }
+  if (config.structure) {
+    params.set("structure", config.structure);
+    params.set("min_structures", String(config.minStructures));
+    params.set("structure_radius", String(config.structureRadius));
+  }
   if (config.minBiomes) {
     params.set("min_biomes", String(config.minBiomes));
     params.set("biome_diversity_radius", String(config.biomeDiversityRadius));
@@ -583,6 +623,8 @@ function hydrateFromUrl() {
   if (version === "1.21.1" || version === "1.21.4") $("version").value = version;
   const mode = params.get("mode");
   if (mode === "double" || mode === "quad") $("mode").value = mode;
+  const structure = params.get("structure");
+  if (["village", "igloo", "pillager_outpost"].includes(structure)) $("structure-type").value = structure;
 
   const startSeed = params.get("start_seed");
   if (startSeed) $("start-seed").value = startSeed;
@@ -600,6 +642,8 @@ function hydrateFromUrl() {
     ["nearby_biome_radius", "nearby-biome-radius"],
     ["min_villages", "min-villages"],
     ["village_radius", "village-radius"],
+    ["min_structures", "min-structures"],
+    ["structure_radius", "structure-radius"],
     ["min_biomes", "min-biomes"],
     ["biome_diversity_radius", "biome-diversity-radius"],
     ["max_results", "max-results"],
@@ -647,6 +691,10 @@ $("target-biome").addEventListener("input", syncConditionCount);
 $("center-biome").addEventListener("input", syncConditionCount);
 for (const id of ["min-villages", "village-radius"]) {
   $(id).addEventListener("input", syncConditionCount);
+}
+for (const id of ["structure-type", "min-structures", "structure-radius"]) {
+  $(id).addEventListener("input", syncConditionCount);
+  $(id).addEventListener("change", syncConditionCount);
 }
 for (const id of ["nearby-biome", "nearby-biome-radius"]) {
   $(id).addEventListener("input", () => {

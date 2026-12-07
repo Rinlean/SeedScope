@@ -243,9 +243,19 @@ fn find_near_spawn<M: Send + Sync>(
                             return None;
                         }
                     }
+                    if let Some(structure_filter) = filters.structure_count {
+                        if !structure_filter.has_enough_candidates(seed, exact.target) {
+                            return None;
+                        }
+                    }
                     let hit = find_at(seed, exact, Some(&oracle))?;
                     if let Some(village_filter) = filters.village_count {
                         if !oracle.matches_village_count(seed, exact.target, village_filter) {
+                            return None;
+                        }
+                    }
+                    if let Some(structure_filter) = filters.structure_count {
+                        if !oracle.matches_structure_count(seed, exact.target, structure_filter) {
                             return None;
                         }
                     }
@@ -423,6 +433,7 @@ mod tests {
                 SearchFilters {
                     nearby_biome: None,
                     village_count: Some(filter),
+                    structure_count: None,
                     biome_diversity: None,
                 },
                 Some(workers),
@@ -483,6 +494,52 @@ mod tests {
                 version,
                 SearchFilters {
                     biome_diversity: Some(filter),
+                    ..SearchFilters::default()
+                },
+                Some(workers),
+            );
+            let actual: Vec<_> = hits
+                .iter()
+                .map(|row| (row.hit.seed, row.target, row.hit.hut_coords()))
+                .collect();
+            assert_eq!(actual, expected, "workers={workers}");
+        }
+    }
+
+    #[test]
+    fn structure_count_filters_estimated_spawn_around_each_seeds_estimate() {
+        use crate::{biome::StructureCountFilter, structures::OverworldStructure};
+        let version = JavaVersion::V1_21_4;
+        let recipe = EstimatedSpawnRecipe {
+            target_radius: 512.0,
+            hut_radius: 128.0,
+            center_biome: None,
+            target_biome: None,
+        };
+        let (_, baseline) = find_confirmed_double_near_spawn(2000, 550, recipe, version, Some(1));
+        let filter =
+            StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1600).unwrap();
+        let mut oracle = BiomeOracle::for_java_version(version);
+        let expected: Vec<_> = baseline
+            .iter()
+            .filter_map(|row| {
+                oracle.apply_seed(row.hit.seed);
+                let target = (f64::from(row.target.0), f64::from(row.target.1));
+                oracle
+                    .matches_structure_count(row.hit.seed, target, filter)
+                    .then_some((row.hit.seed, row.target, row.hit.hut_coords()))
+            })
+            .collect();
+        assert!(!expected.is_empty());
+        assert!(expected.len() < baseline.len());
+        for workers in [1, 4] {
+            let (_, hits) = find_confirmed_double_near_spawn_with_filters(
+                2000,
+                550,
+                recipe,
+                version,
+                SearchFilters {
+                    structure_count: Some(filter),
                     ..SearchFilters::default()
                 },
                 Some(workers),
