@@ -1,7 +1,8 @@
 use crate::{
     biome::{
         BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
-        NearbyBiomeFilter, StructureCountFilter, StructureMapRequest, VillageCountFilter,
+        NearbyBiomeFilter, StructureClusterFilter, StructureCountFilter, StructureMapRequest,
+        VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -526,6 +527,30 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         }
         _ => return None,
     };
+    let structure_cluster = match (
+        single_query_value(query, "cluster_structure")?,
+        single_query_value(query, "cluster_count")?,
+        single_query_value(query, "cluster_radius")?,
+        single_query_value(query, "cluster_search_radius")?,
+    ) {
+        (None, None, None, None) => None,
+        (Some(name), Some(min_count), Some(cluster_radius), Some(search_radius)) => {
+            let structure: OverworldStructure = name.parse().ok()?;
+            let filter = StructureClusterFilter::new(
+                structure,
+                min_count.parse().ok()?,
+                cluster_radius.parse().ok()?,
+                search_radius.parse().ok()?,
+            )?;
+            if let JobRecipe::Fixed { recipe, .. } = recipe {
+                if !filter.supports_target(recipe.target) {
+                    return None;
+                }
+            }
+            Some(filter)
+        }
+        _ => return None,
+    };
     let biome_diversity = match (
         single_query_value(query, "min_biomes")?,
         single_query_value(query, "biome_diversity_radius")?,
@@ -555,6 +580,7 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
             nearby_biome,
             village_count,
             structure_count,
+            structure_cluster,
             biome_diversity,
         },
         projected_target,
@@ -1476,6 +1502,60 @@ mod tests {
                 assert_eq!(status, 200, "{one_shot}");
                 assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
             }
+        }
+    }
+
+    #[test]
+    fn structure_cluster_api_matches_boundaries_and_rejects_invalid_params() {
+        for version in ["1.21.1", "1.21.4"] {
+            for (query_suffix, matched) in [
+                (
+                    "cluster_structure=village&cluster_count=2&cluster_radius=272&cluster_search_radius=1601",
+                    false,
+                ),
+                (
+                    "cluster_structure=village&cluster_count=2&cluster_radius=273&cluster_search_radius=1600",
+                    false,
+                ),
+                (
+                    "cluster_structure=village&cluster_count=2&cluster_radius=273&cluster_search_radius=1601",
+                    true,
+                ),
+                (
+                    "cluster_structure=pillager_outpost&cluster_count=2&cluster_radius=329&cluster_search_radius=1500",
+                    false,
+                ),
+                (
+                    "cluster_structure=pillager_outpost&cluster_count=2&cluster_radius=330&cluster_search_radius=1500",
+                    true,
+                ),
+            ] {
+                let query =
+                    format!("count=1&start_seed=2120&mode=double&version={version}&{query_suffix}");
+                let (status, one_shot) = execute_search_query(&query);
+                assert_eq!(status, 200, "{one_shot}");
+                assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+                let mut jobs = LoopbackJobs::new(1);
+                assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+                let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+                assert_eq!(status, 200);
+                assert_eq!(result_entries(&batch), result_entries(&one_shot));
+            }
+        }
+
+        let mut jobs = LoopbackJobs::new(10);
+        for invalid in [
+            "count=1&mode=double&cluster_structure=village",
+            "count=1&mode=double&cluster_structure=village&cluster_count=2&cluster_radius=273",
+            "count=1&mode=double&cluster_structure=desert_pyramid&cluster_count=2&cluster_radius=273&cluster_search_radius=1601",
+            "count=1&mode=double&cluster_structure=village&cluster_count=1&cluster_radius=273&cluster_search_radius=1601",
+            "count=1&mode=double&cluster_structure=village&cluster_count=33&cluster_radius=273&cluster_search_radius=1601",
+            "count=1&mode=double&cluster_structure=village&cluster_count=2&cluster_radius=0&cluster_search_radius=1601",
+            "count=1&mode=double&cluster_structure=village&cluster_count=2&cluster_radius=273&cluster_search_radius=4097",
+            "count=1&mode=double&target_x=2147483136&target_z=0&spawn_radius=1&hut_radius=1&cluster_structure=pillager_outpost&cluster_count=2&cluster_radius=256&cluster_search_radius=1",
+        ] {
+            assert_eq!(execute_search_query(invalid).0, 400, "{invalid}");
+            assert_eq!(jobs.start(&format!("job={JOB}&{invalid}")).0, 400, "{invalid}");
         }
     }
 

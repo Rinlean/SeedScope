@@ -92,6 +92,12 @@ export function createHttpRunner(apiBase) {
         params.set("min_structures", config.minStructures);
         params.set("structure_radius", config.structureRadius);
       }
+      if (config.clusterStructure) {
+        params.set("cluster_structure", config.clusterStructure);
+        params.set("cluster_count", config.clusterCount);
+        params.set("cluster_radius", config.clusterRadius);
+        params.set("cluster_search_radius", config.clusterSearchRadius);
+      }
       if (config.minBiomes) {
         params.set("min_biomes", config.minBiomes);
         params.set("biome_diversity_radius", config.biomeDiversityRadius);
@@ -210,6 +216,10 @@ function wasmParams(config) {
     structure: config.structure || undefined,
     minStructures: config.structure ? config.minStructures : undefined,
     structureRadius: config.structure ? config.structureRadius : undefined,
+    clusterStructure: config.clusterStructure || undefined,
+    clusterCount: config.clusterStructure ? config.clusterCount : undefined,
+    clusterRadius: config.clusterStructure ? config.clusterRadius : undefined,
+    clusterSearchRadius: config.clusterStructure ? config.clusterSearchRadius : undefined,
     minBiomes: config.minBiomes ? config.minBiomes : undefined,
     biomeDiversityRadius: config.minBiomes ? config.biomeDiversityRadius : undefined,
   };

@@ -7,8 +7,8 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mc_seed_finder::{
     biome::{
-        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureCountFilter,
-        VillageCountFilter,
+        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureClusterFilter,
+        StructureCountFilter, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     spawn::EstimatedSpawnRecipe,
@@ -165,6 +165,22 @@ pub struct SearchAreaArgs {
     #[arg(long, requires_all = ["structure", "min_structures"])]
     structure_radius: Option<u16>,
 
+    /// Verified Overworld structure type for a cluster search (village, igloo, or pillager_outpost).
+    #[arg(long, requires_all = ["cluster_count", "cluster_radius", "cluster_search_radius"])]
+    cluster_structure: Option<String>,
+
+    /// Minimum number of confirmed starts in the structure cluster (2–32).
+    #[arg(long, requires_all = ["cluster_structure", "cluster_radius", "cluster_search_radius"])]
+    cluster_count: Option<u16>,
+
+    /// Maximum enclosing horizontal radius of the structure cluster in whole Overworld blocks (1–4096).
+    #[arg(long, requires_all = ["cluster_structure", "cluster_count", "cluster_search_radius"])]
+    cluster_radius: Option<u16>,
+
+    /// Search radius around the target containing the clustered structures in whole Overworld blocks (1–4096).
+    #[arg(long, requires_all = ["cluster_structure", "cluster_count", "cluster_radius"])]
+    cluster_search_radius: Option<u16>,
+
     /// Minimum number of distinct Overworld biomes within --biome-diversity-radius at Y=64 (2–32).
     #[arg(long, requires = "biome_diversity_radius")]
     min_biomes: Option<u16>,
@@ -276,6 +292,43 @@ impl SearchAreaArgs {
                     "--structure, --min-structures, and --structure-radius must be used together",
                 ),
             };
+        let structure_cluster = match (
+            self.cluster_structure,
+            self.cluster_count,
+            self.cluster_radius,
+            self.cluster_search_radius,
+        ) {
+            (None, None, None, None) => None,
+            (Some(name), Some(min_count), Some(cluster_radius), Some(search_radius)) => {
+                let structure: OverworldStructure = name.parse().map_err(|_| {
+                    "--cluster-structure must be village, igloo, or pillager_outpost"
+                })?;
+                if !(StructureClusterFilter::MIN_COUNT..=StructureClusterFilter::MAX_COUNT)
+                    .contains(&min_count)
+                {
+                    return Err("--cluster-count must be a whole number from 2 to 32");
+                }
+                if !(1..=StructureClusterFilter::MAX_RADIUS).contains(&cluster_radius) {
+                    return Err("--cluster-radius must be a whole number from 1 to 4096");
+                }
+                let filter = StructureClusterFilter::new(
+                    structure,
+                    min_count,
+                    cluster_radius,
+                    search_radius,
+                )
+                .ok_or("--cluster-search-radius must be a whole number from 1 to 4096")?;
+                if !self.estimated_spawn && !filter.supports_target(target) {
+                    return Err("structure cluster search area is out of bounds");
+                }
+                Some(filter)
+            }
+            _ => {
+                return Err(
+                    "--cluster-structure, --cluster-count, --cluster-radius, and --cluster-search-radius must be used together",
+                )
+            }
+        };
         let biome_diversity = match (self.min_biomes, self.biome_diversity_radius) {
             (None, None) => None,
             (Some(min_biomes), Some(radius)) => {
@@ -316,6 +369,7 @@ impl SearchAreaArgs {
                 nearby_biome,
                 village_count,
                 structure_count,
+                structure_cluster,
                 biome_diversity,
             },
         ))
@@ -960,6 +1014,152 @@ mod tests {
                     "--min-structures",
                     "1",
                     "--structure-radius",
+                    "1",
+                    "--target-x",
+                    "2147483136",
+                    "--target-z",
+                    "0",
+                    "--spawn-radius",
+                    "1",
+                    "--hut-radius",
+                    "1",
+                ][..],
+                false,
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(
+                ["mc-seed-finder", "search"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            );
+            let accepted = parsed.ok().is_some_and(|cli| {
+                let Command::Search {
+                    area, java_version, ..
+                } = cli.command
+                else {
+                    panic!("expected Search")
+                };
+                area.recipe(java_version).is_ok()
+            });
+            assert_eq!(accepted, valid, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn structure_cluster_cli_validates_quadruple_types_bounds_and_area() {
+        for (args, valid) in [
+            (
+                &[
+                    "--cluster-structure",
+                    "village",
+                    "--cluster-count",
+                    "2",
+                    "--cluster-radius",
+                    "273",
+                    "--cluster-search-radius",
+                    "1601",
+                ][..],
+                true,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "pillager_outpost",
+                    "--cluster-count",
+                    "32",
+                    "--cluster-radius",
+                    "4096",
+                    "--cluster-search-radius",
+                    "4096",
+                ][..],
+                true,
+            ),
+            (&["--cluster-structure", "village"][..], false),
+            (
+                &[
+                    "--cluster-structure",
+                    "village",
+                    "--cluster-count",
+                    "2",
+                    "--cluster-radius",
+                    "273",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "desert_pyramid",
+                    "--cluster-count",
+                    "2",
+                    "--cluster-radius",
+                    "273",
+                    "--cluster-search-radius",
+                    "1601",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "village",
+                    "--cluster-count",
+                    "1",
+                    "--cluster-radius",
+                    "273",
+                    "--cluster-search-radius",
+                    "1601",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "village",
+                    "--cluster-count",
+                    "33",
+                    "--cluster-radius",
+                    "273",
+                    "--cluster-search-radius",
+                    "1601",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "village",
+                    "--cluster-count",
+                    "2",
+                    "--cluster-radius",
+                    "0",
+                    "--cluster-search-radius",
+                    "1601",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "village",
+                    "--cluster-count",
+                    "2",
+                    "--cluster-radius",
+                    "273",
+                    "--cluster-search-radius",
+                    "4097",
+                ][..],
+                false,
+            ),
+            (
+                &[
+                    "--cluster-structure",
+                    "pillager_outpost",
+                    "--cluster-count",
+                    "2",
+                    "--cluster-radius",
+                    "256",
+                    "--cluster-search-radius",
                     "1",
                     "--target-x",
                     "2147483136",

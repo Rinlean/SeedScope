@@ -140,6 +140,10 @@ window.__fillForm = (cfg) => {
   set("structure-type", cfg.structure ?? "");
   set("min-structures", cfg.minStructures ?? "");
   set("structure-radius", cfg.structureRadius ?? "");
+  set("cluster-structure", cfg.clusterStructure ?? "");
+  set("cluster-count", cfg.clusterCount ?? "");
+  set("cluster-radius", cfg.clusterRadius ?? "");
+  set("cluster-search-radius", cfg.clusterSearchRadius ?? "");
   set("min-biomes", cfg.minBiomes ?? "");
   set("biome-diversity-radius", cfg.biomeDiversityRadius ?? "");
   set("max-results", cfg.maxResults ?? "");
@@ -557,6 +561,21 @@ const scenarios = [
       }
     },
   })),
+  ...[272, 273].map((radius) => ({
+    name: `structure-cluster-village-${radius}`,
+    cfg: {
+      target: "origin", mode: "double", startSeed: "2120", count: "1",
+      clusterStructure: "village", clusterCount: "2", clusterRadius: String(radius), clusterSearchRadius: "1601",
+      inspect: radius === 273 ? [0] : [],
+    },
+    expect(out) {
+      assert.equal(out.rows.length, radius === 273 ? 1 : 0);
+      if (radius === 273) {
+        assert.equal(out.rows[0][0], "2120");
+        assert.match(out.inspections[0].recipe, /Cluster of 2 villages within 273 blocks inside 1601 Overworld blocks/);
+      }
+    },
+  })),
   {
     name: "max-results-limit-3",
     cfg: { target: "origin", mode: "double", startSeed: "0", count: "10000", maxResults: "3", inspect: [0] },
@@ -857,6 +876,7 @@ try {
       spawnRadius: 16, hutRadius: 128, targetBiome: "swamp", centerBiome: "swamp",
       nearbyBiome: "plains", nearbyRadius: "85", minVillages: "1", villageRadius: "904",
       structure: "pillager_outpost", minStructures: "1", structureRadius: "389",
+      clusterStructure: "village", clusterCount: "2", clusterRadius: "273", clusterSearchRadius: "1601",
       minBiomes: "2", biomeDiversityRadius: "85", maxResults: "5", maxTime: "30",
       startSeed: "-9007199254754573", count: "25",
     });
@@ -886,6 +906,10 @@ try {
     structure: document.getElementById("structure-type").value,
     minStructures: document.getElementById("min-structures").value,
     structureRadius: document.getElementById("structure-radius").value,
+    clusterStructure: document.getElementById("cluster-structure").value,
+    clusterCount: document.getElementById("cluster-count").value,
+    clusterRadius: document.getElementById("cluster-radius").value,
+    clusterSearchRadius: document.getElementById("cluster-search-radius").value,
     minBiomes: document.getElementById("min-biomes").value,
     biomeDiversityRadius: document.getElementById("biome-diversity-radius").value,
     maxResults: document.getElementById("max-results").value,
@@ -913,13 +937,17 @@ try {
     structure: "pillager_outpost",
     minStructures: "1",
     structureRadius: "389",
+    clusterStructure: "village",
+    clusterCount: "2",
+    clusterRadius: "273",
+    clusterSearchRadius: "1601",
     minBiomes: "2",
     biomeDiversityRadius: "85",
     maxResults: "5",
     maxTime: "30",
     startSeed: "-9007199254754573",
     count: "25",
-    conditionCount: "7 required conditions",
+    conditionCount: "8 required conditions",
     activeRows: 0,
     savedSessionsCount: "1",
   });
@@ -1352,6 +1380,32 @@ try {
       const pinsStateShown = structField.dataset.structureState;
       const pinsCountShown = $("coordinate-plot").querySelectorAll(".plot-structure-pin").length;
 
+      // Verify structure-cluster map ring and matched cluster pins on seed 2120
+      await window.__driveSearch({
+        target: "origin",
+        mode: "double",
+        threads: 2,
+        spawnRadius: 512,
+        hutRadius: 128,
+        clusterStructure: "village",
+        clusterCount: "2",
+        clusterRadius: "273",
+        clusterSearchRadius: "1601",
+        startSeed: "2120",
+        count: "1",
+      });
+      document.querySelector(".inspect-result").click();
+      await waitBiomeReady();
+      await waitStructuresReady();
+      for (let i = 0; i < 6; i++) {
+        $("coordinate-plot").querySelector('[data-map-action="zoom-out"]').click();
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      await waitBiomeReady();
+      await waitStructuresReady();
+      const clusterRings = $("coordinate-plot").querySelectorAll(".plot-ring--cluster").length;
+      const clusterMatchedPins = $("coordinate-plot").querySelectorAll('.plot-structure-pin.is-recipe-match[data-structure-kind="village"]').length;
+
       return {
         initialCanvas,
         highlightedCanvas,
@@ -1382,6 +1436,8 @@ try {
         pinsCountHidden,
         pinsStateShown,
         pinsCountShown,
+        clusterRings,
+        clusterMatchedPins,
       };
     })()`);
 
@@ -1413,6 +1469,8 @@ try {
     assert.equal(m.pinsCountHidden, 0);
     assert.equal(m.pinsStateShown, "ready");
     assert.equal(m.pinsCountShown, m.initialPins.length);
+    assert.equal(m.clusterRings, 1, `${targetName}: expected 1 structure cluster highlight ring`);
+    assert.equal(m.clusterMatchedPins, 2, `${targetName}: expected 2 matched village pins in seed 2120 cluster`);
     console.log(`ok interactive-biome-map-${targetName} (${m.initialCanvas.distinctColors} biomes, ${m.initialPins.length} structure pins, hash=${m.initialCanvas.hash}, zoom/pan/center/reset/highlights/pins verified)`);
   }
   assert.deepEqual(mapResults.wasm, mapResults.native, "WASM and native biome maps and structure pins must render identically");

@@ -7,8 +7,8 @@
 use crate::{
     biome::{
         BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
-        NearbyBiomeFilter, StructureCountFilter, StructureMapRequest, StructurePin,
-        VillageCountFilter,
+        NearbyBiomeFilter, StructureClusterFilter, StructureCountFilter, StructureMapRequest,
+        StructurePin, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -18,8 +18,8 @@ use crate::{
     HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 6;
-pub const REQUEST_HEADER_BYTES: usize = 96;
+pub const ABI_VERSION: u32 = 7;
+pub const REQUEST_HEADER_BYTES: usize = 112;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 28;
 pub const BIOME_RESPONSE_HEADER_BYTES: usize = 16;
@@ -43,6 +43,14 @@ const REQ_FLAGS_SUPPORTED: u8 = REQ_FLAG_HAS_NEARBY_RADIUS
     | REQ_FLAG_HAS_STRUCTURE_TYPE
     | REQ_FLAG_HAS_MIN_STRUCTURES
     | REQ_FLAG_HAS_STRUCTURE_RADIUS;
+const REQ_FLAG2_HAS_CLUSTER_STRUCTURE: u16 = 1 << 0;
+const REQ_FLAG2_HAS_CLUSTER_COUNT: u16 = 1 << 1;
+const REQ_FLAG2_HAS_CLUSTER_RADIUS: u16 = 1 << 2;
+const REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS: u16 = 1 << 3;
+const REQ_FLAGS2_SUPPORTED: u16 = REQ_FLAG2_HAS_CLUSTER_STRUCTURE
+    | REQ_FLAG2_HAS_CLUSTER_COUNT
+    | REQ_FLAG2_HAS_CLUSTER_RADIUS
+    | REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS;
 const RESP_FLAG_EXPLICIT_TARGET: u8 = 1 << 0;
 
 #[repr(u8)]
@@ -97,6 +105,12 @@ pub enum AbiErrorCode {
     InvalidStructureCountArea = 26,
     InvalidBiomeMapRequest = 27,
     InvalidStructureMapRequest = 28,
+    InvalidClusterStructure = 29,
+    InvalidClusterCount = 30,
+    InvalidClusterRadius = 31,
+    InvalidClusterSearchRadius = 32,
+    IncompleteStructureCluster = 33,
+    InvalidStructureClusterArea = 34,
 }
 
 impl AbiErrorCode {
@@ -130,6 +144,12 @@ impl AbiErrorCode {
             26 => Some(Self::InvalidStructureCountArea),
             27 => Some(Self::InvalidBiomeMapRequest),
             28 => Some(Self::InvalidStructureMapRequest),
+            29 => Some(Self::InvalidClusterStructure),
+            30 => Some(Self::InvalidClusterCount),
+            31 => Some(Self::InvalidClusterRadius),
+            32 => Some(Self::InvalidClusterSearchRadius),
+            33 => Some(Self::IncompleteStructureCluster),
+            34 => Some(Self::InvalidStructureClusterArea),
             _ => None,
         }
     }
@@ -157,6 +177,10 @@ pub struct ScanRequest {
     pub structure_type: Option<u32>,
     pub min_structures: Option<u32>,
     pub structure_radius: Option<u32>,
+    pub cluster_structure: Option<u32>,
+    pub cluster_count: Option<u32>,
+    pub cluster_radius: Option<u32>,
+    pub cluster_search_radius: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -311,6 +335,35 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
         }
         None => 0_u32,
     };
+    let mut flags2 = 0_u16;
+    let cluster_structure = match req.cluster_structure {
+        Some(kind) => {
+            flags2 |= REQ_FLAG2_HAS_CLUSTER_STRUCTURE;
+            kind
+        }
+        None => 0_u32,
+    };
+    let cluster_count = match req.cluster_count {
+        Some(count) => {
+            flags2 |= REQ_FLAG2_HAS_CLUSTER_COUNT;
+            count
+        }
+        None => 0_u32,
+    };
+    let cluster_radius = match req.cluster_radius {
+        Some(radius) => {
+            flags2 |= REQ_FLAG2_HAS_CLUSTER_RADIUS;
+            radius
+        }
+        None => 0_u32,
+    };
+    let cluster_search_radius = match req.cluster_search_radius {
+        Some(radius) => {
+            flags2 |= REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS;
+            radius
+        }
+        None => 0_u32,
+    };
 
     let mut out = Vec::with_capacity(
         REQUEST_HEADER_BYTES + target_biome.len() + center_biome.len() + nearby_biome.len(),
@@ -330,7 +383,7 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     out.extend_from_slice(&target_len.to_le_bytes());
     out.extend_from_slice(&center_len.to_le_bytes());
     out.extend_from_slice(&nearby_len.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&flags2.to_le_bytes());
     out.extend_from_slice(&min_villages.to_le_bytes());
     out.extend_from_slice(&village_radius.to_le_bytes());
     out.extend_from_slice(&min_biomes.to_le_bytes());
@@ -338,6 +391,10 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     out.extend_from_slice(&structure_type.to_le_bytes());
     out.extend_from_slice(&min_structures.to_le_bytes());
     out.extend_from_slice(&structure_radius.to_le_bytes());
+    out.extend_from_slice(&cluster_structure.to_le_bytes());
+    out.extend_from_slice(&cluster_count.to_le_bytes());
+    out.extend_from_slice(&cluster_radius.to_le_bytes());
+    out.extend_from_slice(&cluster_search_radius.to_le_bytes());
     out.extend_from_slice(target_biome);
     out.extend_from_slice(center_biome);
     out.extend_from_slice(nearby_biome);
@@ -459,7 +516,7 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     if raw.len() < REQUEST_HEADER_BYTES {
         return Err((
             AbiErrorCode::MalformedRequest,
-            "request buffer is shorter than the 96-byte header",
+            "request buffer is shorter than the 112-byte header",
         ));
     }
     if read_u32(raw, 0) != ABI_VERSION {
@@ -518,13 +575,17 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     let target_biome_len = read_u16(raw, 60) as usize;
     let center_biome_len = read_u16(raw, 62) as usize;
     let nearby_biome_len = read_u16(raw, 64) as usize;
-    let reserved2 = read_u16(raw, 66);
-    if reserved2 != 0 {
+    let flags2 = read_u16(raw, 66);
+    if (flags2 & !REQ_FLAGS2_SUPPORTED) != 0 {
         return Err((
             AbiErrorCode::MalformedRequest,
-            "request reserved header field must be zero",
+            "request extended flags contain unsupported bits",
         ));
     }
+    let has_cluster_structure = (flags2 & REQ_FLAG2_HAS_CLUSTER_STRUCTURE) != 0;
+    let has_cluster_count = (flags2 & REQ_FLAG2_HAS_CLUSTER_COUNT) != 0;
+    let has_cluster_radius = (flags2 & REQ_FLAG2_HAS_CLUSTER_RADIUS) != 0;
+    let has_cluster_search_radius = (flags2 & REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS) != 0;
     let min_villages = read_u32(raw, 68);
     let village_radius = read_u32(raw, 72);
     let min_biomes = read_u32(raw, 76);
@@ -532,6 +593,10 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     let structure_type_raw = read_u32(raw, 84);
     let min_structures = read_u32(raw, 88);
     let structure_radius = read_u32(raw, 92);
+    let cluster_structure_raw = read_u32(raw, 96);
+    let cluster_count_raw = read_u32(raw, 100);
+    let cluster_radius_raw = read_u32(raw, 104);
+    let cluster_search_radius_raw = read_u32(raw, 108);
 
     let expected_len =
         REQUEST_HEADER_BYTES + target_biome_len + center_biome_len + nearby_biome_len;
@@ -787,6 +852,78 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         }
     };
 
+    let structure_cluster = match (
+        has_cluster_structure,
+        has_cluster_count,
+        has_cluster_radius,
+        has_cluster_search_radius,
+    ) {
+        (false, false, false, false) => {
+            if cluster_structure_raw != 0
+                || cluster_count_raw != 0
+                || cluster_radius_raw != 0
+                || cluster_search_radius_raw != 0
+            {
+                return Err((
+                    AbiErrorCode::MalformedRequest,
+                    "structure cluster fields must be zero when unset",
+                ));
+            }
+            None
+        }
+        (true, true, true, true) => {
+            let structure = OverworldStructure::from_abi_code(cluster_structure_raw).ok_or((
+                AbiErrorCode::InvalidClusterStructure,
+                "cluster structure must be village (0), igloo (1), or pillager_outpost (2)",
+            ))?;
+            let min_count = u16::try_from(cluster_count_raw)
+                .ok()
+                .filter(|v| {
+                    (StructureClusterFilter::MIN_COUNT..=StructureClusterFilter::MAX_COUNT)
+                        .contains(v)
+                })
+                .ok_or((
+                    AbiErrorCode::InvalidClusterCount,
+                    "cluster count must be a whole number from 2 to 32",
+                ))?;
+            let cluster_radius = u16::try_from(cluster_radius_raw)
+                .ok()
+                .filter(|v| (1..=StructureClusterFilter::MAX_RADIUS).contains(v))
+                .ok_or((
+                    AbiErrorCode::InvalidClusterRadius,
+                    "cluster radius must be a whole number from 1 to 4096",
+                ))?;
+            let search_radius = u16::try_from(cluster_search_radius_raw)
+                .ok()
+                .filter(|v| (1..=StructureClusterFilter::MAX_RADIUS).contains(v))
+                .ok_or((
+                    AbiErrorCode::InvalidClusterSearchRadius,
+                    "cluster search radius must be a whole number from 1 to 4096",
+                ))?;
+            let filter = StructureClusterFilter::new(
+                structure,
+                min_count,
+                cluster_radius,
+                search_radius,
+            )
+            .expect("validated structure cluster bounds");
+            if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
+            {
+                return Err((
+                    AbiErrorCode::InvalidStructureClusterArea,
+                    "structure cluster search area is out of bounds",
+                ));
+            }
+            Some(filter)
+        }
+        _ => {
+            return Err((
+                AbiErrorCode::IncompleteStructureCluster,
+                "cluster structure, cluster count, cluster radius, and cluster search radius must be provided together",
+            ));
+        }
+    };
+
     let recipe = match target_kind {
         AbiTargetKind::EstimatedSpawn => JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
             target_radius,
@@ -817,6 +954,7 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
             nearby_biome,
             village_count,
             structure_count,
+            structure_cluster,
             biome_diversity,
         },
         fixed_target,

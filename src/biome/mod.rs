@@ -391,6 +391,188 @@ impl StructureCountFilter {
     }
 }
 
+/// Requires at least `min_count` confirmed starts of a verified Overworld
+/// structure whose chunk centers lie inside the inclusive `search_radius`
+/// horizontal circle around the evaluated target AND all lie inside some closed
+/// horizontal circle of radius `cluster_radius`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureClusterFilter {
+    structure: OverworldStructure,
+    min_count: u16,
+    cluster_radius: u16,
+    search_radius: u16,
+}
+
+impl StructureClusterFilter {
+    pub const MIN_COUNT: u16 = 2;
+    pub const MAX_COUNT: u16 = 32;
+    pub const MAX_RADIUS: u16 = StructureCountFilter::MAX_RADIUS;
+
+    pub fn new(
+        structure: OverworldStructure,
+        min_count: u16,
+        cluster_radius: u16,
+        search_radius: u16,
+    ) -> Option<Self> {
+        ((Self::MIN_COUNT..=Self::MAX_COUNT).contains(&min_count)
+            && (1..=Self::MAX_RADIUS).contains(&cluster_radius)
+            && (1..=Self::MAX_RADIUS).contains(&search_radius))
+        .then_some(Self {
+            structure,
+            min_count,
+            cluster_radius,
+            search_radius,
+        })
+    }
+
+    pub fn structure(self) -> OverworldStructure {
+        self.structure
+    }
+
+    pub fn min_count(self) -> u16 {
+        self.min_count
+    }
+
+    pub fn cluster_radius(self) -> u16 {
+        self.cluster_radius
+    }
+
+    pub fn search_radius(self) -> u16 {
+        self.search_radius
+    }
+
+    pub fn supports_target(self, (x, z): (f64, f64)) -> bool {
+        let radius = f64::from(self.search_radius);
+        StructureCountFilter::region_bounds(self.structure, x, radius).is_some()
+            && StructureCountFilter::region_bounds(self.structure, z, radius).is_some()
+    }
+
+    fn collect_candidate_centers(self, seed: i64, target: (f64, f64), out: &mut Vec<(i32, i32)>) {
+        out.clear();
+        let radius = f64::from(self.search_radius);
+        let radius_sq = radius * radius;
+        let rx_range = StructureCountFilter::region_bounds(self.structure, target.0, radius)
+            .expect("validated structure cluster X area");
+        let rz_range = StructureCountFilter::region_bounds(self.structure, target.1, radius)
+            .expect("validated structure cluster Z area");
+        let config = self.structure.config();
+        for rx in rx_range {
+            for rz in rz_range.clone() {
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, config);
+                let (bx, bz) = chunk_to_block_center(cx, cz);
+                let dx = bx - target.0;
+                let dz = bz - target.1;
+                if dx * dx + dz * dz <= radius_sq {
+                    out.push((cx * 16 + 8, cz * 16 + 8));
+                }
+            }
+        }
+    }
+
+    /// Cheap lower-48-bit geometry gate: rejects seeds that cannot form a
+    /// geometric cluster of `min_count` candidates within `cluster_radius`.
+    pub(crate) fn has_candidate_cluster(self, seed: i64, target: (f64, f64)) -> bool {
+        if !self.supports_target(target) {
+            return false;
+        }
+        let mut candidates = Vec::new();
+        self.collect_candidate_centers(seed, target, &mut candidates);
+        has_cluster_of_points(&candidates, usize::from(self.min_count), self.cluster_radius)
+    }
+}
+
+/// Returns true iff `points` contains at least `min_count` points enclosed by
+/// some closed horizontal circle of radius `cluster_radius`.
+pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_radius: u16) -> bool {
+    if min_count < 2 || points.len() < min_count {
+        return false;
+    }
+    let max_diam = 2_i64 * i64::from(cluster_radius);
+    let max_diam_sq = max_diam * max_diam;
+
+    if min_count == 2 {
+        for i in 0..points.len() {
+            let (xi, zi) = points[i];
+            for &(xj, zj) in &points[(i + 1)..] {
+                let dx = i64::from(xj) - i64::from(xi);
+                let dz = i64::from(zj) - i64::from(zi);
+                if dx * dx + dz * dz <= max_diam_sq {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    let r = f64::from(cluster_radius);
+    let r_sq = r * r;
+    // Allow tiny IEEE-754 sqrt rounding on exact cocircular points (~1e-9 blocks at r=4096).
+    let r_sq_tol = r_sq * (1.0 + 1e-12);
+
+    // Every enclosing circle of radius r covering >= 2 distinct points can be slid
+    // and pivoted so two points lie on its boundary; check all such boundary circles
+    // in local coordinates relative to points[i] for translation invariance.
+    for i in 0..points.len() {
+        let (xi, zi) = points[i];
+        let mut coincident = 1usize;
+        for j in (i + 1)..points.len() {
+            let (xj, zj) = points[j];
+            let dx_i = i64::from(xj) - i64::from(xi);
+            let dz_i = i64::from(zj) - i64::from(zi);
+            let d2_i = dx_i * dx_i + dz_i * dz_i;
+            if d2_i == 0 {
+                coincident += 1;
+                if coincident >= min_count {
+                    return true;
+                }
+                continue;
+            }
+            if d2_i > max_diam_sq {
+                continue;
+            }
+            let dx = dx_i as f64;
+            let dz = dz_i as f64;
+            let d2 = d2_i as f64;
+            let mx = 0.5 * dx;
+            let mz = 0.5 * dz;
+            let h2 = (r_sq - 0.25 * d2).max(0.0);
+            let scale = (h2 / d2).sqrt();
+
+            let centers = if h2 > 0.0 {
+                [
+                    Some((mx - dz * scale, mz + dx * scale)),
+                    Some((mx + dz * scale, mz - dx * scale)),
+                ]
+            } else {
+                [Some((mx, mz)), None]
+            };
+
+            for (cx, cz) in centers.into_iter().flatten() {
+                let mut count = 2usize;
+                for (k, &(xk, zk)) in points.iter().enumerate() {
+                    if k == i || k == j {
+                        continue;
+                    }
+                    let px_i = i64::from(xk) - i64::from(xi);
+                    let pz_i = i64::from(zk) - i64::from(zi);
+                    if px_i * px_i + pz_i * pz_i > max_diam_sq {
+                        continue;
+                    }
+                    let ddx = (px_i as f64) - cx;
+                    let ddz = (pz_i as f64) - cz;
+                    if ddx * ddx + ddz * ddz <= r_sq_tol {
+                        count += 1;
+                        if count >= min_count {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Requires at least `min_count` biome-confirmed Overworld villages whose chunk
 /// centers lie inside the inclusive horizontal circle around the evaluated target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,6 +773,7 @@ pub struct BiomeOracle {
     handle: *mut c_void,
     nearby_cache: Vec<c_int>,
     structure_candidates: Vec<(i32, i32)>,
+    cluster_candidates: Vec<(i32, i32)>,
 }
 
 impl BiomeOracle {
@@ -612,6 +795,7 @@ impl BiomeOracle {
             handle,
             nearby_cache: Vec::new(),
             structure_candidates: Vec::new(),
+            cluster_candidates: Vec::new(),
         }
     }
 
@@ -770,6 +954,67 @@ impl BiomeOracle {
         filter: VillageCountFilter,
     ) -> bool {
         self.matches_structure_count(seed, target, filter.as_structure_filter())
+    }
+
+    /// Checks whether the already-seeded generator has a confirmed cluster of at least
+    /// `filter.min_count()` starts of `filter.structure()` within `filter.search_radius()`
+    /// of `target` that all fit inside a horizontal circle of radius `filter.cluster_radius()`.
+    pub(crate) fn matches_structure_cluster(
+        &mut self,
+        seed: i64,
+        target: (f64, f64),
+        filter: StructureClusterFilter,
+    ) -> bool {
+        filter.collect_candidate_centers(seed, target, &mut self.structure_candidates);
+        let min_needed = usize::from(filter.min_count);
+        if self.structure_candidates.len() < min_needed {
+            return false;
+        }
+        let max_diam = 2_i64 * i64::from(filter.cluster_radius);
+        let max_diam_sq = max_diam * max_diam;
+
+        // Only candidates with at least (min_needed - 1) neighbors within 2*cluster_radius
+        // can belong to a cluster; skip Cubiomes viability checks on isolated structures.
+        self.cluster_candidates.clear();
+        for &(xi, zi) in &self.structure_candidates {
+            let mut neighbors = 0usize;
+            for &(xj, zj) in &self.structure_candidates {
+                let dx = i64::from(xj) - i64::from(xi);
+                let dz = i64::from(zj) - i64::from(zi);
+                if dx * dx + dz * dz <= max_diam_sq {
+                    neighbors += 1;
+                    if neighbors >= min_needed {
+                        self.cluster_candidates.push((xi, zi));
+                        break;
+                    }
+                }
+            }
+        }
+        let total = self.cluster_candidates.len();
+        if total < min_needed {
+            return false;
+        }
+        let kind = filter.structure.abi_code() as c_int;
+        let mut confirmed = 0usize;
+        for index in 0..total {
+            let (center_x, center_z) = self.cluster_candidates[index];
+            let viable = unsafe {
+                oracle_is_structure_viable(self.handle, kind, center_x - 8, center_z - 8)
+            };
+            if viable != 0 {
+                self.cluster_candidates[confirmed] = (center_x, center_z);
+                confirmed += 1;
+            }
+            let remaining = total - index - 1;
+            if confirmed + remaining < min_needed {
+                return false;
+            }
+        }
+        has_cluster_of_points(
+            &self.cluster_candidates[..confirmed],
+            min_needed,
+            filter.cluster_radius,
+        )
     }
 
     /// Generates an Overworld biome ID grid at Y=64 in row-major (`dz * width + dx`) order.
@@ -1370,6 +1615,103 @@ mod tests {
                 })
                 .count();
             assert!(villages_near_target >= 1);
+        }
+    }
+
+    #[test]
+    fn structure_cluster_geometry_handles_pairs_triples_and_large_coords() {
+        // Pair exact boundary: distance 200 fits in radius 100, fails radius 99.
+        assert!(!has_cluster_of_points(&[(0, 0), (200, 0)], 2, 99));
+        assert!(has_cluster_of_points(&[(0, 0), (200, 0)], 2, 100));
+
+        // 3-4-5 right triangle: hypotenuse 100 -> circumradius 50.
+        let tri = [(0, 0), (60, 0), (0, 80)];
+        assert!(!has_cluster_of_points(&tri, 3, 49));
+        assert!(has_cluster_of_points(&tri, 3, 50));
+
+        // Equilateral-ish acute triangle: (0,0), (100,0), (50,86) -> circumradius ~57.82.
+        let acute = [(0, 0), (100, 0), (50, 86)];
+        assert!(!has_cluster_of_points(&acute, 3, 57));
+        assert!(has_cluster_of_points(&acute, 3, 58));
+
+        // Square of side 200 -> enclosing radius = 100 * sqrt(2) = 141.421.
+        let square = [(0, 0), (200, 0), (0, 200), (200, 200)];
+        assert!(!has_cluster_of_points(&square, 4, 141));
+        assert!(has_cluster_of_points(&square, 4, 142));
+
+        // Translation invariance near large coordinates.
+        let shifted = [
+            (20_000_000, -15_000_000),
+            (20_000_060, -15_000_000),
+            (20_000_000, -14_999_920),
+        ];
+        assert!(!has_cluster_of_points(&shifted, 3, 49));
+        assert!(has_cluster_of_points(&shifted, 3, 50));
+
+        // Filter validation bounds and i32 safety.
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 1, 256, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 33, 256, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 0, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 4097, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 256, 0).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 256, 4097).is_none());
+        let outpost =
+            StructureClusterFilter::new(OverworldStructure::PillagerOutpost, 2, 256, 1).unwrap();
+        assert!(!outpost.supports_target((f64::from(i32::MAX) - 512.0, 0.0)));
+    }
+
+    #[test]
+    fn structure_cluster_matches_verified_boundaries_for_both_java_profiles() {
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+
+            // Seed 2120 closest confirmed villages inside r=2000: (-1496, 568) and (-952, 552)
+            // -> half-distance 272.12, outer distance 1600.20.
+            oracle.apply_seed(2120);
+            assert!(!oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Village, 2, 272, 1601).unwrap()
+            ));
+            assert!(!oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Village, 2, 273, 1600).unwrap()
+            ));
+            assert!(oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Village, 2, 273, 1601).unwrap()
+            ));
+
+            // Seed 2120 closest confirmed outposts inside r=1500: (-1224, 744) and (-808, 1256)
+            // -> half-distance 329.85.
+            assert!(!oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::PillagerOutpost, 2, 329, 1500)
+                    .unwrap()
+            ));
+            assert!(oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::PillagerOutpost, 2, 330, 1500)
+                    .unwrap()
+            ));
+
+            // Seed 71 closest confirmed igloos inside r=1500: (216, -136) and (232, 104)
+            // -> half-distance 120.27.
+            oracle.apply_seed(71);
+            assert!(!oracle.matches_structure_cluster(
+                71,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Igloo, 2, 120, 1500).unwrap()
+            ));
+            assert!(oracle.matches_structure_cluster(
+                71,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Igloo, 2, 121, 1500).unwrap()
+            ));
         }
     }
 }

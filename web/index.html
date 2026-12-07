@@ -75,13 +75,20 @@
               <label class="field"><span>Structure radius (Overworld blocks)</span><input id="structure-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1500" aria-describedby="structure-count-hint" /></label>
             </div>
             <p class="condition-hint" id="structure-count-hint">Select a structure and fill in both numbers to require 1–256 verified Overworld structures within 1–4096 blocks of the target.</p>
+            <div class="nearby-biome-fields structure-cluster-fields">
+              <label class="field"><span>Structure cluster <small>Optional</small></span><select id="cluster-structure" aria-describedby="structure-cluster-hint"><option value="">None</option><option value="village">Village</option><option value="igloo">Igloo</option><option value="pillager_outpost">Pillager Outpost</option></select></label>
+              <label class="field"><span>Cluster count</span><input id="cluster-count" type="number" min="2" max="32" step="1" inputmode="numeric" placeholder="2" aria-describedby="structure-cluster-hint" /></label>
+              <label class="field"><span>Cluster radius</span><input id="cluster-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="320" aria-describedby="structure-cluster-hint" /></label>
+              <label class="field"><span>Search radius</span><input id="cluster-search-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1500" aria-describedby="structure-cluster-hint" /></label>
+            </div>
+            <p class="condition-hint" id="structure-cluster-hint">Select a structure and fill in all three numbers to require 2–32 confirmed starts within 1–4096 blocks of the target that fit inside a 1–4096 block cluster radius.</p>
             <div class="nearby-biome-fields">
               <label class="field"><span>Min distinct biomes <small>Optional</small></span><input id="min-biomes" type="number" min="2" max="32" step="1" inputmode="numeric" placeholder="3" aria-describedby="biome-diversity-hint" /></label>
               <label class="field"><span>Diversity radius (Overworld blocks)</span><input id="biome-diversity-radius" type="number" min="1" max="128" step="1" inputmode="numeric" placeholder="64" aria-describedby="biome-diversity-hint" /></label>
             </div>
             <p class="condition-hint" id="biome-diversity-hint">Fill in both fields to require 2–32 distinct Overworld biomes within 1–128 blocks of the target at Y=64.</p>
           </div>
-          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Feature Cluster" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature Cluster</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
+          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
         </div>
         <div class="finder-footer">
           <button type="button" class="button secondary" id="reset-search">↶ Clear</button>
