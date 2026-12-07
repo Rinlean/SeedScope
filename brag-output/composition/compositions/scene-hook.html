@@ -1,0 +1,190 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: #0d1411;
+      font-family: "Inter", sans-serif;
+      color: #f3f4e9;
+    }
+    .hook-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 62% 48%;
+    }
+    .hook-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(96deg, rgba(13, 20, 17, 0.96) 0%, rgba(15, 23, 19, 0.90) 44%, rgba(17, 25, 22, 0.45) 68%, rgba(17, 25, 22, 0.14) 100%),
+        linear-gradient(180deg, rgba(13, 20, 17, 0.48) 0%, transparent 25%, transparent 78%, rgba(13, 20, 17, 0.85) 100%);
+    }
+    .hook-glow {
+      position: absolute;
+      left: -120px;
+      top: -120px;
+      width: 900px;
+      height: 900px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(184, 216, 109, 0.16) 0%, transparent 65%);
+      pointer-events: none;
+    }
+    .hook-safe {
+      position: absolute;
+      inset: 108px 160px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      z-index: 2;
+    }
+    .hook-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .hook-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .hook-mark {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      background: #b8d86d;
+      color: #162118;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 32px;
+      font-weight: 900;
+    }
+    .hook-wordmark {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: #f3f4e9;
+    }
+    .hook-wordmark span {
+      color: #b2c4b9;
+      font-weight: 500;
+    }
+    .hook-badge {
+      padding: 12px 22px;
+      border-radius: 999px;
+      border: 1px solid #3c5448;
+      background: #141f1a;
+      color: #f3f4e9;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+    }
+    .hook-center {
+      max-width: 940px;
+    }
+    .hook-eyebrow {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #b8d86d;
+      margin-bottom: 24px;
+    }
+    .hook-title {
+      font-size: 96px;
+      line-height: 1.03;
+      letter-spacing: -0.045em;
+      font-weight: 900;
+      color: #f3f4e9;
+      margin-bottom: 28px;
+    }
+    .hook-title em {
+      font-style: normal;
+      color: #b8d86d;
+    }
+    .hook-sub {
+      font-size: 30px;
+      line-height: 1.45;
+      color: #d1ddd5;
+      max-width: 780px;
+      font-weight: 400;
+    }
+    .hook-footer {
+      display: flex;
+      gap: 16px;
+    }
+    .hook-pill {
+      padding: 13px 22px;
+      border-radius: 10px;
+      border: 1px solid #354b40;
+      background: #16211c;
+      color: #f3f4e9;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .hook-pill em {
+      font-style: normal;
+      color: #b8d86d;
+      margin-right: 10px;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-hook" data-width="1920" data-height="1080">
+    <img id="hook-bg-img" class="hook-bg" src="assets/hero-bg.jpg" alt="" data-layout-ignore />
+    <div class="hook-scrim" data-layout-ignore></div>
+    <div id="hook-glow" class="hook-glow" data-layout-ignore></div>
+
+    <div class="hook-safe">
+      <div id="hook-top" class="hook-top">
+        <div class="hook-brand">
+          <div class="hook-mark">✦</div>
+          <div class="hook-wordmark">Seed<span>Scope</span></div>
+        </div>
+        <div class="hook-badge">JAVA 1.21.1 · 1.21.4 · LOCAL-FIRST</div>
+      </div>
+
+      <div class="hook-center">
+        <div id="hook-eyebrow" class="hook-eyebrow">MINECRAFT SEED FINDER</div>
+        <h1 id="hook-title" class="hook-title">Build a <em>seed search.</em></h1>
+        <p id="hook-sub" class="hook-sub">
+          Biome-confirmed double or quad witch-hut clusters near any target.
+        </p>
+      </div>
+
+      <div id="hook-footer" class="hook-footer">
+        <div class="hook-pill"><em>◆</em>Rust + Rayon</div>
+        <div class="hook-pill"><em>◉</em>Cubiomes Verified</div>
+        <div class="hook-pill"><em>✦</em>Web UI · CLI · WASM</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Subtle background drift + beat-cadence glow breathing (109.96 BPM -> 0.5456s)
+    tl.fromTo("#hook-bg-img", { scale: 1.04 }, { scale: 1.0, duration: 3.4, ease: "power2.out" }, 0);
+    tl.fromTo("#hook-glow", { opacity: 0.65 }, { opacity: 1.0, duration: 0.55, yoyo: true, repeat: 5, ease: "sine.inOut" }, 0);
+
+    // Crisp entrance (0 -> 0.85s), holds settled 0.85s -> 3.15s (>2.3s read time), clean blur exit
+    tl.fromTo("#hook-top", { opacity: 0, y: -14 }, { opacity: 1, y: 0, duration: 0.35, ease: "power4.out" }, 0.08);
+    tl.fromTo("#hook-eyebrow", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.30, ease: "power4.out" }, 0.22);
+    tl.fromTo("#hook-title", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.32, ease: "power4.out" }, 0.34);
+    tl.fromTo("#hook-sub", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.36, ease: "power3.out" }, 0.52);
+    tl.fromTo("#hook-footer", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.36, ease: "power3.out" }, 0.70);
+
+    // Clean exit before handoff
+    tl.to(["#hook-top", "#hook-eyebrow", "#hook-title", "#hook-sub", "#hook-footer"], {
+      opacity: 0,
+      filter: "blur(6px)",
+      duration: 0.25,
+      ease: "power3.in",
+    }, 3.20);
+
+    window.__timelines["scene-hook"] = tl;
+  </script>
+</template>

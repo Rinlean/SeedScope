@@ -1,0 +1,344 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: #111916;
+      font-family: "Inter", sans-serif;
+      color: #f3f4e9;
+    }
+    .scan-glow {
+      position: absolute;
+      right: -120px;
+      top: -160px;
+      width: 960px;
+      height: 960px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(184, 216, 109, 0.14) 0%, transparent 65%);
+      pointer-events: none;
+    }
+    .scan-safe {
+      position: absolute;
+      inset: 96px 150px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+      z-index: 2;
+    }
+    .scan-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+    }
+    .scan-eyebrow {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #b8d86d;
+      margin-bottom: 10px;
+    }
+    .scan-h2 {
+      font-size: 54px;
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      color: #f3f4e9;
+    }
+    .scan-h2 em {
+      font-style: normal;
+      color: #b8d86d;
+    }
+    .scan-status {
+      padding: 10px 20px;
+      border-radius: 999px;
+      border: 1px solid #354b40;
+      background: #19231f;
+      color: #d1ddd5;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .scan-card {
+      position: relative;
+      border-radius: 18px;
+      border: 1px solid #30433a;
+      background: #19231f;
+      padding: 36px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+    }
+    .scan-row {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .scan-field {
+      padding: 14px 20px;
+      border-radius: 10px;
+      border: 1px solid #354b40;
+      background: #202d27;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 220px;
+    }
+    .scan-field-label {
+      font-size: 14px;
+      color: #b2c4b9;
+      font-weight: 600;
+    }
+    .scan-field-val {
+      font-size: 22px;
+      font-weight: 700;
+      color: #f3f4e9;
+    }
+    .scan-condition {
+      padding: 18px 24px;
+      border-radius: 12px;
+      border: 1px solid #3a5146;
+      background: #141e1a;
+      font-size: 22px;
+      color: #d1ddd5;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .scan-chip {
+      padding: 6px 14px;
+      border-radius: 7px;
+      border: 1px solid #567343;
+      background: #223121;
+      color: #f3f4e9;
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 700;
+    }
+    .scan-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .scan-progress-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .scan-progress-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 18px;
+      color: #d1ddd5;
+    }
+    .scan-track {
+      height: 14px;
+      border-radius: 999px;
+      background: #26382f;
+      overflow: hidden;
+    }
+    .scan-bar {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: #b8d86d;
+      transform-origin: left center;
+    }
+    .scan-btn {
+      padding: 18px 42px;
+      border-radius: 11px;
+      background: #b8d86d;
+      color: #152014;
+      font-size: 22px;
+      font-weight: 800;
+      border: 0;
+      flex: none;
+    }
+    .scan-match {
+      border-radius: 16px;
+      border: 2px solid #84ab57;
+      background: #17241d;
+      padding: 26px 34px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .scan-match-left {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .scan-match-tag {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #b8d86d;
+    }
+    .scan-match-seed {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 36px;
+      font-weight: 800;
+      color: #f3f4e9;
+    }
+    .scan-match-meta {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 20px;
+      color: #d1ddd5;
+    }
+    .scan-match-badge {
+      padding: 12px 22px;
+      border-radius: 10px;
+      border: 1px solid #84ab57;
+      background: #223325;
+      color: #b8d86d;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .scan-cursor {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 34px;
+      height: 34px;
+      z-index: 10;
+      pointer-events: none;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-scan" data-width="1920" data-height="1080">
+    <div id="scan-glow" class="scan-glow" data-layout-ignore></div>
+
+    <div class="scan-safe">
+      <div id="scan-header" class="scan-header">
+        <div>
+          <div class="scan-eyebrow">01 · PARALLEL RECIPE ENGINE</div>
+          <h2 class="scan-h2">Configure once. <em>Scan at native speed.</em></h2>
+        </div>
+        <div class="scan-status">127.0.0.1:7878/app/</div>
+      </div>
+
+      <div id="scan-card" class="scan-card">
+        <div class="scan-row">
+          <div class="scan-field">
+            <span class="scan-field-label">Version</span>
+            <span class="scan-field-val">Java 1.21.4</span>
+          </div>
+          <div class="scan-field">
+            <span class="scan-field-label">Target</span>
+            <span class="scan-field-val">Origin (0, 0)</span>
+          </div>
+          <div class="scan-field">
+            <span class="scan-field-label">Threads</span>
+            <span class="scan-field-val">8 Rayon workers</span>
+          </div>
+          <div class="scan-field">
+            <span class="scan-field-label">Oracle</span>
+            <span class="scan-field-val">Cubiomes C</span>
+          </div>
+        </div>
+
+        <div class="scan-condition">
+          <span>Within</span>
+          <span class="scan-chip">512</span>
+          <span>blocks of Origin:</span>
+          <span class="scan-chip">Witch Hut ×4</span>
+          <span>inside flat radius</span>
+          <span class="scan-chip">256</span>
+          <span>blocks</span>
+        </div>
+
+        <div class="scan-actions">
+          <div class="scan-progress-wrap">
+            <div class="scan-progress-meta">
+              <span id="scan-progress-label">Ready to scan</span>
+              <span id="scan-rate-label">Rust + Rayon + Cubiomes</span>
+            </div>
+            <div class="scan-track">
+              <div id="scan-bar" class="scan-bar"></div>
+            </div>
+          </div>
+          <div id="scan-btn" class="scan-btn">⌕ Search</div>
+        </div>
+
+        <svg id="scan-cursor" class="scan-cursor" viewBox="0 0 32 32" fill="none" data-layout-ignore>
+          <path d="M5 3L25 14L15.5 17L12 27L5 3Z" fill="#f3f4e9" stroke="#111916" stroke-width="2.5" stroke-linejoin="round" />
+        </svg>
+      </div>
+
+      <div id="scan-match" class="scan-match">
+        <div class="scan-match-left">
+          <span class="scan-match-tag">CONFIRMED QUAD WITCH-HUT MATCH</span>
+          <span class="scan-match-seed">Seed 54382</span>
+          <span class="scan-match-meta">AFK (-68, 380) · (-184, 168) · (-184, 584) · (72, 168) · (24, 600)</span>
+        </div>
+        <div class="scan-match-badge">4/4 SWAMP CONFIRMED</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const progressLabel = document.getElementById("scan-progress-label");
+    const rateLabel = document.getElementById("scan-rate-label");
+
+    // Ambient beat-cadence glow breathing
+    tl.fromTo("#scan-glow", { opacity: 0.65 }, { opacity: 1.0, duration: 0.55, yoyo: true, repeat: 8, ease: "sine.inOut" }, 0);
+
+    // Header + Recipe card enter cleanly
+    tl.fromTo("#scan-header", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.35, ease: "power4.out" }, 0.05);
+    tl.fromTo("#scan-card", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.42, ease: "power4.out" }, 0.16);
+    tl.set("#scan-bar", { scaleX: 0 }, 0);
+    tl.set("#scan-match", { opacity: 0, y: 20 }, 0);
+
+    // Simulated cursor moves to Search button and clicks at t=1.05s (global 4.55s)
+    tl.fromTo("#scan-cursor", { opacity: 0, x: 1120, y: 310 }, { opacity: 1, x: 1410, y: 266, duration: 0.65, ease: "power3.out" }, 0.35);
+    tl.to("#scan-btn", { scale: 0.94, duration: 0.09, ease: "power2.in" }, 1.02);
+    tl.to("#scan-btn", { scale: 1.0, duration: 0.14, ease: "power3.out" }, 1.11);
+    tl.to("#scan-cursor", { opacity: 0, duration: 0.25, ease: "power2.out" }, 1.35);
+
+    // Deterministic progress sweep 1.15s -> 3.00s
+    const counter = { pct: 0 };
+    tl.fromTo("#scan-bar", { scaleX: 0 }, { scaleX: 1, duration: 1.85, ease: "power2.inOut" }, 1.15);
+    tl.to(counter, {
+      pct: 100,
+      duration: 1.85,
+      ease: "power2.inOut",
+      onUpdate() {
+        const p = Math.round(counter.pct);
+        if (p <= 0) {
+          progressLabel.textContent = "Ready to scan";
+          rateLabel.textContent = "Rust + Rayon + Cubiomes";
+        } else if (p < 100) {
+          progressLabel.textContent = "Scanning seeds... " + p + "%";
+          rateLabel.textContent = "1,428,571 seeds/sec";
+        } else {
+          progressLabel.textContent = "Search complete · 100.0%";
+          rateLabel.textContent = "1 confirmed match found";
+        }
+      },
+    }, 1.15);
+
+    // Beat-locked match confirmation at local 3.06s (global 6.56s) -> holds settled 3.35s -> 5.05s
+    // beat-locked: 6.56s
+    tl.fromTo("#scan-match", { opacity: 0, y: 22, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.34, ease: "power4.out" }, 3.06);
+
+    // Clean exit
+    tl.to(["#scan-header", "#scan-card", "#scan-match"], {
+      opacity: 0,
+      filter: "blur(6px)",
+      duration: 0.24,
+      ease: "power3.in",
+    }, 5.02);
+
+    window.__timelines["scene-scan"] = tl;
+  </script>
+</template>

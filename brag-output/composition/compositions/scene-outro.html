@@ -1,0 +1,150 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: #0d1411;
+      font-family: "Inter", sans-serif;
+      color: #f3f4e9;
+    }
+    .outro-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 50% 50%;
+      opacity: 0.22;
+    }
+    .outro-scrim {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 50% 42%, rgba(184, 216, 109, 0.14) 0%, rgba(13, 20, 17, 0.94) 68%);
+    }
+    .outro-safe {
+      position: absolute;
+      inset: 110px 180px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 34px;
+      text-align: center;
+      z-index: 2;
+    }
+    .outro-pills {
+      display: flex;
+      gap: 18px;
+      justify-content: center;
+    }
+    .outro-pill {
+      padding: 14px 24px;
+      border-radius: 12px;
+      border: 1px solid #354b40;
+      background: #16211c;
+      font-size: 20px;
+      font-weight: 700;
+      color: #f3f4e9;
+    }
+    .outro-pill span {
+      color: #b8d86d;
+      margin-right: 10px;
+    }
+    .outro-lockup {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .outro-mark {
+      width: 82px;
+      height: 82px;
+      border-radius: 20px;
+      background: #b8d86d;
+      color: #162118;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 48px;
+      font-weight: 900;
+    }
+    .outro-title {
+      font-size: 86px;
+      font-weight: 900;
+      letter-spacing: -0.045em;
+      color: #f3f4e9;
+    }
+    .outro-title span {
+      color: #b2c4b9;
+      font-weight: 500;
+    }
+    .outro-tagline {
+      font-size: 26px;
+      color: #d1ddd5;
+      max-width: 960px;
+      line-height: 1.4;
+    }
+    .outro-cmd {
+      padding: 20px 34px;
+      border-radius: 14px;
+      border: 1px solid #557044;
+      background: #15201a;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 24px;
+      font-weight: 700;
+      color: #b8d86d;
+    }
+    .outro-repo {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 20px;
+      color: #b2c4b9;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-outro" data-width="1920" data-height="1080">
+    <img id="outro-bg-img" class="outro-bg" src="assets/hero-bg.jpg" alt="" data-layout-ignore />
+    <div class="outro-scrim" data-layout-ignore></div>
+
+    <div class="outro-safe">
+      <div class="outro-pills">
+        <div id="op-1" class="outro-pill"><span>◆</span>Native CLI</div>
+        <div id="op-2" class="outro-pill"><span>◉</span>Local Web App</div>
+        <div id="op-3" class="outro-pill"><span>✦</span>Browser WASM</div>
+      </div>
+
+      <div id="outro-lockup" class="outro-lockup">
+        <div class="outro-mark">✦</div>
+        <div class="outro-title">Seed<span>Scope</span></div>
+      </div>
+
+      <p id="outro-tagline" class="outro-tagline">
+        Biome-confirmed witch-hut clusters with 64-bit seed precision.
+      </p>
+
+      <div id="outro-cmd" class="outro-cmd">cargo run --release --locked -- serve</div>
+      <div id="outro-repo" class="outro-repo">github.com/Rinlean/SeedScope</div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Subtle slow ambient zoom
+    tl.fromTo("#outro-bg-img", { scale: 1.05 }, { scale: 1.0, duration: 4.4, ease: "power2.out" }, 0);
+
+    // 3 runtime pills arrive cleanly
+    tl.fromTo("#op-1", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.28, ease: "power4.out" }, 0.14);
+    tl.fromTo("#op-2", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.28, ease: "power4.out" }, 0.34);
+    tl.fromTo("#op-3", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.28, ease: "power4.out" }, 0.54);
+
+    // Beat-locked logo lockup near 14.73s beat (local 1.23s)
+    // beat-locked: 14.73s
+    tl.fromTo("#outro-lockup", { opacity: 0, filter: "blur(8px)", scale: 0.96 }, { opacity: 1, filter: "blur(0px)", scale: 1, duration: 0.36, ease: "power4.out" }, 1.18);
+    tl.fromTo("#outro-tagline", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.30, ease: "power3.out" }, 1.24);
+    tl.fromTo("#outro-cmd", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.30, ease: "power3.out" }, 1.44);
+    tl.fromTo("#outro-repo", { opacity: 0 }, { opacity: 1, duration: 0.28, ease: "power2.out" }, 1.62);
+
+    // Holds completely settled 2.18s -> 4.50s (>2.3s final hold)
+    window.__timelines["scene-outro"] = tl;
+  </script>
+</template>

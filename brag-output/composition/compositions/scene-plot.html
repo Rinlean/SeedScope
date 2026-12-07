@@ -1,0 +1,317 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      background: #111916;
+      font-family: "Inter", sans-serif;
+      color: #f3f4e9;
+    }
+    .plot-glow {
+      position: absolute;
+      left: 140px;
+      bottom: -200px;
+      width: 900px;
+      height: 900px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(184, 216, 109, 0.13) 0%, transparent 65%);
+      pointer-events: none;
+    }
+    .plot-safe {
+      position: absolute;
+      inset: 96px 150px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+      z-index: 2;
+    }
+    .plot-top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+    }
+    .plot-eyebrow {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #b8d86d;
+      margin-bottom: 10px;
+    }
+    .plot-h2 {
+      font-size: 52px;
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      color: #f3f4e9;
+    }
+    .plot-h2 em {
+      font-style: normal;
+      color: #b8d86d;
+    }
+    .plot-seed-pill {
+      padding: 12px 24px;
+      border-radius: 10px;
+      border: 1px solid #557044;
+      background: #1a271d;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 24px;
+      font-weight: 700;
+      color: #b8d86d;
+    }
+    .plot-panel {
+      flex: 1;
+      border-radius: 18px;
+      border: 1px solid #30433a;
+      background: #19231f;
+      padding: 36px 44px;
+      display: flex;
+      align-items: center;
+      gap: 56px;
+    }
+    .plot-grid-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 560px;
+      flex: none;
+    }
+    .plot-axis {
+      text-align: right;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 17px;
+      color: #b2c4b9;
+    }
+    .plot-grid {
+      position: relative;
+      width: 560px;
+      height: 560px;
+      border-radius: 12px;
+      border: 1px solid #384e43;
+      background-color: #131d19;
+      background-image:
+        linear-gradient(#2d4037 1px, transparent 1px),
+        linear-gradient(90deg, #2d4037 1px, transparent 1px);
+      background-size: 70px 70px;
+    }
+    .plot-scale {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 17px;
+      color: #b2c4b9;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .plot-scale-bar {
+      width: 70px;
+      height: 8px;
+      border: 2px solid #b2c4b9;
+      border-bottom: 0;
+    }
+    .marker-wrap {
+      position: absolute;
+      width: 44px;
+      height: 44px;
+      margin-left: -22px;
+      margin-top: -22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .m-target {
+      width: 36px;
+      height: 36px;
+      border: 4px solid #e5a15b;
+      border-radius: 50%;
+    }
+    .m-afk {
+      width: 24px;
+      height: 24px;
+      border: 4px solid #b8d86d;
+    }
+    .m-hut {
+      width: 14px;
+      height: 14px;
+      background: #f3f4e9;
+    }
+    .plot-legend-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .plot-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 22px;
+      border-radius: 12px;
+      border: 1px solid #2e4037;
+      background: #141e1a;
+    }
+    .plot-row-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .leg-sym-target {
+      width: 22px;
+      height: 22px;
+      border: 3px solid #e5a15b;
+      border-radius: 50%;
+    }
+    .leg-sym-afk {
+      width: 16px;
+      height: 16px;
+      border: 3px solid #b8d86d;
+    }
+    .leg-sym-hut {
+      width: 12px;
+      height: 12px;
+      background: #f3f4e9;
+    }
+    .plot-row-name {
+      font-size: 22px;
+      font-weight: 700;
+      color: #f3f4e9;
+    }
+    .plot-row-coord {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 21px;
+      color: #b8d86d;
+      font-weight: 600;
+    }
+    .plot-row-coord.amber {
+      color: #e5a15b;
+    }
+    .plot-row-coord.light {
+      color: #f3f4e9;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene-plot" data-width="1920" data-height="1080">
+    <div id="plot-glow" class="plot-glow" data-layout-ignore></div>
+
+    <div class="plot-safe">
+      <div id="plot-top" class="plot-top">
+        <div>
+          <div class="plot-eyebrow">02 · COORDINATE INSPECTOR</div>
+          <h2 class="plot-h2">Equal-scale plot. <em>Exact block coordinates.</em></h2>
+        </div>
+        <div class="plot-seed-pill">Seed 54382 · Java 1.21.4</div>
+      </div>
+
+      <div id="plot-panel" class="plot-panel">
+        <div class="plot-grid-col">
+          <div class="plot-axis">−Z ↑ · +X →</div>
+          <div class="plot-grid">
+            <div id="mk-target" class="marker-wrap" style="left: 56%; top: 14%;">
+              <div class="m-target"></div>
+            </div>
+            <div id="mk-afk" class="marker-wrap" style="left: 46%; top: 58%;">
+              <div id="mk-afk-inner" class="m-afk"></div>
+            </div>
+            <div id="mk-hut-1" class="marker-wrap" style="left: 28%; top: 34%;">
+              <div class="m-hut"></div>
+            </div>
+            <div id="mk-hut-2" class="marker-wrap" style="left: 28%; top: 82%;">
+              <div class="m-hut"></div>
+            </div>
+            <div id="mk-hut-3" class="marker-wrap" style="left: 67%; top: 34%;">
+              <div class="m-hut"></div>
+            </div>
+            <div id="mk-hut-4" class="marker-wrap" style="left: 60%; top: 84%;">
+              <div class="m-hut"></div>
+            </div>
+          </div>
+          <div class="plot-scale">
+            <span class="plot-scale-bar"></span>
+            <span>100 blocks · Swamp biome confirmed</span>
+          </div>
+        </div>
+
+        <div class="plot-legend-col">
+          <div id="row-target" class="plot-row">
+            <div class="plot-row-left">
+              <div class="leg-sym-target"></div>
+              <span class="plot-row-name">Target</span>
+            </div>
+            <span class="plot-row-coord amber">X 0, Z 0</span>
+          </div>
+          <div id="row-afk" class="plot-row">
+            <div class="plot-row-left">
+              <div id="leg-afk-inner" class="leg-sym-afk"></div>
+              <span class="plot-row-name">Candidate AFK</span>
+            </div>
+            <span class="plot-row-coord">X -68, Z 380</span>
+          </div>
+          <div id="row-hut-1" class="plot-row">
+            <div class="plot-row-left">
+              <div class="leg-sym-hut"></div>
+              <span class="plot-row-name">Hut 1</span>
+            </div>
+            <span class="plot-row-coord light">X -184, Z 168</span>
+          </div>
+          <div id="row-hut-2" class="plot-row">
+            <div class="plot-row-left">
+              <div class="leg-sym-hut"></div>
+              <span class="plot-row-name">Hut 2</span>
+            </div>
+            <span class="plot-row-coord light">X -184, Z 584</span>
+          </div>
+          <div id="row-hut-3" class="plot-row">
+            <div class="plot-row-left">
+              <div class="leg-sym-hut"></div>
+              <span class="plot-row-name">Hut 3</span>
+            </div>
+            <span class="plot-row-coord light">X 72, Z 168</span>
+          </div>
+          <div id="row-hut-4" class="plot-row">
+            <div class="plot-row-left">
+              <div class="leg-sym-hut"></div>
+              <span class="plot-row-name">Hut 4</span>
+            </div>
+            <span class="plot-row-coord light">X 24, Z 600</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+    // Ambient beat-cadence glow breathing
+    tl.fromTo("#plot-glow", { opacity: 0.65 }, { opacity: 1.0, duration: 0.55, yoyo: true, repeat: 7, ease: "sine.inOut" }, 0);
+
+    // Rotate AFK diamonds cleanly via GSAP (never CSS transform conflict)
+    tl.set(["#mk-afk-inner", "#leg-afk-inner"], { rotation: 45 }, 0);
+
+    // Scene shell enters
+    tl.fromTo("#plot-top", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.30, ease: "power4.out" }, 0.04);
+    tl.fromTo("#plot-panel", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.34, ease: "power4.out" }, 0.12);
+
+    // Target & AFK lock in first
+    tl.fromTo(["#mk-target", "#row-target"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.25, ease: "power4.out" }, 0.22);
+    tl.fromTo(["#mk-afk", "#row-afk"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.25, ease: "power4.out" }, 0.34);
+
+    // Sequential huts snapped to music beat grid (scene starts at 8.80s):
+    // beat-grid: hut 1 at 9.29s (0.49s), hut 2 at 9.83s (1.03s), hut 3 at 10.37s (1.57s), hut 4 at 10.93s (2.13s)
+    tl.fromTo(["#mk-hut-1", "#row-hut-1"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: "power4.out" }, 0.49);
+    tl.fromTo(["#mk-hut-2", "#row-hut-2"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: "power4.out" }, 1.03);
+    tl.fromTo(["#mk-hut-3", "#row-hut-3"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: "power4.out" }, 1.57);
+    tl.fromTo(["#mk-hut-4", "#row-hut-4"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24, ease: "power4.out" }, 2.13);
+
+    // Settled full-plot hold: 2.37s -> 4.42s (>2.0s read time), then clean exit
+    tl.to(["#plot-top", "#plot-panel"], {
+      opacity: 0,
+      filter: "blur(6px)",
+      duration: 0.24,
+      ease: "power3.in",
+    }, 4.42);
+
+    window.__timelines["scene-plot"] = tl;
+  </script>
+</template>

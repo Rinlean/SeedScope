@@ -1,0 +1,1 @@
+SeedScope scans Minecraft Java 1.21.1 and 1.21.4 seeds for biome-confirmed double and quad witch-hut clusters using Rust, Rayon, and Cubiomes — complete with a local web UI, equal-scale coordinate inspector, CLI, and browser WASM prototype.
