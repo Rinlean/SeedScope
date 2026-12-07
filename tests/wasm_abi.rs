@@ -7,6 +7,7 @@ use mc_seed_finder::{
         find_confirmed_double_near_spawn_with_biome, find_confirmed_quad_near_spawn_with_biome,
         EstimatedSpawnRecipe,
     },
+    structures::OverworldStructure,
     wasm_abi::{
         decode_response, encode_request, handle_scan, handle_validate, AbiErrorCode, AbiResponse,
         AbiTargetKind, ScanRequest, ABI_VERSION,
@@ -33,6 +34,9 @@ fn base_request(start_seed: i64, count: i64) -> ScanRequest {
         village_radius: None,
         min_biomes: None,
         biome_diversity_radius: None,
+        structure_type: None,
+        min_structures: None,
+        structure_radius: None,
     }
 }
 
@@ -120,6 +124,9 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
                 village_radius: None,
                 min_biomes: None,
                 biome_diversity_radius: None,
+                structure_type: None,
+                min_structures: None,
+                structure_radius: None,
             };
             let decoded = decode_response(&handle_scan(&encode_request(&req))).unwrap();
             let AbiResponse::Ok {
@@ -160,6 +167,9 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             village_radius: None,
             min_biomes: None,
             biome_diversity_radius: None,
+            structure_type: None,
+            min_structures: None,
+            structure_radius: None,
         };
         let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
         let AbiResponse::Ok {
@@ -217,6 +227,9 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         village_radius: None,
         min_biomes: None,
         biome_diversity_radius: None,
+        structure_type: None,
+        min_structures: None,
+        structure_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&double_req))).unwrap();
     let AbiResponse::Ok {
@@ -275,6 +288,9 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         village_radius: None,
         min_biomes: None,
         biome_diversity_radius: None,
+        structure_type: None,
+        min_structures: None,
+        structure_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
     let AbiResponse::Ok { matches, .. } = decoded else {
@@ -647,6 +663,125 @@ fn reports_structured_validation_errors_without_panicking() {
             target_radius: 16.0,
             min_biomes: Some(2),
             biome_diversity_radius: Some(radius),
+            ..base_request(257, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
+
+    // Generalized Overworld structure-count validation errors (ABI v4 codes 22..=26)
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(1),
+            structure_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteStructureCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: None,
+            min_structures: Some(1),
+            structure_radius: Some(1914),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteStructureCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(99),
+            min_structures: Some(1),
+            structure_radius: Some(1024),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureType,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(0),
+            structure_radius: Some(1024),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinStructures,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(257),
+            structure_radius: Some(1024),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinStructures,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(0),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(4097),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: 2_147_483_136.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            structure_type: Some(OverworldStructure::PillagerOutpost.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(1),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureCountArea,
+    );
+
+    // Structure count roundtrip boundaries on seed 2120 (igloo 1913 vs 1914; outpost 1432 vs 1433)
+    // and Nether seed 257 (outpost 388 vs 389).
+    for (structure, r_miss, r_hit) in [
+        (OverworldStructure::Igloo, 1913_u32, 1914_u32),
+        (OverworldStructure::PillagerOutpost, 1432_u32, 1433_u32),
+    ] {
+        for (radius, expected) in [(r_miss, 0_usize), (r_hit, 1_usize)] {
+            let req = ScanRequest {
+                structure_type: Some(structure.abi_code()),
+                min_structures: Some(1),
+                structure_radius: Some(radius),
+                ..base_request(2120, 1)
+            };
+            let AbiResponse::Ok { matches, .. } =
+                decode_response(&handle_scan(&encode_request(&req))).unwrap()
+            else {
+                panic!("expected Ok");
+            };
+            assert_eq!(matches.len(), expected);
+        }
+    }
+    for (radius, expected) in [(388_u32, 0_usize), (389_u32, 1_usize)] {
+        let req = ScanRequest {
+            target_kind: AbiTargetKind::CustomNether,
+            target_x: 500.0,
+            target_z: 490.0,
+            target_radius: 16.0,
+            structure_type: Some(OverworldStructure::PillagerOutpost.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(radius),
             ..base_request(257, 1)
         };
         let AbiResponse::Ok { matches, .. } =

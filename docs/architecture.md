@@ -73,13 +73,35 @@ individual block samples.
 
 ### Village count
 
-`VillageCountFilter` in `SearchFilters` requires `min_villages` (1–256) and
-`village_radius` (1–4096 whole Overworld blocks). It counts biome-confirmed
-village placements whose chunk centers fall inside the inclusive horizontal
-circle around the evaluated target, using Cubiomes
-`isViableStructurePos(Village, ...)` for confirmation. Java 1.21.1 and 1.21.4
-behavior is verified against vanilla fixtures. The loopback API accepts the
-same query parameters, `min_villages` and `village_radius`.
+`VillageCountFilter` in `SearchFilters` remains available with the unchanged
+`min_villages` (1–256) and `village_radius` (1–4096) parameters. It counts
+biome-confirmed village placements whose chunk centers fall inside the
+inclusive horizontal circle around the evaluated target, confirmed with
+Cubiomes `isViableStructurePos(Village, ...)`. Java 1.21.1 and 1.21.4 behavior
+is verified against vanilla fixtures.
+
+`StructureCountFilter` generalizes that check for the `OverworldStructure`
+values `village`, `igloo`, and `pillager_outpost`. Its `min_structures`
+(1–256) and `structure_radius` (1–4096 whole Overworld blocks) parameters
+require that many viable starts in the same inclusive circle. The village
+filter remains backwards-compatible and can be combined with the generalized
+filter. Cubiomes confirms each start; outposts also apply their frequency and
+10-chunk village-exclusion rules. The loopback API accepts the optional triple
+`structure`, `min_structures`, and `structure_radius`; as before, the village
+parameters remain unchanged.
+
+The browser WASM binary interface is ABI v4, with a 96-byte request header
+carrying the structure kind and count/radius values. `web/search-runner.mjs`
+passes these fields to the WASM adapter or serializes the same HTTP query
+parameters.
+
+The supported set intentionally excludes `desert_pyramid` and
+`jungle_pyramid`. Both inherit `SinglePieceStructure.findGenerationPoint`,
+which rejects starts when `getLowestY` is below sea level. Cubiomes'
+`isViableStructureTerrain` approximation (`NP_DEPTH >= 0.48`) can accept
+terrain that vanilla rejects; seed `28`, region `(1, -1)`, chunk `(49, -15)`
+is a verified false positive. Exposing either type would break the verified
+parity guarantee. See the [Java 1.21.4 fixtures](../tests/known_seeds/java-1.21.4.md#excluded-desert-pyramids-and-jungle-temples).
 
 ### Biome diversity
 
@@ -113,10 +135,10 @@ original signed decimal seed string from the API.
 ### Shareable recipes and match limits
 
 The browser UI can copy a shareable URL containing the validated version,
-mode, seed range, target, radii, and active biome, village, and diversity
-filters. It preserves the `api` and `runner` query parameters so links keep
-their selected runner. Loading a recipe URL restores those controls, including
-the exact signed decimal start-seed text and Nether target dimension.
+mode, seed range, target, radii, and active biome, village, structure-count,
+and diversity filters. It preserves the `api` and `runner` query parameters so
+links keep their selected runner. Loading a recipe URL restores those controls,
+including the exact signed decimal start-seed text and Nether target dimension.
 
 The optional **Max matches** setting accepts 1–10,000 confirmed matches;
 leaving it blank is unlimited. When reached, the browser keeps only the first
@@ -156,6 +178,7 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `target_biome` | Optional canonical Overworld biome name at the evaluated target. The engine samples floored X/Z at block Y=64. With estimated spawn it checks each seed's estimate. With Nether coordinates it checks the projected Overworld point. Every supplied biome condition must match. |
 | `nearby_biome`, `nearby_biome_radius` | Optional pair of a canonical Overworld biome name and a whole radius of 1–128 blocks. The engine samples inside the inclusive horizontal circle at Y=64. Incomplete or invalid pairs, duplicates, and out-of-bounds sampling areas return HTTP 400. |
 | `min_villages`, `village_radius` | Optional pair requiring 1–256 biome-confirmed Overworld villages within a whole radius of 1–4096 blocks. The inclusive horizontal circle is measured to village chunk centers; Cubiomes confirms each placement with `isViableStructurePos(Village, ...)`. Incomplete or invalid pairs return HTTP 400. |
+| `structure`, `min_structures`, `structure_radius` | Optional triple for `village`, `igloo`, or `pillager_outpost`; requires 1–256 viable starts whose chunk centers fall within the inclusive horizontal circle of 1–4096 Overworld blocks. Incomplete triples, unsupported types, and out-of-range values return HTTP 400. |
 | `min_biomes`, `biome_diversity_radius` | Optional pair requiring 2–32 distinct Overworld biomes at Y=64 inside the closed horizontal circle around the floored resolved target, with a whole radius of 1–128 Overworld blocks. Incomplete or invalid pairs return HTTP 400. |
 | `spawn_radius` | Finite positive distance from the selected target, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |

@@ -137,6 +137,9 @@ window.__fillForm = (cfg) => {
   set("nearby-biome-radius", cfg.nearbyRadius ?? "");
   set("min-villages", cfg.minVillages ?? "");
   set("village-radius", cfg.villageRadius ?? "");
+  set("structure-type", cfg.structure ?? "");
+  set("min-structures", cfg.minStructures ?? "");
+  set("structure-radius", cfg.structureRadius ?? "");
   set("min-biomes", cfg.minBiomes ?? "");
   set("biome-diversity-radius", cfg.biomeDiversityRadius ?? "");
   set("max-results", cfg.maxResults ?? "");
@@ -523,6 +526,36 @@ const scenarios = [
       }
     },
   })),
+  ...[1913, 1914].map((radius) => ({
+    name: `igloo-boundary-${radius}`,
+    cfg: {
+      target: "origin", mode: "double", startSeed: "2120", count: "1",
+      structure: "igloo", minStructures: "1", structureRadius: String(radius),
+      inspect: radius === 1914 ? [0] : [],
+    },
+    expect(out) {
+      assert.equal(out.rows.length, radius === 1914 ? 1 : 0);
+      if (radius === 1914) {
+        assert.equal(out.rows[0][0], "2120");
+        assert.match(out.inspections[0].recipe, /At least 1 igloo within 1914 Overworld blocks/);
+      }
+    },
+  })),
+  ...[388, 389].map((radius) => ({
+    name: `outpost-nether-${radius}`,
+    cfg: {
+      target: "custom", dimension: "nether", x: "500", z: "490", mode: "double", startSeed: "257", count: "1",
+      spawnRadius: 16, structure: "pillager_outpost", minStructures: "1", structureRadius: String(radius),
+      inspect: radius === 389 ? [0] : [],
+    },
+    expect(out) {
+      assert.equal(out.rows.length, radius === 389 ? 1 : 0);
+      if (radius === 389) {
+        assert.equal(out.rows[0][0], "257");
+        assert.match(out.inspections[0].recipe, /At least 1 pillager outpost within 389 Overworld blocks/);
+      }
+    },
+  })),
   {
     name: "max-results-limit-3",
     cfg: { target: "origin", mode: "double", startSeed: "0", count: "10000", maxResults: "3", inspect: [0] },
@@ -778,6 +811,7 @@ try {
           target: "custom", dimension: "nether", x: "500", z: "490", version: "1.21.1", mode: "double",
           spawnRadius: 16, hutRadius: 128, targetBiome: "swamp", centerBiome: "swamp",
           nearbyBiome: "plains", nearbyRadius: "85", minVillages: "1", villageRadius: "904",
+          structure: "pillager_outpost", minStructures: "1", structureRadius: "389",
           minBiomes: "2", biomeDiversityRadius: "85", maxResults: "5",
           startSeed: "-9007199254754573", count: "25",
         });
@@ -819,6 +853,9 @@ try {
         nearbyRadius: document.getElementById("nearby-biome-radius").value,
         minVillages: document.getElementById("min-villages").value,
         villageRadius: document.getElementById("village-radius").value,
+        structure: document.getElementById("structure-type").value,
+        minStructures: document.getElementById("min-structures").value,
+        structureRadius: document.getElementById("structure-radius").value,
         minBiomes: document.getElementById("min-biomes").value,
         biomeDiversityRadius: document.getElementById("biome-diversity-radius").value,
         maxResults: document.getElementById("max-results").value,
@@ -845,12 +882,15 @@ try {
     nearbyRadius: "85",
     minVillages: "1",
     villageRadius: "904",
+    structure: "pillager_outpost",
+    minStructures: "1",
+    structureRadius: "389",
     minBiomes: "2",
     biomeDiversityRadius: "85",
     maxResults: "5",
     startSeed: "-9007199254754573",
     count: "25",
-    conditionCount: "6 required conditions",
+    conditionCount: "7 required conditions",
   });
   console.log("ok shareable-recipe-url (exact 64-bit seed, Nether target, all filters, and max_results roundtripped)");
 
