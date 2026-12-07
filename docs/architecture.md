@@ -71,6 +71,16 @@ seed. A failing nearby condition discards the seed. The
 [sampling probe](../spikes/nearby-biome/README.md) compares the square with
 individual block samples.
 
+### Village count
+
+`VillageCountFilter` in `SearchFilters` requires `min_villages` (1–256) and
+`village_radius` (1–4096 whole Overworld blocks). It counts biome-confirmed
+village placements whose chunk centers fall inside the inclusive horizontal
+circle around the evaluated target, using Cubiomes
+`isViableStructurePos(Village, ...)` for confirmation. Java 1.21.1 and 1.21.4
+behavior is verified against vanilla fixtures. The loopback API accepts the
+same query parameters, `min_villages` and `village_radius`.
+
 ### Bounded native jobs
 
 `jobs::SearchJob` holds one recipe, mode, seed interval, and batch size.
@@ -122,6 +132,7 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `center_biome` | Optional canonical Overworld biome name such as `swamp` or `forest`. The API returns HTTP 400 for an empty name or a biome absent from the selected version. |
 | `target_biome` | Optional canonical Overworld biome name at the evaluated target. The engine samples floored X/Z at block Y=64. With estimated spawn it checks each seed's estimate. With Nether coordinates it checks the projected Overworld point. Every supplied biome condition must match. |
 | `nearby_biome`, `nearby_biome_radius` | Optional pair of a canonical Overworld biome name and a whole radius of 1–128 blocks. The engine samples inside the inclusive horizontal circle at Y=64. Incomplete or invalid pairs, duplicates, and out-of-bounds sampling areas return HTTP 400. |
+| `min_villages`, `village_radius` | Optional pair requiring 1–256 biome-confirmed Overworld villages within a whole radius of 1–4096 blocks. The inclusive horizontal circle is measured to village chunk centers; Cubiomes confirms each placement with `isViableStructurePos(Village, ...)`. Incomplete or invalid pairs return HTTP 400. |
 | `spawn_radius` | Finite positive distance from the selected target, default 512 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |

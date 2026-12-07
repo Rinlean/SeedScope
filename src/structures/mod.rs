@@ -27,3 +27,14 @@ pub const SWAMP_HUT: StructureConfig = StructureConfig {
     chunk_range: 24,
     salt: 14357620,
 };
+
+/// Overworld Village structure config for modern (1.18+) Java versions.
+///
+/// Verified against vanilla 1.21.1 and 1.21.4 `worldgen/structure_set/villages.json`
+/// (`spacing = 34`, `separation = 8`, `salt = 10387312`, linear spread) and vendored
+/// Cubiomes `s_village`.
+pub const VILLAGE: StructureConfig = StructureConfig {
+    spacing: 34,
+    chunk_range: 26,
+    salt: 10387312,
+};

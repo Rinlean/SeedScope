@@ -28,6 +28,11 @@ int oracle_is_swamp_hut_viable(void *handle, int x, int z) {
     return isViableStructurePos(Swamp_Hut, (Generator *)handle, x, z, 0);
 }
 
+// Returns 1 if the position is a viable Overworld Village biome, 0 otherwise.
+int oracle_is_village_viable(void *handle, int x, int z) {
+    return isViableStructurePos(Village, (Generator *)handle, x, z, 0);
+}
+
 int oracle_biome_at(const void *handle, int x, int y, int z) {
     return getBiomeAt((const Generator *)handle, 1, x, y, z);
 }

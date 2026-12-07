@@ -88,6 +88,39 @@ The block sampler also verified these independent target and center cases.
 | `2491` | (536, 64, 392) | Estimated-spawn target | `minecraft:birch_forest` |
 | `2491` | (784, 64, 432) | Candidate AFK point | `minecraft:swamp` |
 
+## Overworld village starts
+
+`data/minecraft/worldgen/structure_set/villages.json` uses linear random-spread
+placement with spacing 34 chunks, separation 8 chunks (chunk range 26), and salt
+`10387312`, selecting among `village_plains` (`plains`, `meadow`),
+`village_desert` (`desert`), `village_savanna` (`savanna`), `village_snowy`
+(`snowy_plains`), and `village_taiga` (`taiga`).
+
+Running `VanillaHutStarts --villages` on fresh Normal Overworld chunks confirmed
+all 34 checked candidate regions across seeds `0`, `6`, `71`, `257`, `2120`,
+`54382`, and `-9007199254754573`, matching SeedScope's placement math and
+Cubiomes' `isViableStructurePos(Village, ...)` check on every row. Representative
+rows:
+
+| Case | Signed seed | Region (X, Z) | Candidate chunk (X, Z) | Vanilla biome sample (X, Y, Z) | Start |
+| --- | ---: | --- | --- | --- | --- |
+| Boundary village 1 | `0` | (1, 1) | (38, 45) | (604, 73, 724), `savanna` | `minecraft:village_savanna` |
+| Boundary village 2 | `0` | (0, 1) | (17, 59) | (267, 68, 939), `plains` | `minecraft:village_plains` |
+| Rejected candidate | `0` | (0, 0) | (15, 2) | (235, 64, 36), `forest` | Absent |
+| Exact edge (`r=480`) | `2120` | (-1, -1) | (-29, -18) | (-468, 64, -292), `plains` | `minecraft:village_plains` |
+| Rejected double-hut seed | `2120` | (0, 0) | (14, 19) | (219, 64, 308), `old_growth_birch_forest` | Absent |
+| Zero-confirmed seed | `6` | (-2, -1) | (-43, -28) | (-692, 63, -443), `ocean` | Absent |
+| Snowy cluster | `71` | (0, -2) | (25, -60) | (405, 87, -956), `snowy_plains` | `minecraft:village_snowy` |
+| Snowy cluster | `71` | (0, -1) | (25, -19) | (405, 69, -300), `snowy_plains` | `minecraft:village_snowy` |
+| Snowy cluster | `71` | (1, -1) | (55, -12) | (885, 65, -188), `snowy_plains` | `minecraft:village_snowy` |
+| Snowy cluster | `71` | (1, 0) | (37, 5) | (595, 63, 77), `snowy_plains` | `minecraft:village_snowy` |
+| High-confirmed plains | `71` | (-2, 0) | (-61, 4) | (-980, 64, 59), `plains` | `minecraft:village_plains` |
+| Quad-hut seed | `54382` | (0, -1) | (23, -21) | (363, 65, -341), `plains` | `minecraft:village_plains` |
+| Quad-hut seed | `54382` | (0, 1) | (22, 47) | (347, 69, 747), `plains` | `minecraft:village_plains` |
+| Quad-hut rejected | `54382` | (-2, -1) | (-62, -21) | (-996, 69, -340), `sunflower_plains` | Absent |
+| Off-origin meadow | `257` | (7, 5) | (260, 189) | (4156, 135, 3028), `meadow` | `minecraft:village_plains` |
+| Precision 64-bit seed | `-9007199254754573` | (-1, 0) | (-11, 9) | (-172, 73, 140), `plains` | `minecraft:village_plains` |
+
 ## Reproduce the vanilla checks
 
 Download the [official server jar][server] to
@@ -134,6 +167,14 @@ try {
     java -cp $classpath VanillaHutStarts --center-biomes 54382 -68 380
     java -cp $classpath VanillaHutStarts --center-biomes 24469 0 0
     java -cp $classpath VanillaHutStarts --center-biomes 2491 0 0 536 392 784 432
+
+    java -cp $classpath VanillaHutStarts --villages 0 1 1 0 1 0 0
+    java -cp $classpath VanillaHutStarts --villages 2120 -1 -1 0 0
+    java -cp $classpath VanillaHutStarts --villages 71 -2 -1 -1 -2 -1 -1 0 -2 0 -1 1 -1 1 0 -2 0
+    java -cp $classpath VanillaHutStarts --villages 6 -2 -1 -1 -1 0 0 1 1
+    java -cp $classpath VanillaHutStarts --villages 54382 -2 -1 -1 -1 0 -1 0 0 1 0 1 1 -1 1 0 1
+    java -cp $classpath VanillaHutStarts --villages 257 6 6 6 7 7 6 7 7 8 7 6 8 7 8 8 6 8 8 7 5 5 7
+    java -cp $classpath VanillaHutStarts --villages -9007199254754573 -2 -1 -1 -1 0 -1 0 0 1 0 1 1 -1 0 -1 1 0 1
 } finally {
     Pop-Location
 }

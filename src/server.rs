@@ -1,10 +1,10 @@
 use crate::{
-    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter},
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
-    HutSearchRecipe,
+    HutSearchRecipe, SearchFilters,
 };
 use std::{
     io::{Read, Write},
@@ -175,7 +175,7 @@ impl LoopbackJobs {
             JobRecipe::Fixed { .. } => self.batch_size,
             JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
         };
-        let batch_size = if params.nearby_biome.is_some() {
+        let batch_size = if params.filters.nearby_biome.is_some() {
             batch_size.min(NEARBY_BIOME_BATCH_SIZE)
         } else {
             batch_size
@@ -279,7 +279,7 @@ struct SearchParameters {
     start_seed: i64,
     count: i64,
     recipe: JobRecipe,
-    nearby_biome: Option<NearbyBiomeFilter>,
+    filters: SearchFilters,
     projected_target: Option<(f64, f64)>,
     threads: usize,
     mode: JobMode,
@@ -288,12 +288,12 @@ struct SearchParameters {
 
 impl SearchParameters {
     fn job(&self, batch_size: i64) -> Result<SearchJob, crate::jobs::JobError> {
-        SearchJob::new_with_recipe(
+        SearchJob::new_with_filters(
             self.start_seed,
             self.count,
             batch_size,
             self.recipe,
-            self.nearby_biome,
+            self.filters,
             self.mode,
             self.version,
         )
@@ -301,6 +301,13 @@ impl SearchParameters {
 }
 
 fn parse_search(query: &str) -> Option<SearchParameters> {
+    if query.split('&').any(|pair| {
+        pair.split_once('=')
+            .map_or(pair, |(key, _)| key)
+            .contains('%')
+    }) {
+        return None;
+    }
     let start_seed = parse_start_seed(query)?;
     let count = query_value(query, "count")?.parse().ok()?;
     last_seed(start_seed, count)?;
@@ -324,6 +331,22 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         }
         _ => return None,
     };
+    let village_count = match (
+        single_query_value(query, "min_villages")?,
+        single_query_value(query, "village_radius")?,
+    ) {
+        (None, None) => None,
+        (Some(min_count), Some(radius)) => {
+            let filter = VillageCountFilter::new(min_count.parse().ok()?, radius.parse().ok()?)?;
+            if let JobRecipe::Fixed { recipe, .. } = recipe {
+                if !filter.supports_target(recipe.target) {
+                    return None;
+                }
+            }
+            Some(filter)
+        }
+        _ => return None,
+    };
     let mode = if query_value(query, "mode") == Some("double") {
         JobMode::Double
     } else {
@@ -333,7 +356,10 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         start_seed,
         count,
         recipe,
-        nearby_biome,
+        filters: SearchFilters {
+            nearby_biome,
+            village_count,
+        },
         projected_target,
         threads,
         mode,
@@ -1089,5 +1115,58 @@ mod tests {
         let (status, body) = execute_search_query("start_seed=%2b02120&count=1&mode=double");
         assert_eq!(status, 200, "{body}");
         assert!(body.contains(r#""startSeed":"2120""#), "{body}");
+    }
+
+    #[test]
+    fn village_count_api_rejects_incomplete_or_invalid_pairs() {
+        for suffix in [
+            "min_villages=1",
+            "village_radius=480",
+            "min_villages=&village_radius=480",
+            "min_villages=1&village_radius=",
+            "min_villages=1&min_villages=2&village_radius=480",
+            "min_villages=1&%6din_villages=257&village_radius=480",
+            "min_villages=1&village_radius=480&village_radius=480",
+            "min_villages=0&village_radius=480",
+            "min_villages=257&village_radius=480",
+            "min_villages=1&village_radius=0",
+            "min_villages=1&village_radius=4097",
+            "min_villages=1&village_radius=480.5",
+            "min_villages=1&village_radius=512&target_x=2147483500&target_z=0&spawn_radius=1&hut_radius=1",
+        ] {
+            let query = format!("count=1&{suffix}");
+            assert_eq!(execute_search_query(&query).0, 400, "{query}");
+            let mut jobs = LoopbackJobs::new(1);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn village_count_api_matches_exact_boundaries_and_jobs() {
+        for version in ["1.21.1", "1.21.4"] {
+            let base = format!(
+                "count=1&start_seed=2120&mode=double&target_x=24&target_z=-280&min_villages=1&version={version}"
+            );
+            for (radius, matched) in [(479, false), (480, true)] {
+                let query = format!("{base}&village_radius={radius}");
+                let (status, one_shot) = execute_search_query(&query);
+                assert_eq!(status, 200, "{one_shot}");
+                assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+                let mut jobs = LoopbackJobs::new(1);
+                assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+                let (status, batch) = jobs.batch(&format!("job={JOB}&offset=0"));
+                assert_eq!(status, 200);
+                assert_eq!(result_entries(&batch), result_entries(&one_shot));
+            }
+            let nether_base = format!(
+                "count=1&start_seed=257&mode=double&target_x=500&target_z=490&target_dimension=nether&spawn_radius=16&min_villages=1&version={version}"
+            );
+            for (radius, matched) in [(903, false), (904, true)] {
+                let query = format!("{nether_base}&village_radius={radius}");
+                let (status, one_shot) = execute_search_query(&query);
+                assert_eq!(status, 200, "{one_shot}");
+                assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
+            }
+        }
     }
 }

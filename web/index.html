@@ -63,6 +63,11 @@
               <label class="field"><span>Nearby radius (Overworld blocks)</span><input id="nearby-biome-radius" type="number" min="1" max="128" step="1" inputmode="numeric" aria-describedby="nearby-biome-hint" /></label>
             </div>
             <p class="condition-hint" id="nearby-biome-hint">Fill in both fields to find a biome within 1–128 blocks of the target at Y=64.</p>
+            <div class="nearby-biome-fields">
+              <label class="field"><span>Min villages <small>Optional</small></span><input id="min-villages" type="number" min="1" max="256" step="1" inputmode="numeric" placeholder="1" aria-describedby="village-count-hint" /></label>
+              <label class="field"><span>Village radius (Overworld blocks)</span><input id="village-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1024" aria-describedby="village-count-hint" /></label>
+            </div>
+            <p class="condition-hint" id="village-count-hint">Fill in both fields to require 1–256 biome-confirmed Overworld villages within 1–4096 blocks of the target.</p>
           </div>
           <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Feature Cluster" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature Cluster</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
         </div>

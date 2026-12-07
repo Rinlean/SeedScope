@@ -6,7 +6,7 @@ use crate::{
         supports_search_area, DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch,
     },
     search::{scan_geometry_from, with_search_threads, Pass1Result},
-    HutSearchRecipe,
+    HutSearchRecipe, SearchFilters,
 };
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
@@ -68,12 +68,37 @@ pub fn find_confirmed_double_near_spawn_with_biome(
     Pass1Result<DoubleHutMatch>,
     Vec<EstimatedSpawnMatch<DoubleHutMatch>>,
 ) {
+    find_confirmed_double_near_spawn_with_filters(
+        start_seed,
+        count,
+        recipe,
+        version,
+        SearchFilters {
+            nearby_biome,
+            village_count: None,
+        },
+        threads,
+    )
+}
+
+/// Finds doubles with optional nearby-biome and village-count filters at each estimated spawn.
+pub fn find_confirmed_double_near_spawn_with_filters(
+    start_seed: i64,
+    count: i64,
+    recipe: EstimatedSpawnRecipe,
+    version: JavaVersion,
+    filters: SearchFilters,
+    threads: Option<usize>,
+) -> (
+    Pass1Result<DoubleHutMatch>,
+    Vec<EstimatedSpawnMatch<DoubleHutMatch>>,
+) {
     find_near_spawn(
         start_seed,
         count,
         recipe,
         version,
-        nearby_biome,
+        filters,
         threads,
         |hit: &DoubleHutMatch| hit.seed,
         |seed, recipe, oracle| {
@@ -118,12 +143,37 @@ pub fn find_confirmed_quad_near_spawn_with_biome(
     Pass1Result<QuadHutMatch>,
     Vec<EstimatedSpawnMatch<QuadHutMatch>>,
 ) {
+    find_confirmed_quad_near_spawn_with_filters(
+        start_seed,
+        count,
+        recipe,
+        version,
+        SearchFilters {
+            nearby_biome,
+            village_count: None,
+        },
+        threads,
+    )
+}
+
+/// Finds quads with optional nearby-biome and village-count filters at each estimated spawn.
+pub fn find_confirmed_quad_near_spawn_with_filters(
+    start_seed: i64,
+    count: i64,
+    recipe: EstimatedSpawnRecipe,
+    version: JavaVersion,
+    filters: SearchFilters,
+    threads: Option<usize>,
+) -> (
+    Pass1Result<QuadHutMatch>,
+    Vec<EstimatedSpawnMatch<QuadHutMatch>>,
+) {
     find_near_spawn(
         start_seed,
         count,
         recipe,
         version,
-        nearby_biome,
+        filters,
         threads,
         |hit: &QuadHutMatch| hit.seed,
         |seed, recipe, oracle| {
@@ -146,7 +196,7 @@ fn find_near_spawn<M: Send + Sync>(
     count: i64,
     recipe: EstimatedSpawnRecipe,
     version: JavaVersion,
-    nearby_biome: Option<NearbyBiomeFilter>,
+    filters: SearchFilters,
     threads: Option<usize>,
     seed_of: impl Fn(&M) -> i64 + Send + Sync,
     find_at: impl Fn(i64, HutSearchRecipe, Option<&BiomeOracle>) -> Option<M> + Sync + Send,
@@ -188,8 +238,19 @@ fn find_near_spawn<M: Send + Sync>(
                     if !oracle.matches_biome_filter(exact.target, recipe.target_biome) {
                         return None;
                     }
+                    if let Some(village_filter) = filters.village_count {
+                        if !village_filter.has_enough_candidates(seed, exact.target) {
+                            return None;
+                        }
+                    }
                     let hit = find_at(seed, exact, Some(&oracle))?;
-                    nearby_biome
+                    if let Some(village_filter) = filters.village_count {
+                        if !oracle.matches_village_count(seed, exact.target, village_filter) {
+                            return None;
+                        }
+                    }
+                    filters
+                        .nearby_biome
                         .is_none_or(|filter| oracle.matches_nearby_biome(exact.target, filter))
                         .then_some(EstimatedSpawnMatch { target, hit })
                 })
@@ -320,6 +381,51 @@ mod tests {
                     assert_eq!(hit.hit.huts, baseline[0].hit.huts);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn village_count_filters_estimated_spawn_around_each_seeds_estimate() {
+        use crate::biome::VillageCountFilter;
+        let version = JavaVersion::V1_21_4;
+        let recipe = EstimatedSpawnRecipe {
+            target_radius: 512.0,
+            hut_radius: 128.0,
+            center_biome: None,
+            target_biome: None,
+        };
+        let (_, baseline) = find_confirmed_double_near_spawn(2000, 550, recipe, version, Some(1));
+        let filter = VillageCountFilter::new(1, 512).unwrap();
+        let mut oracle = BiomeOracle::for_java_version(version);
+        let expected: Vec<_> = baseline
+            .iter()
+            .filter_map(|row| {
+                oracle.apply_seed(row.hit.seed);
+                let target = (f64::from(row.target.0), f64::from(row.target.1));
+                oracle
+                    .matches_village_count(row.hit.seed, target, filter)
+                    .then_some((row.hit.seed, row.target, row.hit.hut_coords()))
+            })
+            .collect();
+        assert!(!expected.is_empty());
+        assert!(expected.len() < baseline.len());
+        for workers in [1, 4] {
+            let (_, hits) = find_confirmed_double_near_spawn_with_filters(
+                2000,
+                550,
+                recipe,
+                version,
+                SearchFilters {
+                    nearby_biome: None,
+                    village_count: Some(filter),
+                },
+                Some(workers),
+            );
+            let actual: Vec<_> = hits
+                .iter()
+                .map(|row| (row.hit.seed, row.target, row.hit.hut_coords()))
+                .collect();
+            assert_eq!(actual, expected, "workers={workers}");
         }
     }
 }

@@ -14,7 +14,12 @@
 //! verified end-to-end the way this shim has (see tests/known-seeds).
 //! Swapping to it later would only touch this module.
 
+use crate::{
+    placement::{chunk_to_block_center, get_structure_chunk},
+    structures::VILLAGE,
+};
 use std::ffi::c_void;
+use std::ops::RangeInclusive;
 use std::os::raw::{c_int, c_longlong};
 use std::{ffi::CString, fmt, os::raw::c_char, str::FromStr};
 
@@ -25,6 +30,7 @@ extern "C" {
     fn oracle_apply_seed(handle: *mut c_void, seed: c_longlong);
     fn oracle_estimate_spawn(handle: *const c_void, x: *mut c_int, z: *mut c_int);
     fn oracle_is_swamp_hut_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
+    fn oracle_is_village_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
     fn oracle_biome_at(handle: *const c_void, x: c_int, y: c_int, z: c_int) -> c_int;
     fn oracle_biome_square_size(handle: *const c_void, width: c_int) -> usize;
     fn oracle_biome_square(
@@ -110,7 +116,7 @@ impl CenterBiome {
 }
 
 /// Requires a biome at Y=64 within an inclusive horizontal circle around the target block.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NearbyBiomeFilter {
     biome: CenterBiome,
     radius: u16,
@@ -154,9 +160,118 @@ impl NearbyBiomeFilter {
     }
 }
 
+/// Requires at least `min_count` biome-confirmed Overworld villages whose chunk
+/// centers lie inside the inclusive horizontal circle around the evaluated target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VillageCountFilter {
+    min_count: u16,
+    radius: u16,
+}
+
+impl VillageCountFilter {
+    pub const MAX_MIN_COUNT: u16 = 256;
+    pub const MAX_RADIUS: u16 = 4096;
+
+    pub fn new(min_count: u16, radius: u16) -> Option<Self> {
+        ((1..=Self::MAX_MIN_COUNT).contains(&min_count) && (1..=Self::MAX_RADIUS).contains(&radius))
+            .then_some(Self { min_count, radius })
+    }
+
+    pub fn min_count(self) -> u16 {
+        self.min_count
+    }
+
+    pub fn radius(self) -> u16 {
+        self.radius
+    }
+
+    pub fn supports_target(self, (x, z): (f64, f64)) -> bool {
+        let radius = f64::from(self.radius);
+        Self::region_bounds(x, radius).is_some() && Self::region_bounds(z, radius).is_some()
+    }
+
+    fn region_bounds(center: f64, radius: f64) -> Option<RangeInclusive<i32>> {
+        if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
+            return None;
+        }
+        let min_block = center - radius;
+        let max_block = center + radius;
+        let block_domain = f64::from(i32::MIN + 64)..=f64::from(i32::MAX - 64);
+        if !block_domain.contains(&min_block) || !block_domain.contains(&max_block) {
+            return None;
+        }
+        let region_width = f64::from(VILLAGE.spacing) * 16.0;
+        let min_offset = 8.0;
+        let max_offset = f64::from(VILLAGE.chunk_range - 1) * 16.0 + 8.0;
+        let min_region = ((min_block - max_offset) / region_width).ceil() as i32;
+        let max_region = ((max_block - min_offset) / region_width).floor() as i32;
+        // Guard chunk_x * 16 and chunk_x * 16 + 8 against i32 overflow in visited regions.
+        if min_region <= max_region {
+            let width_i64 = i64::from(VILLAGE.spacing) * 16;
+            let max_chunk_center = i64::from(VILLAGE.chunk_range - 1) * 16 + 8;
+            let low = i64::from(min_region) * width_i64;
+            let high = i64::from(max_region) * width_i64 + max_chunk_center;
+            if low < i64::from(i32::MIN + 64) || high > i64::from(i32::MAX - 64) {
+                return None;
+            }
+        }
+        Some(min_region..=max_region)
+    }
+
+    /// Cheap lower-48-bit geometry gate: rejects seeds whose in-circle candidate
+    /// count is already below `min_count` without running Cubiomes biome checks.
+    pub(crate) fn has_enough_candidates(self, seed: i64, target: (f64, f64)) -> bool {
+        let radius = f64::from(self.radius);
+        let radius_sq = radius * radius;
+        let (Some(rx_range), Some(rz_range)) = (
+            Self::region_bounds(target.0, radius),
+            Self::region_bounds(target.1, radius),
+        ) else {
+            return false;
+        };
+        let min_needed = usize::from(self.min_count);
+        let mut found = 0usize;
+        for rx in rx_range {
+            for rz in rz_range.clone() {
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, &VILLAGE);
+                let (bx, bz) = chunk_to_block_center(cx, cz);
+                let dx = bx - target.0;
+                let dz = bz - target.1;
+                if dx * dx + dz * dz <= radius_sq {
+                    found += 1;
+                    if found >= min_needed {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn collect_candidates(self, seed: i64, target: (f64, f64), out: &mut Vec<(i32, i32)>) {
+        out.clear();
+        let radius = f64::from(self.radius);
+        let radius_sq = radius * radius;
+        let rx_range = Self::region_bounds(target.0, radius).expect("validated village X area");
+        let rz_range = Self::region_bounds(target.1, radius).expect("validated village Z area");
+        for rx in rx_range {
+            for rz in rz_range.clone() {
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, &VILLAGE);
+                let (bx, bz) = chunk_to_block_center(cx, cz);
+                let dx = bx - target.0;
+                let dz = bz - target.1;
+                if dx * dx + dz * dz <= radius_sq {
+                    out.push((cx * 16, cz * 16));
+                }
+            }
+        }
+    }
+}
+
 pub struct BiomeOracle {
     handle: *mut c_void,
     nearby_cache: Vec<c_int>,
+    village_candidates: Vec<(i32, i32)>,
 }
 
 impl BiomeOracle {
@@ -177,7 +292,22 @@ impl BiomeOracle {
         Self {
             handle,
             nearby_cache: Vec::new(),
+            village_candidates: Vec::new(),
         }
+    }
+
+    /// Returns true if the candidate village start chunk has a viable Overworld village biome.
+    pub fn is_village_viable(&mut self, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
+        let (Some(block_x), Some(block_z)) = (chunk_x.checked_mul(16), chunk_z.checked_mul(16))
+        else {
+            return false;
+        };
+        let safe = (i32::MIN + 64)..=(i32::MAX - 64);
+        if !safe.contains(&block_x) || !safe.contains(&block_z) {
+            return false;
+        }
+        self.apply_seed(seed);
+        unsafe { oracle_is_village_viable(self.handle, block_x, block_z) != 0 }
     }
 
     /// Returns true if every coordinate is a viable swamp-hut biome for
@@ -249,6 +379,37 @@ impl BiomeOracle {
         };
         assert_eq!(status, 0, "failed to generate nearby biomes");
         filter.matches_square(&self.nearby_cache)
+    }
+
+    /// Checks whether the already-seeded generator has at least `filter.min_count()`
+    /// biome-confirmed Overworld villages within `filter.radius()` blocks of `target`.
+    pub(crate) fn matches_village_count(
+        &mut self,
+        seed: i64,
+        target: (f64, f64),
+        filter: VillageCountFilter,
+    ) -> bool {
+        filter.collect_candidates(seed, target, &mut self.village_candidates);
+        let min_needed = usize::from(filter.min_count);
+        let total = self.village_candidates.len();
+        if total < min_needed {
+            return false;
+        }
+        let mut confirmed = 0usize;
+        for (index, &(block_x, block_z)) in self.village_candidates.iter().enumerate() {
+            let viable = unsafe { oracle_is_village_viable(self.handle, block_x, block_z) };
+            if viable != 0 {
+                confirmed += 1;
+                if confirmed >= min_needed {
+                    return true;
+                }
+            }
+            let remaining = total - index - 1;
+            if confirmed + remaining < min_needed {
+                return false;
+            }
+        }
+        false
     }
 }
 
@@ -337,6 +498,123 @@ mod tests {
                 oracle.matches_biome_filter((-4320.0, -11200.0), Some(expected)),
                 "{version}"
             );
+        }
+    }
+
+    #[test]
+    fn village_count_validates_bounds_and_i32_safety() {
+        assert!(VillageCountFilter::new(0, 512).is_none());
+        assert!(VillageCountFilter::new(257, 512).is_none());
+        assert!(VillageCountFilter::new(1, 0).is_none());
+        assert!(VillageCountFilter::new(1, 4097).is_none());
+        let filter = VillageCountFilter::new(1, 4096).unwrap();
+        assert!(filter.supports_target((0.0, 0.0)));
+        assert!(filter.supports_target((-590.5, 308.25)));
+        assert!(!filter.supports_target((f64::NAN, 0.0)));
+        assert!(!filter.supports_target((f64::from(i32::MAX), 0.0)));
+        assert!(!filter.supports_target((f64::from(i32::MAX) - 100.0, 0.0)));
+        assert!(!filter.supports_target((f64::from(i32::MIN) + 100.0, 0.0)));
+        // Dead zone around origin: radius 7 has an empty tight region range and zero villages.
+        let dead_zone = VillageCountFilter::new(1, 7).unwrap();
+        assert!(dead_zone.supports_target((0.0, 0.0)));
+        assert!(!dead_zone.has_enough_candidates(0, (0.0, 0.0)));
+        // Public chunk viability rejects overflowing chunk coordinates without panicking.
+        let mut oracle = BiomeOracle::java_1_21_4();
+        assert!(!oracle.is_village_viable(0, 134_217_728, 0));
+        assert!(!oracle.is_village_viable(0, i32::MIN, 0));
+    }
+
+    #[test]
+    fn village_count_matches_boundaries_and_biomes_for_both_java_profiles() {
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+
+            // Seed 2120 exact equality boundary: chunk (-29, -18), center (-456, -280), d=480 from (24, -280).
+            oracle.apply_seed(2120);
+            assert!(!oracle.matches_village_count(
+                2120,
+                (24.0, -280.0),
+                VillageCountFilter::new(1, 479).unwrap()
+            ));
+            assert!(oracle.matches_village_count(
+                2120,
+                (24.0, -280.0),
+                VillageCountFilter::new(1, 480).unwrap()
+            ));
+
+            // Seed 0 whole-block boundaries: 1st confirmed at r=954, 2nd at r=993.
+            oracle.apply_seed(0);
+            assert!(!oracle.matches_village_count(
+                0,
+                (0.0, 0.0),
+                VillageCountFilter::new(1, 953).unwrap()
+            ));
+            assert!(oracle.matches_village_count(
+                0,
+                (0.0, 0.0),
+                VillageCountFilter::new(1, 954).unwrap()
+            ));
+            assert!(!oracle.matches_village_count(
+                0,
+                (0.0, 0.0),
+                VillageCountFilter::new(2, 992).unwrap()
+            ));
+            assert!(oracle.matches_village_count(
+                0,
+                (0.0, 0.0),
+                VillageCountFilter::new(2, 993).unwrap()
+            ));
+
+            // Seed 6: 12 candidates in r=1024, 0 confirmed.
+            oracle.apply_seed(6);
+            let one_1024 = VillageCountFilter::new(1, 1024).unwrap();
+            assert!(one_1024.has_enough_candidates(6, (0.0, 0.0)));
+            assert!(!oracle.matches_village_count(6, (0.0, 0.0), one_1024));
+
+            // Seed 71: 7 confirmed in r=1024.
+            oracle.apply_seed(71);
+            assert!(oracle.matches_village_count(
+                71,
+                (0.0, 0.0),
+                VillageCountFilter::new(7, 1024).unwrap()
+            ));
+            assert!(!oracle.matches_village_count(
+                71,
+                (0.0, 0.0),
+                VillageCountFilter::new(8, 1024).unwrap()
+            ));
+
+            // Seed 257 off-origin meadow village at (4168, 3032): d^2 = 816,768 (903^2 < d^2 < 904^2).
+            oracle.apply_seed(257);
+            assert!(!oracle.matches_village_count(
+                257,
+                (4000.0, 3920.0),
+                VillageCountFilter::new(1, 903).unwrap()
+            ));
+            assert!(oracle.matches_village_count(
+                257,
+                (4000.0, 3920.0),
+                VillageCountFilter::new(1, 904).unwrap()
+            ));
+
+            // Signed 64-bit precision and endpoints.
+            for (seed, min_pass, min_fail) in [
+                (-9_007_199_254_754_573_i64, 1, 2),
+                (i64::MIN, 1, 2),
+                (i64::MAX, 5, 6),
+            ] {
+                oracle.apply_seed(seed);
+                assert!(oracle.matches_village_count(
+                    seed,
+                    (0.0, 0.0),
+                    VillageCountFilter::new(min_pass, 1024).unwrap()
+                ));
+                assert!(!oracle.matches_village_count(
+                    seed,
+                    (0.0, 0.0),
+                    VillageCountFilter::new(min_fail, 1024).unwrap()
+                ));
+            }
         }
     }
 }

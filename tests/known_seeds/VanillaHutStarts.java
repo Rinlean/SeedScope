@@ -6,9 +6,12 @@ class VanillaHutStarts {
     public static void main(String[] args) throws Exception {
         boolean sampleCenters = args.length > 0 && args[0].equals("--center-biomes");
         boolean climateSpawn = args.length > 0 && args[0].equals("--spawn-climate");
-        String[] fixtureArgs = sampleCenters || climateSpawn ? Arrays.copyOfRange(args, 1, args.length) : args;
+        boolean villages = args.length > 0 && args[0].equals("--villages");
+        String[] fixtureArgs = sampleCenters || climateSpawn || villages
+            ? Arrays.copyOfRange(args, 1, args.length) : args;
         if (climateSpawn ? fixtureArgs.length != 1 : fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
             throw new IllegalArgumentException("Usage: VanillaHutStarts SEED REGION_X REGION_Z ..."
+                + " or VanillaHutStarts --villages SEED REGION_X REGION_Z ..."
                 + " or VanillaHutStarts --center-biomes SEED BLOCK_X BLOCK_Z ..."
                 + " or VanillaHutStarts --spawn-climate SEED");
         }
@@ -26,7 +29,8 @@ class VanillaHutStarts {
             },
             (resources, reloadables, registries, dimensions) -> {
                 try (resources) {
-                    inspect(seed, fixtureArgs, resources, registries.a(), dimensions, sampleCenters, climateSpawn);
+                    inspect(seed, fixtureArgs, resources, registries.a(), dimensions,
+                        sampleCenters, climateSpawn, villages);
                     return null;
                 } catch (Exception error) {
                     throw new RuntimeException(error);
@@ -35,7 +39,7 @@ class VanillaHutStarts {
     }
 
     static void inspect(long seed, String[] args, auf resources, kf registry, edo dimensions,
-            boolean sampleCenters, boolean climateSpawn) throws Exception {
+            boolean sampleCenters, boolean climateSpawn, boolean villages) throws Exception {
         var stem = dimensions.a(eau.b).orElseThrow();
         var generator = dimensions.a();
         var height = dgl.e(stem.a().a().n(), stem.a().a().o());
@@ -56,9 +60,8 @@ class VanillaHutStarts {
         var options = new edr(seed, true, false);
         // Generating starts only uses the manager to read and write the supplied chunk.
         var structureManager = new dhf(null, options, null);
-        var hutSet = registry.e(mc.aW).a(akv.b("swamp_huts"));
-        var placement = (eoi) hutSet.b();
-        var hut = hutSet.a().getFirst().a().a();
+        var structureSet = registry.e(mc.aW).a(akv.b(villages ? "villages" : "swamp_huts"));
+        var placement = (eoi) structureSet.b();
         System.out.printf("seed=%d height=[%d,%d) structures=%b spacing=%d separation=%d salt=%d spread=%s%n",
             seed, height.L_(), height.L_() + height.M_(), structureManager.a(),
             placement.a(), placement.b(), placement.i(), placement.c().c());
@@ -67,6 +70,7 @@ class VanillaHutStarts {
         try (var level = storage.d("overworld")) {
             var templates = new erq(resources, level, bao.a(), registry.e(mc.f));
             var context = new eod(resources, registry, templates);
+            var biomeSource = generator.d();
             for (int i = 1; i < args.length; i += 2) {
                 int regionX = Integer.parseInt(args[i]);
                 int regionZ = Integer.parseInt(args[i + 1]);
@@ -79,16 +83,53 @@ class VanillaHutStarts {
                 if (structureManager.a()) {
                     generator.a(registry, state, structureManager, chunk, templates, dgj.i);
                 }
-                var biomeSource = generator.d();
-                var hutContext = new enn.a(registry, generator, biomeSource, noise, templates,
-                    seed, pos, height, hut.a()::a);
-                var point = hut.a(hutContext).orElseThrow().b();
-                var biome = biomeSource.getNoiseBiome(kc.a(point.u()), kc.a(point.v()),
-                    kc.a(point.w()), noise.b());
-                var start = chunk.a(hut);
-                System.out.printf("region=(%d,%d) chunk=%s biome=%s sample=%s swamp_hut=%s%n",
-                    regionX, regionZ, pos, biome.e().orElseThrow().a(), point,
-                    start != null && start.b() ? start.a(context, pos) : "absent");
+                if (villages) {
+                    String foundId = "absent";
+                    String foundPoint = "none";
+                    String foundBiome = "unknown";
+                    for (var entry : structureSet.a()) {
+                        var structure = entry.a().a();
+                        var start = chunk.a(structure);
+                        if (start != null && start.b()) {
+                            foundId = entry.a().e().orElseThrow().a().toString();
+                            var sCtx = new enn.a(registry, generator, biomeSource, noise, templates,
+                                seed, pos, height, structure.a()::a);
+                            var genStub = structure.a(sCtx);
+                            if (genStub.isPresent()) {
+                                var pt = genStub.get().b();
+                                foundPoint = pt.toString();
+                                foundBiome = biomeSource.getNoiseBiome(kc.a(pt.u()), kc.a(pt.v()),
+                                    kc.a(pt.w()), noise.b()).e().orElseThrow().a().toString();
+                            }
+                            break;
+                        }
+                    }
+                    if (foundId.equals("absent")) {
+                        var sampleStructure = structureSet.a().getFirst().a().a();
+                        var sCtx = new enn.a(registry, generator, biomeSource, noise, templates,
+                            seed, pos, height, sampleStructure.a()::a);
+                        var genStub = sampleStructure.a(sCtx);
+                        if (genStub.isPresent()) {
+                            var pt = genStub.get().b();
+                            foundPoint = pt.toString();
+                            foundBiome = biomeSource.getNoiseBiome(kc.a(pt.u()), kc.a(pt.v()),
+                                kc.a(pt.w()), noise.b()).e().orElseThrow().a().toString();
+                        }
+                    }
+                    System.out.printf("region=(%d,%d) chunk=%s biome=%s sample=%s village=%s%n",
+                        regionX, regionZ, pos, foundBiome, foundPoint, foundId);
+                } else {
+                    var hut = structureSet.a().getFirst().a().a();
+                    var hutContext = new enn.a(registry, generator, biomeSource, noise, templates,
+                        seed, pos, height, hut.a()::a);
+                    var point = hut.a(hutContext).orElseThrow().b();
+                    var biome = biomeSource.getNoiseBiome(kc.a(point.u()), kc.a(point.v()),
+                        kc.a(point.w()), noise.b());
+                    var start = chunk.a(hut);
+                    System.out.printf("region=(%d,%d) chunk=%s biome=%s sample=%s swamp_hut=%s%n",
+                        regionX, regionZ, pos, biome.e().orElseThrow().a(), point,
+                        start != null && start.b() ? start.a(context, pos) : "absent");
+                }
             }
         }
     }

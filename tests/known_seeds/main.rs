@@ -39,9 +39,10 @@ fn tighter_radius_rejects_seed_2120() {
     assert!(tight.evaluate(2120).is_none());
 }
 use mc_seed_finder::{
-    biome::{BiomeOracle, JavaVersion},
+    biome::{BiomeOracle, JavaVersion, VillageCountFilter},
     placement::{chunk_to_block_center, get_structure_chunk},
-    structures::SWAMP_HUT,
+    structures::{SWAMP_HUT, VILLAGE},
+    HutSearchRecipe, SearchFilters,
 };
 
 #[test]
@@ -74,6 +75,128 @@ fn native_placement_and_viability_match_both_vanilla_profiles() {
                 present,
                 "Java {version}, seed {seed}, chunk {chunk:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn native_village_placement_and_viability_match_both_vanilla_profiles() {
+    // Verified against Mojang Java 1.21.1 and 1.21.4 server jars (--villages).
+    let fixtures = [
+        (0, (1, 1), (38, 45), true),
+        (0, (0, 1), (17, 59), true),
+        (0, (0, 0), (15, 2), false),
+        (2120, (-1, -1), (-29, -18), true),
+        (2120, (0, 0), (14, 19), false),
+        (6, (-2, -1), (-43, -28), false),
+        (71, (0, -2), (25, -60), true),
+        (71, (0, -1), (25, -19), true),
+        (71, (1, -1), (55, -12), true),
+        (71, (1, 0), (37, 5), true),
+        (71, (-2, 0), (-61, 4), true),
+        (54382, (0, -1), (23, -21), true),
+        (54382, (0, 1), (22, 47), true),
+        (54382, (-2, -1), (-62, -21), false),
+        (257, (7, 5), (260, 189), true),
+        (-9_007_199_254_754_573, (-1, 0), (-11, 9), true),
+    ];
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        for (seed, (rx, rz), chunk, present) in fixtures {
+            assert_eq!(
+                get_structure_chunk(seed, rx, rz, &VILLAGE),
+                chunk,
+                "seed {seed}, region ({rx}, {rz})"
+            );
+            assert_eq!(
+                oracle.is_village_viable(seed, chunk.0, chunk.1),
+                present,
+                "Java {version}, seed {seed}, chunk {chunk:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn village_count_filters_double_quad_and_spawn_without_changing_cluster_order() {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // Seed 2120 at target (24, -280): confirmed village (-456, -280) at exact distance 480.
+        let recipe_2120 = HutSearchRecipe {
+            target: (24.0, -280.0),
+            target_radius: 512.0,
+            hut_radius: 128.0,
+            center_biome: None,
+        };
+        for (radius, expected) in [(479, 0), (480, 1)] {
+            let filters = SearchFilters {
+                nearby_biome: None,
+                village_count: VillageCountFilter::new(1, radius),
+            };
+            let (_, hits) = mc_seed_finder::find_confirmed_double_with_filters(
+                2120,
+                1,
+                recipe_2120,
+                version,
+                None,
+                filters,
+                Some(1),
+            );
+            assert_eq!(hits.len(), expected, "Java {version} radius {radius}");
+            if let Some(hit) = hits.first() {
+                assert_eq!(hit.hut_coords(), [(-200.0, -392.0), (8.0, -328.0)]);
+            }
+        }
+
+        // Seed 257 at (4000, 3920): meadow village at (4168, 3032), d^2 = 816,768 (903..904).
+        let recipe_257 = HutSearchRecipe {
+            target: (4000.0, 3920.0),
+            target_radius: 16.0,
+            hut_radius: 128.0,
+            center_biome: None,
+        };
+        for (radius, expected) in [(903, 0), (904, 1)] {
+            let filters = SearchFilters {
+                nearby_biome: None,
+                village_count: VillageCountFilter::new(1, radius),
+            };
+            let (_, hits) = mc_seed_finder::find_confirmed_double_with_filters(
+                257,
+                1,
+                recipe_257,
+                version,
+                None,
+                filters,
+                Some(1),
+            );
+            assert_eq!(
+                hits.len(),
+                expected,
+                "Java {version} seed 257 radius {radius}"
+            );
+        }
+
+        // Seed 54382 quad at origin: 2 confirmed villages in r=1024.
+        let recipe_54382 = HutSearchRecipe {
+            target: (0.0, 0.0),
+            target_radius: 512.0,
+            hut_radius: 256.0,
+            center_biome: None,
+        };
+        for (min_count, expected) in [(2, 1), (3, 0)] {
+            let filters = SearchFilters {
+                nearby_biome: None,
+                village_count: VillageCountFilter::new(min_count, 1024),
+            };
+            let (_, hits) = mc_seed_finder::find_confirmed_quad_with_filters(
+                54382,
+                1,
+                recipe_54382,
+                version,
+                None,
+                filters,
+                Some(1),
+            );
+            assert_eq!(hits.len(), expected, "Java {version} quad min {min_count}");
         }
     }
 }

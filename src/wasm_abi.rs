@@ -5,19 +5,23 @@
 //! linear memory without converting seeds through IEEE-754 `Number`.
 
 use crate::{
-    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter},
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
-    HutSearchRecipe,
+    HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 1;
-pub const REQUEST_HEADER_BYTES: usize = 68;
+pub const ABI_VERSION: u32 = 2;
+pub const REQUEST_HEADER_BYTES: usize = 76;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS: u8 = 1 << 0;
+const REQ_FLAG_HAS_MIN_VILLAGES: u8 = 1 << 1;
+const REQ_FLAG_HAS_VILLAGE_RADIUS: u8 = 1 << 2;
+const REQ_FLAGS_SUPPORTED: u8 =
+    REQ_FLAG_HAS_NEARBY_RADIUS | REQ_FLAG_HAS_MIN_VILLAGES | REQ_FLAG_HAS_VILLAGE_RADIUS;
 const RESP_FLAG_EXPLICIT_TARGET: u8 = 1 << 0;
 
 #[repr(u8)]
@@ -57,6 +61,10 @@ pub enum AbiErrorCode {
     InvalidNearbyBiomeRadius = 11,
     IncompleteNearbyBiome = 12,
     InvalidNearbyBiomeArea = 13,
+    InvalidMinVillages = 14,
+    InvalidVillageRadius = 15,
+    IncompleteVillageCount = 16,
+    InvalidVillageCountArea = 17,
 }
 
 impl AbiErrorCode {
@@ -75,6 +83,10 @@ impl AbiErrorCode {
             11 => Some(Self::InvalidNearbyBiomeRadius),
             12 => Some(Self::IncompleteNearbyBiome),
             13 => Some(Self::InvalidNearbyBiomeArea),
+            14 => Some(Self::InvalidMinVillages),
+            15 => Some(Self::InvalidVillageRadius),
+            16 => Some(Self::IncompleteVillageCount),
+            17 => Some(Self::InvalidVillageCountArea),
             _ => None,
         }
     }
@@ -95,6 +107,8 @@ pub struct ScanRequest {
     pub center_biome: String,
     pub nearby_biome: String,
     pub nearby_biome_radius: Option<u32>,
+    pub min_villages: Option<u32>,
+    pub village_radius: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +138,7 @@ struct ValidatedRequest {
     start_seed: i64,
     count: i64,
     recipe: JobRecipe,
-    nearby_biome: Option<NearbyBiomeFilter>,
+    filters: SearchFilters,
     fixed_target: (f64, f64),
     has_explicit_target: bool,
 }
@@ -145,13 +159,32 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
         JavaVersion::V1_21_1 => 0_u8,
         JavaVersion::V1_21_4 => 1_u8,
     };
-    let (flags, nearby_radius) = match req.nearby_biome_radius {
-        Some(radius) => (REQ_FLAG_HAS_NEARBY_RADIUS, radius),
-        None => (0_u8, 0_u32),
+    let mut flags = 0_u8;
+    let nearby_radius = match req.nearby_biome_radius {
+        Some(radius) => {
+            flags |= REQ_FLAG_HAS_NEARBY_RADIUS;
+            radius
+        }
+        None => 0_u32,
+    };
+    let min_villages = match req.min_villages {
+        Some(min) => {
+            flags |= REQ_FLAG_HAS_MIN_VILLAGES;
+            min
+        }
+        None => 0_u32,
+    };
+    let village_radius = match req.village_radius {
+        Some(radius) => {
+            flags |= REQ_FLAG_HAS_VILLAGE_RADIUS;
+            radius
+        }
+        None => 0_u32,
     };
 
-    let mut out =
-        Vec::with_capacity(REQUEST_HEADER_BYTES + target_biome.len() + center_biome.len() + nearby_biome.len());
+    let mut out = Vec::with_capacity(
+        REQUEST_HEADER_BYTES + target_biome.len() + center_biome.len() + nearby_biome.len(),
+    );
     out.extend_from_slice(&ABI_VERSION.to_le_bytes());
     out.push(mode_byte);
     out.push(version_byte);
@@ -168,6 +201,8 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     out.extend_from_slice(&center_len.to_le_bytes());
     out.extend_from_slice(&nearby_len.to_le_bytes());
     out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&min_villages.to_le_bytes());
+    out.extend_from_slice(&village_radius.to_le_bytes());
     out.extend_from_slice(target_biome);
     out.extend_from_slice(center_biome);
     out.extend_from_slice(nearby_biome);
@@ -190,12 +225,12 @@ pub fn handle_scan(raw: &[u8]) -> Vec<u8> {
         Ok(valid) => valid,
         Err((code, message)) => return encode_error(code, message),
     };
-    let Ok(mut job) = SearchJob::new_with_recipe(
+    let Ok(mut job) = SearchJob::new_with_filters(
         valid.start_seed,
         valid.count,
         valid.count,
         valid.recipe,
-        valid.nearby_biome,
+        valid.filters,
         valid.mode,
         valid.version,
     ) else {
@@ -289,7 +324,7 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     if raw.len() < REQUEST_HEADER_BYTES {
         return Err((
             AbiErrorCode::MalformedRequest,
-            "request buffer is shorter than the 68-byte header",
+            "request buffer is shorter than the 76-byte header",
         ));
     }
     if read_u32(raw, 0) != ABI_VERSION {
@@ -323,13 +358,15 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         "target kind must be origin (0), custom overworld (1), custom nether (2), or estimated spawn (3)",
     ))?;
     let flags = raw[7];
-    if (flags & !REQ_FLAG_HAS_NEARBY_RADIUS) != 0 {
+    if (flags & !REQ_FLAGS_SUPPORTED) != 0 {
         return Err((
             AbiErrorCode::MalformedRequest,
             "request flags contain unsupported bits",
         ));
     }
     let has_nearby_radius = (flags & REQ_FLAG_HAS_NEARBY_RADIUS) != 0;
+    let has_min_villages = (flags & REQ_FLAG_HAS_MIN_VILLAGES) != 0;
+    let has_village_radius = (flags & REQ_FLAG_HAS_VILLAGE_RADIUS) != 0;
 
     let start_seed = read_i64(raw, 8);
     let count = read_i64(raw, 16);
@@ -348,8 +385,11 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
             "request reserved header field must be zero",
         ));
     }
+    let min_villages = read_u32(raw, 68);
+    let village_radius = read_u32(raw, 72);
 
-    let expected_len = REQUEST_HEADER_BYTES + target_biome_len + center_biome_len + nearby_biome_len;
+    let expected_len =
+        REQUEST_HEADER_BYTES + target_biome_len + center_biome_len + nearby_biome_len;
     if raw.len() != expected_len {
         return Err((
             AbiErrorCode::MalformedRequest,
@@ -397,9 +437,7 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
             target_biome: None,
         }
         .is_supported(),
-        AbiTargetKind::Origin
-        | AbiTargetKind::CustomOverworld
-        | AbiTargetKind::CustomNether => {
+        AbiTargetKind::Origin | AbiTargetKind::CustomOverworld | AbiTargetKind::CustomNether => {
             supports_search_area(fixed_target, target_radius, hut_radius)
         }
     };
@@ -466,6 +504,49 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         }
     };
 
+    let village_count = match (has_min_villages, has_village_radius) {
+        (false, false) => {
+            if min_villages != 0 || village_radius != 0 {
+                return Err((
+                    AbiErrorCode::MalformedRequest,
+                    "village count fields must be zero when unset",
+                ));
+            }
+            None
+        }
+        (true, false) | (false, true) => {
+            return Err((
+                AbiErrorCode::IncompleteVillageCount,
+                "minimum villages and village radius must be provided together",
+            ));
+        }
+        (true, true) => {
+            let min = u16::try_from(min_villages)
+                .ok()
+                .filter(|v| (1..=VillageCountFilter::MAX_MIN_COUNT).contains(v))
+                .ok_or((
+                    AbiErrorCode::InvalidMinVillages,
+                    "minimum villages must be a whole number from 1 to 256",
+                ))?;
+            let radius = u16::try_from(village_radius)
+                .ok()
+                .filter(|v| (1..=VillageCountFilter::MAX_RADIUS).contains(v))
+                .ok_or((
+                    AbiErrorCode::InvalidVillageRadius,
+                    "village radius must be a whole number from 1 to 4096",
+                ))?;
+            let filter = VillageCountFilter::new(min, radius).expect("validated village bounds");
+            if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
+            {
+                return Err((
+                    AbiErrorCode::InvalidVillageCountArea,
+                    "village search area is out of bounds",
+                ));
+            }
+            Some(filter)
+        }
+    };
+
     let recipe = match target_kind {
         AbiTargetKind::EstimatedSpawn => JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
             target_radius,
@@ -473,17 +554,17 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
             center_biome,
             target_biome,
         }),
-        AbiTargetKind::Origin
-        | AbiTargetKind::CustomOverworld
-        | AbiTargetKind::CustomNether => JobRecipe::Fixed {
-            recipe: HutSearchRecipe {
-                target: fixed_target,
-                target_radius,
-                hut_radius,
-                center_biome,
-            },
-            target_biome,
-        },
+        AbiTargetKind::Origin | AbiTargetKind::CustomOverworld | AbiTargetKind::CustomNether => {
+            JobRecipe::Fixed {
+                recipe: HutSearchRecipe {
+                    target: fixed_target,
+                    target_radius,
+                    hut_radius,
+                    center_biome,
+                },
+                target_biome,
+            }
+        }
     };
 
     Ok(ValidatedRequest {
@@ -492,7 +573,10 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         start_seed,
         count,
         recipe,
-        nearby_biome,
+        filters: SearchFilters {
+            nearby_biome,
+            village_count,
+        },
         fixed_target,
         has_explicit_target,
     })

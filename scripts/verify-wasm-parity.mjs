@@ -92,6 +92,12 @@ function buildApiQuery(req) {
   if (req.nearbyBiomeRadius !== undefined && req.nearbyBiomeRadius !== null) {
     params.set("nearby_biome_radius", String(req.nearbyBiomeRadius));
   }
+  if (req.minVillages !== undefined && req.minVillages !== null) {
+    params.set("min_villages", String(req.minVillages));
+  }
+  if (req.villageRadius !== undefined && req.villageRadius !== null) {
+    params.set("village_radius", String(req.villageRadius));
+  }
   return params.toString();
 }
 
@@ -438,6 +444,102 @@ async function main() {
           targetBiome: "pale_garden",
         },
       },
+      {
+        label: "village-count-exact-edge-479 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "2120",
+          count: "1",
+          targetX: 24,
+          targetZ: -280,
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 479,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "village-count-exact-edge-480 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "overworld",
+          startSeed: "2120",
+          count: "1",
+          targetX: 24,
+          targetZ: -280,
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 480,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "village-count-nether-257-r903 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 903,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "village-count-nether-257-r904 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 904,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].targetX, 4000);
+          assert.equal(res.results[0].targetZ, 3920);
+        },
+      },
+      {
+        label: "village-count-estimated-spawn-window",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "2000",
+          count: "550",
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 512,
+        },
+        check(res) {
+          assert.ok(res.results.length > 0, "expected estimated-spawn village matches");
+        },
+      },
     ];
 
     for (const testCase of cases) {
@@ -538,6 +640,40 @@ async function main() {
           hutRadius: 256,
           centerBiome: "swamp",
           targetBiome: "forest",
+        },
+      },
+      {
+        label: "cli-village-count-2120-edge-480",
+        args: [
+          "search",
+          "1",
+          "--start-seed",
+          "2120",
+          "--mode",
+          "double",
+          "--target-x",
+          "24",
+          "--target-z",
+          "-280",
+          "--min-villages",
+          "1",
+          "--village-radius",
+          "480",
+          "--threads",
+          "2",
+        ],
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "2120",
+          count: "1",
+          targetX: 24,
+          targetZ: -280,
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 480,
         },
       },
     ];
@@ -740,6 +876,67 @@ async function main() {
           hutRadius: 1,
           nearbyBiome: "plains",
           nearbyBiomeRadius: 85,
+        },
+      },
+      {
+        label: "village-incomplete-min-only",
+        expectedError: "IncompleteVillageCount",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+        },
+      },
+      {
+        label: "village-min-0",
+        expectedError: "InvalidMinVillages",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 0,
+          villageRadius: 512,
+        },
+      },
+      {
+        label: "village-radius-4097",
+        expectedError: "InvalidVillageRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 4097,
+        },
+      },
+      {
+        label: "village-area-out-of-bounds",
+        expectedError: "InvalidVillageCountArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: 2147483500,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          minVillages: 1,
+          villageRadius: 512,
         },
       },
     ];

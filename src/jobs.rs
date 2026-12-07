@@ -3,13 +3,13 @@
 use crate::{
     biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
     conditions::{DoubleHutMatch, QuadHutMatch},
-    find_confirmed_double_with_biome_filters, find_confirmed_quad_with_biome_filters,
+    find_confirmed_double_with_filters, find_confirmed_quad_with_filters,
     search::last_seed,
     spawn::{
-        find_confirmed_double_near_spawn_with_biome, find_confirmed_quad_near_spawn_with_biome,
+        find_confirmed_double_near_spawn_with_filters, find_confirmed_quad_near_spawn_with_filters,
         EstimatedSpawnMatch, EstimatedSpawnRecipe,
     },
-    HutSearchRecipe,
+    HutSearchRecipe, SearchFilters,
 };
 use std::fmt;
 
@@ -84,7 +84,7 @@ pub struct JobBatch {
 #[derive(Debug)]
 pub struct SearchJob {
     recipe: JobRecipe,
-    nearby_biome: Option<NearbyBiomeFilter>,
+    filters: SearchFilters,
     version: JavaVersion,
     mode: JobMode,
     batch_size: i64,
@@ -142,6 +142,29 @@ impl SearchJob {
         mode: JobMode,
         version: JavaVersion,
     ) -> Result<Self, JobError> {
+        Self::new_with_filters(
+            start_seed,
+            count,
+            batch_size,
+            recipe,
+            SearchFilters {
+                nearby_biome,
+                village_count: None,
+            },
+            mode,
+            version,
+        )
+    }
+
+    pub fn new_with_filters(
+        start_seed: i64,
+        count: i64,
+        batch_size: i64,
+        recipe: JobRecipe,
+        filters: SearchFilters,
+        mode: JobMode,
+        version: JavaVersion,
+    ) -> Result<Self, JobError> {
         last_seed(start_seed, count).ok_or(JobError::InvalidSeedInterval)?;
         if batch_size <= 0 {
             return Err(JobError::InvalidBatchSize);
@@ -153,7 +176,7 @@ impl SearchJob {
         }
         Ok(Self {
             recipe,
-            nearby_biome,
+            filters,
             version,
             mode,
             batch_size,
@@ -184,13 +207,13 @@ impl SearchJob {
                     target_biome,
                 },
             ) => {
-                let (_, hits) = find_confirmed_double_with_biome_filters(
+                let (_, hits) = find_confirmed_double_with_filters(
                     start_seed,
                     count,
                     recipe,
                     self.version,
                     target_biome,
-                    self.nearby_biome,
+                    self.filters,
                     threads,
                 );
                 JobMatches::Double(hits)
@@ -202,35 +225,35 @@ impl SearchJob {
                     target_biome,
                 },
             ) => {
-                let (_, hits) = find_confirmed_quad_with_biome_filters(
+                let (_, hits) = find_confirmed_quad_with_filters(
                     start_seed,
                     count,
                     recipe,
                     self.version,
                     target_biome,
-                    self.nearby_biome,
+                    self.filters,
                     threads,
                 );
                 JobMatches::Quad(hits)
             }
             (JobMode::Double, JobRecipe::EstimatedSpawn(recipe)) => {
-                let (_, hits) = find_confirmed_double_near_spawn_with_biome(
+                let (_, hits) = find_confirmed_double_near_spawn_with_filters(
                     start_seed,
                     count,
                     recipe,
                     self.version,
-                    self.nearby_biome,
+                    self.filters,
                     threads,
                 );
                 JobMatches::SpawnDouble(hits)
             }
             (JobMode::Quad, JobRecipe::EstimatedSpawn(recipe)) => {
-                let (_, hits) = find_confirmed_quad_near_spawn_with_biome(
+                let (_, hits) = find_confirmed_quad_near_spawn_with_filters(
                     start_seed,
                     count,
                     recipe,
                     self.version,
-                    self.nearby_biome,
+                    self.filters,
                     threads,
                 );
                 JobMatches::SpawnQuad(hits)

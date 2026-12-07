@@ -8,7 +8,7 @@ The goal is a standalone seed finder with the search and result-inspection capab
 
 | Capability | Status |
 | --- | --- |
-| Java double and quad witch-hut searches | The CLI and local web app support origin, estimated spawn, and custom targets. Target, cluster-center, and nearby biome conditions and end-to-end timing are available. See the [coverage limits](architecture.md#accuracy-and-coverage). |
+| Java double and quad witch-hut searches | The CLI and local web app support origin, estimated spawn, and custom targets. Target, cluster-center, nearby-biome, and village-count conditions and end-to-end timing are available. See the [coverage limits](architecture.md#accuracy-and-coverage). |
 | Public browser delivery | **Current evidence:** A hosted Cloudflare WASM preview reproduces one double-hut recipe (desktop Chrome and desktop mobile emulation verified; physical phone measurements pending). **Decided direction:** Static-hosted public web app (Cloudflare Pages primary target, GitHub Pages compatible, current prototype preview on Cloudflare Workers Static Assets) running full-parity searches on the visitor's CPU via WebAssembly and Web Workers, with no hosted search API or local install. |
 | Result inspection | The local web app plots the target, huts, and AFK point and shows the evaluated recipe. Exact seed copy and CSV export are available. |
 | Live results, stop and continue, saved searches | Live results, Stop, and Continue work while the page and engine are open. Saved searches are planned. |
@@ -45,6 +45,7 @@ against it.
 ### 3. Ship one complete Java search workflow
 
 - **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset. The native library, CLI, loopback API, and local web app now support custom X/Z and optional center biome sampling.
+- **Village count.** `VillageCountFilter` in `SearchFilters` requires `min_villages` (1–256) and `village_radius` (1–4096 whole Overworld blocks). It counts biome-confirmed villages whose chunk centers fall in the inclusive horizontal circle around the target, confirmed with Cubiomes `isViableStructurePos(Village, ...)`. Java 1.21.1 and 1.21.4 behavior is checked against vanilla fixtures; the loopback API accepts both values as query parameters.
 - **Job.** The loopback app processes bounded seed batches in Rust and shows progress and confirmed results as batches finish. Stop pauses at a completed batch boundary. Continue keeps the recipe and resumes at the next unchecked seed. Search starts a new job with the current settings.
 - **Result inspection.** The selected-result view plots the target, hut centers, and candidate AFK point at a shared block scale. It shows the evaluated edition, version, and recipe. Seed copy and CSV preserve exact signed digits.
 
