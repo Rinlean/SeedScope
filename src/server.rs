@@ -1,7 +1,7 @@
 use crate::{
     biome::{
-        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureCountFilter,
-        VillageCountFilter,
+        BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
+        NearbyBiomeFilter, StructureCountFilter, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -85,6 +85,11 @@ fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()>
         }
         if let Some(query) = path.strip_prefix("/api/search?") {
             return search_response(&mut stream, query);
+        }
+        if method == Some("GET") {
+            if let Some(query) = path.strip_prefix("/api/biomes?") {
+                return biomes_response(&mut stream, query);
+            }
         }
         if method == Some("POST") && path.starts_with("/api/jobs/") {
             let origin = lines.take_while(|line| !line.is_empty()).find_map(|line| {
@@ -256,6 +261,78 @@ fn invalid_job_request() -> (u16, String) {
 fn search_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
     let (status, body) = execute_search_query(query);
     respond(stream, status, "application/json", &body)
+}
+
+fn biomes_response(stream: &mut TcpStream, query: &str) -> std::io::Result<()> {
+    let (status, content_type, body) = execute_biomes_query(query);
+    respond_bytes(stream, status, content_type, &body)
+}
+
+fn execute_biomes_query(query: &str) -> (u16, &'static str, Vec<u8>) {
+    let invalid = || {
+        (
+            400,
+            "application/json",
+            br#"{"error":"Invalid biome map parameters"}"#.to_vec(),
+        )
+    };
+    let Some((seed, version, request)) = parse_biomes_query(query) else {
+        return invalid();
+    };
+    let mut oracle = BiomeOracle::for_java_version(version);
+    let biomes = oracle.sample_biome_grid(seed, request);
+    (200, "application/octet-stream", biomes)
+}
+
+fn parse_biomes_query(query: &str) -> Option<(i64, JavaVersion, BiomeMapRequest)> {
+    if query.split('&').any(|pair| {
+        pair.split_once('=')
+            .map_or(pair, |(key, _)| key)
+            .contains('%')
+    }) {
+        return None;
+    }
+    let seed = parse_signed_i64_value(single_query_value(query, "seed")??)?;
+    let version = match single_query_value(query, "version")? {
+        Some(raw) => raw.parse::<JavaVersion>().ok()?,
+        None => JavaVersion::default(),
+    };
+    let scale = match single_query_value(query, "scale")? {
+        Some(raw) => raw.parse::<u16>().ok()?,
+        None => 4,
+    };
+    let origin_x = parse_signed_i32_value(single_query_value(query, "x")??)?;
+    let origin_z = parse_signed_i32_value(single_query_value(query, "z")??)?;
+    let width = single_query_value(query, "width")??.parse::<u16>().ok()?;
+    let height = single_query_value(query, "height")??.parse::<u16>().ok()?;
+    let request = BiomeMapRequest::new(scale, origin_x, origin_z, width, height)?;
+    Some((seed, version, request))
+}
+
+fn parse_signed_i64_value(value: &str) -> Option<i64> {
+    if let Some(digits) = value
+        .strip_prefix("%2B")
+        .or_else(|| value.strip_prefix("%2b"))
+    {
+        if digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return digits.parse().ok();
+        }
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn parse_signed_i32_value(value: &str) -> Option<i32> {
+    if let Some(digits) = value
+        .strip_prefix("%2B")
+        .or_else(|| value.strip_prefix("%2b"))
+    {
+        if digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return digits.parse().ok();
+        }
+        return None;
+    }
+    value.parse().ok()
 }
 
 fn execute_search_query(query: &str) -> (u16, String) {
@@ -484,17 +561,7 @@ fn parse_start_seed(query: &str) -> Option<i64> {
     let Some(value) = query_value(query, "start_seed") else {
         return Some(0);
     };
-    // URLSearchParams encodes a literal plus sign.
-    if let Some(digits) = value
-        .strip_prefix("%2B")
-        .or_else(|| value.strip_prefix("%2b"))
-    {
-        if digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return digits.parse().ok();
-        }
-        return None;
-    }
-    value.parse().ok()
+    parse_signed_i64_value(value)
 }
 
 fn parse_optional_param<T: FromStr>(query: &str, key: &str, default: T) -> Option<T> {
@@ -583,6 +650,15 @@ fn respond(
     content_type: &str,
     body: &str,
 ) -> std::io::Result<()> {
+    respond_bytes(stream, status, content_type, body.as_bytes())
+}
+
+fn respond_bytes(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -590,12 +666,17 @@ fn respond(
         409 => "Conflict",
         _ => "Not Found",
     };
-    write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+    write!(
+        stream,
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(body)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_asset, execute_search_query, LoopbackJobs};
+    use super::{bundled_asset, execute_biomes_query, execute_search_query, LoopbackJobs};
 
     const JOB: &str = "0123456789abcdef0123456789abcdef";
 
@@ -1317,6 +1398,45 @@ mod tests {
                 assert_eq!(status, 200, "{one_shot}");
                 assert_eq!(!result_entries(&one_shot).is_empty(), matched, "{query}");
             }
+        }
+    }
+
+    #[test]
+    fn biomes_api_returns_exact_grid_bytes_and_validates_inputs() {
+        use crate::biome::{BiomeMapRequest, BiomeOracle, JavaVersion};
+
+        for (version_str, version) in [("1.21.1", JavaVersion::V1_21_1), ("1.21.4", JavaVersion::V1_21_4)] {
+            let seed = -9_007_199_254_754_573_i64;
+            let query = format!("seed={seed}&version={version_str}&scale=4&x=-16&z=-12&width=24&height=20");
+            let (status, content_type, body) = execute_biomes_query(&query);
+            assert_eq!(status, 200);
+            assert_eq!(content_type, "application/octet-stream");
+            let mut oracle = BiomeOracle::for_java_version(version);
+            let expected =
+                oracle.sample_biome_grid(seed, BiomeMapRequest::new(4, -16, -12, 24, 20).unwrap());
+            assert_eq!(body, expected);
+        }
+
+        // Version difference on seed 257 (-4320, -11200) -> dark_forest (1.21.1) vs pale_garden (1.21.4)
+        let (s1, _, b1) = execute_biomes_query("seed=%2B257&version=1.21.1&scale=1&x=-4320&z=-11200&width=1&height=1");
+        let (s4, _, b4) = execute_biomes_query("seed=%2B257&version=1.21.4&scale=1&x=-4320&z=-11200&width=1&height=1");
+        assert_eq!((s1, s4), (200, 200));
+        assert_ne!(b1, b4);
+
+        for invalid in [
+            "x=0&z=0&width=8&height=8",
+            "seed=0&x=0&z=0&width=8",
+            "seed=0&scale=8&x=0&z=0&width=8&height=8",
+            "seed=0&scale=4&x=0&z=0&width=0&height=8",
+            "seed=0&scale=4&x=0&z=0&width=257&height=8",
+            "seed=0&version=1.20&scale=4&x=0&z=0&width=8&height=8",
+            "seed=0&scale=64&x=40000000&z=0&width=8&height=8",
+            "seed=0&seed=1&scale=4&x=0&z=0&width=8&height=8",
+            "seed=0&%73cale=4&x=0&z=0&width=8&height=8",
+        ] {
+            let (status, content_type, _) = execute_biomes_query(invalid);
+            assert_eq!(status, 400, "{invalid}");
+            assert_eq!(content_type, "application/json", "{invalid}");
         }
     }
 }

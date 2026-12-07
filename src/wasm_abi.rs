@@ -6,8 +6,8 @@
 
 use crate::{
     biome::{
-        BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureCountFilter,
-        VillageCountFilter,
+        BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
+        NearbyBiomeFilter, StructureCountFilter, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -17,9 +17,11 @@ use crate::{
     HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 pub const REQUEST_HEADER_BYTES: usize = 96;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
+pub const BIOME_REQUEST_BYTES: usize = 28;
+pub const BIOME_RESPONSE_HEADER_BYTES: usize = 16;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS: u8 = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES: u8 = 1 << 1;
@@ -89,6 +91,7 @@ pub enum AbiErrorCode {
     InvalidStructureRadius = 24,
     IncompleteStructureCount = 25,
     InvalidStructureCountArea = 26,
+    InvalidBiomeMapRequest = 27,
 }
 
 impl AbiErrorCode {
@@ -120,6 +123,7 @@ impl AbiErrorCode {
             24 => Some(Self::InvalidStructureRadius),
             25 => Some(Self::IncompleteStructureCount),
             26 => Some(Self::InvalidStructureCountArea),
+            27 => Some(Self::InvalidBiomeMapRequest),
             _ => None,
         }
     }
@@ -163,6 +167,31 @@ pub enum AbiResponse {
         scanned: i64,
         has_explicit_target: bool,
         matches: Vec<AbiMatch>,
+    },
+    Err {
+        code: AbiErrorCode,
+        message: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BiomeGridRequest {
+    pub version: JavaVersion,
+    pub seed: i64,
+    pub scale: u16,
+    pub origin_x: i32,
+    pub origin_z: i32,
+    pub width: u16,
+    pub height: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BiomeGridResponse {
+    Ok {
+        width: u16,
+        height: u16,
+        scale: u16,
+        biomes: Vec<u8>,
     },
     Err {
         code: AbiErrorCode,
@@ -918,8 +947,143 @@ fn write_record(
     }
 }
 
+pub fn encode_biome_request(req: &BiomeGridRequest) -> Vec<u8> {
+    let version_byte = match req.version {
+        JavaVersion::V1_21_1 => 0_u8,
+        JavaVersion::V1_21_4 => 1_u8,
+    };
+    let mut out = Vec::with_capacity(BIOME_REQUEST_BYTES);
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.push(version_byte);
+    out.push(0_u8);
+    out.extend_from_slice(&req.scale.to_le_bytes());
+    out.extend_from_slice(&req.seed.to_le_bytes());
+    out.extend_from_slice(&req.origin_x.to_le_bytes());
+    out.extend_from_slice(&req.origin_z.to_le_bytes());
+    out.extend_from_slice(&req.width.to_le_bytes());
+    out.extend_from_slice(&req.height.to_le_bytes());
+    debug_assert_eq!(out.len(), BIOME_REQUEST_BYTES);
+    out
+}
+
+pub fn handle_biomes(raw: &[u8]) -> Vec<u8> {
+    if raw.len() != BIOME_REQUEST_BYTES {
+        return encode_biome_error(
+            AbiErrorCode::MalformedRequest,
+            "biome request buffer must be 28 bytes",
+        );
+    }
+    if read_u32(raw, 0) != ABI_VERSION {
+        return encode_biome_error(
+            AbiErrorCode::UnsupportedAbiVersion,
+            "unsupported WASM ABI version",
+        );
+    }
+    let version = match raw[4] {
+        0 => JavaVersion::V1_21_1,
+        1 => JavaVersion::V1_21_4,
+        _ => {
+            return encode_biome_error(
+                AbiErrorCode::InvalidJavaVersion,
+                "Java version must be 1.21.1 (0) or 1.21.4 (1)",
+            );
+        }
+    };
+    if raw[5] != 0 {
+        return encode_biome_error(
+            AbiErrorCode::MalformedRequest,
+            "biome request reserved byte must be zero",
+        );
+    }
+    let scale = read_u16(raw, 6);
+    let seed = read_i64(raw, 8);
+    let origin_x = read_i32(raw, 16);
+    let origin_z = read_i32(raw, 20);
+    let width = read_u16(raw, 24);
+    let height = read_u16(raw, 26);
+
+    let Some(request) = BiomeMapRequest::new(scale, origin_x, origin_z, width, height) else {
+        return encode_biome_error(
+            AbiErrorCode::InvalidBiomeMapRequest,
+            "biome map request uses an unsupported scale, size, or coordinate range",
+        );
+    };
+
+    let mut oracle = BiomeOracle::for_java_version(version);
+    let biomes = oracle.sample_biome_grid(seed, request);
+    let mut out = Vec::with_capacity(BIOME_RESPONSE_HEADER_BYTES + biomes.len());
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
+    out.extend_from_slice(&scale.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&biomes);
+    out
+}
+
+pub fn decode_biome_response(raw: &[u8]) -> Result<BiomeGridResponse, &'static str> {
+    if raw.len() < BIOME_RESPONSE_HEADER_BYTES {
+        return Err("biome response buffer shorter than header");
+    }
+    if read_u32(raw, 0) != ABI_VERSION {
+        return Err("unsupported biome response ABI version");
+    }
+    let status = read_u32(raw, 4);
+    let width = read_u16(raw, 8);
+    let height = read_u16(raw, 10);
+    let scale = read_u16(raw, 12);
+    let error_len = read_u16(raw, 14) as usize;
+    if status != 0 {
+        let code = AbiErrorCode::from_u32(status).ok_or("unknown ABI error code")?;
+        if raw.len() != BIOME_RESPONSE_HEADER_BYTES + error_len {
+            return Err("biome error response length mismatch");
+        }
+        let message = std::str::from_utf8(&raw[BIOME_RESPONSE_HEADER_BYTES..])
+            .map_err(|_| "error message is not valid UTF-8")?
+            .to_owned();
+        return Ok(BiomeGridResponse::Err { code, message });
+    }
+    let expected_pixels = usize::from(width) * usize::from(height);
+    if error_len != 0
+        || expected_pixels == 0
+        || raw.len() != BIOME_RESPONSE_HEADER_BYTES + expected_pixels
+    {
+        return Err("biome Ok response payload length mismatch");
+    }
+    Ok(BiomeGridResponse::Ok {
+        width,
+        height,
+        scale,
+        biomes: raw[BIOME_RESPONSE_HEADER_BYTES..].to_vec(),
+    })
+}
+
+fn encode_biome_error(code: AbiErrorCode, message: &str) -> Vec<u8> {
+    let bytes = message.as_bytes();
+    let msg_len = u16::try_from(bytes.len()).expect("error message fits in u16");
+    let mut out = Vec::with_capacity(BIOME_RESPONSE_HEADER_BYTES + bytes.len());
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.extend_from_slice(&(code as u32).to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&msg_len.to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
 fn read_u16(raw: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([raw[offset], raw[offset + 1]])
+}
+
+fn read_i32(raw: &[u8], offset: usize) -> i32 {
+    i32::from_le_bytes([
+        raw[offset],
+        raw[offset + 1],
+        raw[offset + 2],
+        raw[offset + 3],
+    ])
 }
 
 fn read_u32(raw: &[u8], offset: usize) -> u32 {
@@ -974,7 +1138,10 @@ fn read_utf8<'a>(
 
 #[cfg(target_arch = "wasm32")]
 mod ffi {
-    use super::{encode_error, handle_scan, handle_validate, AbiErrorCode, ABI_VERSION};
+    use super::{
+        encode_biome_error, encode_error, handle_biomes, handle_scan, handle_validate,
+        AbiErrorCode, ABI_VERSION,
+    };
     use std::alloc::{alloc, dealloc, Layout};
 
     const BUFFER_ALIGN: usize = 8;
@@ -1048,6 +1215,22 @@ mod ffi {
             unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
         };
         WasmBuffer::into_raw(handle_scan(slice))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_biomes(req_ptr: *const u8, req_len: usize) -> *mut WasmBuffer {
+        if req_len > 0 && req_ptr.is_null() {
+            return WasmBuffer::into_raw(encode_biome_error(
+                AbiErrorCode::MalformedRequest,
+                "request pointer is null",
+            ));
+        }
+        let slice = if req_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        WasmBuffer::into_raw(handle_biomes(slice))
     }
 
     #[no_mangle]

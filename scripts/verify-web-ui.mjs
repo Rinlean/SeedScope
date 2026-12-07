@@ -1178,8 +1178,159 @@ try {
     console.log(`ok max-time-limit-${targetName} (stopped cleanly in ${timeLimitOut.elapsedMs.toFixed(0)}ms at ${timeLimitOut.scannedAtStop.toLocaleString()}/200,000 seeds)`);
   }
 
+  // Interactive biome map: generated biome-layer rendering, pixel parity across runners, navigation, and highlighted matches.
+  const mapResults = {};
+  for (const targetName of Object.keys(targets)) {
+    await openTarget(targetName);
+    mapResults[targetName] = await evalExpr(`${targetName}/interactive-biome-map`, `(async () => {
+      const $ = (id) => document.getElementById(id);
+      const waitBiomeReady = async (timeoutMs = 15000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const field = $("coordinate-plot").querySelector(".plot-field");
+          if (field?.dataset.biomeState === "ready") return field;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error("Timed out waiting for biome layer ready: " + $("coordinate-plot").querySelector(".plot-field")?.dataset.biomeState);
+      };
+      const sampleCanvasHash = () => {
+        const canvas = $("coordinate-plot").querySelector(".plot-biome-canvas");
+        const ctx = canvas.getContext("2d");
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let hash = 2166136261 >>> 0;
+        let nonZeroAlpha = 0;
+        const colors = new Set();
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] > 0) nonZeroAlpha++;
+          if ((i / 4) % 16 === 0) colors.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+          hash = Math.imul(hash ^ data[i], 16777619) >>> 0;
+          hash = Math.imul(hash ^ data[i + 1], 16777619) >>> 0;
+          hash = Math.imul(hash ^ data[i + 2], 16777619) >>> 0;
+        }
+        return { hash, nonZeroAlpha, distinctColors: colors.size };
+      };
+
+      await window.__driveSearch({
+        target: "spawn",
+        mode: "quad",
+        threads: 2,
+        spawnRadius: 512,
+        hutRadius: 256,
+        targetBiome: "forest",
+        centerBiome: "swamp",
+        startSeed: "54382",
+        count: "1",
+      });
+      document.querySelector(".inspect-result").click();
+      const field = await waitBiomeReady();
+
+      const initialCanvas = sampleCanvasHash();
+      const initialHalfSpan = Number(field.dataset.mapHalfSpan);
+      const initialCenterX = Number(field.dataset.mapCenterX);
+      const initialCenterZ = Number(field.dataset.mapCenterZ);
+      const initialRings = $("coordinate-plot").querySelectorAll(".plot-ring").length;
+      const initialLinks = $("coordinate-plot").querySelectorAll(".plot-match-link").length;
+      const pointBiomes = [...$("coordinate-plot").querySelectorAll(".plot-point-biome")].map((el) => el.textContent);
+
+      // Highlight matched recipe biomes
+      const select = $("coordinate-plot").querySelector(".plot-highlight-select");
+      const hasRecipeOption = [...select.options].some((opt) => opt.value === "__recipe__");
+      select.value = "__recipe__";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const highlightedCanvas = sampleCanvasHash();
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+
+      // Toggle Highlights off/on
+      const highlightsBtn = $("coordinate-plot").querySelector('[data-map-action="toggle-highlights"]');
+      highlightsBtn.click();
+      const ringsWhenHidden = $("coordinate-plot").querySelectorAll(".plot-ring").length;
+      highlightsBtn.click();
+
+      // Zoom in and verify halfSpan shrinks + biome layer updates cleanly
+      $("coordinate-plot").querySelector('[data-map-action="zoom-in"]').click();
+      await new Promise((r) => setTimeout(r, 200));
+      await waitBiomeReady();
+      const zoomedHalfSpan = Number(field.dataset.mapHalfSpan);
+
+      // Click Hut 1 in exact coordinates list to highlight & center on it
+      const hut1Btn = $("coordinate-plot").querySelectorAll(".plot-coordinate-btn")[2];
+      hut1Btn.click();
+      await new Promise((r) => setTimeout(r, 150));
+      await waitBiomeReady();
+      const hut1CenterX = Number(field.dataset.mapCenterX);
+      const hut1CenterZ = Number(field.dataset.mapCenterZ);
+      const hut1Highlighted = $("coordinate-plot").querySelectorAll(".plot-grid .plot-marker")[2].classList.contains("is-highlighted");
+
+      // Keyboard pan right and then Reset (Fit)
+      const grid = $("coordinate-plot").querySelector(".plot-grid");
+      grid.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      const pannedCenterX = Number(field.dataset.mapCenterX);
+      $("coordinate-plot").querySelector('[data-map-action="reset"]').click();
+      await new Promise((r) => setTimeout(r, 150));
+      await waitBiomeReady();
+      const resetHalfSpan = Number(field.dataset.mapHalfSpan);
+      const resetCenterX = Number(field.dataset.mapCenterX);
+      const resetCenterZ = Number(field.dataset.mapCenterZ);
+
+      // Toggle Biomes off and back on
+      const biomesBtn = $("coordinate-plot").querySelector('[data-map-action="toggle-biomes"]');
+      biomesBtn.click();
+      const stateWhenHidden = field.dataset.biomeState;
+      biomesBtn.click();
+      await waitBiomeReady();
+      const stateWhenShown = field.dataset.biomeState;
+
+      return {
+        initialCanvas,
+        highlightedCanvas,
+        initialHalfSpan,
+        initialCenterX,
+        initialCenterZ,
+        initialRings,
+        initialLinks,
+        pointBiomes,
+        hasRecipeOption,
+        ringsWhenHidden,
+        zoomedHalfSpan,
+        hut1CenterX,
+        hut1CenterZ,
+        hut1Highlighted,
+        pannedCenterX,
+        resetHalfSpan,
+        resetCenterX,
+        resetCenterZ,
+        stateWhenHidden,
+        stateWhenShown,
+      };
+    })()`);
+
+    const m = mapResults[targetName];
+    assert.ok(m.initialCanvas.nonZeroAlpha > 0, `${targetName}: biome canvas must be drawn`);
+    assert.ok(m.initialCanvas.distinctColors >= 3, `${targetName}: expected multiple biome colors, got ${m.initialCanvas.distinctColors}`);
+    assert.equal(m.hasRecipeOption, true, `${targetName}: recipe biome highlight option missing`);
+    assert.notEqual(m.highlightedCanvas.hash, m.initialCanvas.hash, `${targetName}: biome highlight must visually update canvas`);
+    assert.equal(m.initialRings, 2, `${targetName}: expected target + AFK match rings`);
+    assert.equal(m.initialLinks, 4, `${targetName}: expected 4 AFK-to-hut connector lines for quad`);
+    assert.equal(m.ringsWhenHidden, 0, `${targetName}: hiding highlights must remove rings`);
+    assert.deepEqual(m.pointBiomes.slice(1), ["swamp", "swamp", "swamp", "swamp", "swamp"], `${targetName}: expected swamp at AFK + all 4 huts`);
+    assert.ok(m.zoomedHalfSpan < m.initialHalfSpan, `${targetName}: zoom-in must reduce halfSpan`);
+    assert.equal(m.hut1CenterX, -184, `${targetName}: clicking Hut 1 must center X on -184`);
+    assert.equal(m.hut1CenterZ, 168, `${targetName}: clicking Hut 1 must center Z on 168`);
+    assert.equal(m.hut1Highlighted, true, `${targetName}: clicking Hut 1 must highlight its marker`);
+    assert.ok(m.pannedCenterX > m.hut1CenterX, `${targetName}: ArrowRight must pan center X east`);
+    assert.equal(m.resetHalfSpan, m.initialHalfSpan, `${targetName}: reset must restore halfSpan`);
+    assert.equal(m.resetCenterX, m.initialCenterX, `${targetName}: reset must restore centerX`);
+    assert.equal(m.resetCenterZ, m.initialCenterZ, `${targetName}: reset must restore centerZ`);
+    assert.equal(m.stateWhenHidden, "hidden");
+    assert.equal(m.stateWhenShown, "ready");
+    console.log(`ok interactive-biome-map-${targetName} (${m.initialCanvas.distinctColors} biomes, hash=${m.initialCanvas.hash}, zoom/pan/center/reset/highlights verified)`);
+  }
+  assert.deepEqual(mapResults.wasm, mapResults.native, "WASM and native biome maps must render pixel-identically");
+  assert.deepEqual(mapResults["static-api"], mapResults.native, "static-api and native biome maps must render pixel-identically");
+
   console.log(
-    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, and scan time limits across browser WASM Workers, native /app/, and static ?api= loopback.`,
+    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, scan time limits, and interactive biome map parity across browser WASM Workers, native /app/, and static ?api= loopback.`,
   );
 } finally {
   native.kill();

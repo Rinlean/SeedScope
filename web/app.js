@@ -1,4 +1,4 @@
-import { renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -1008,11 +1008,20 @@ function inspectEntry(result, config, button) {
   }
   let targetCoordinates = config.target ? [config.target.x, config.target.z] : [0, 0];
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
-  renderCoordinatePlot($("coordinate-plot"), {
-    target: targetCoordinates,
-    afk: [result.afkX, result.afkZ],
-    huts: result.huts,
-  });
+  renderCoordinatePlot(
+    $("coordinate-plot"),
+    {
+      target: targetCoordinates,
+      afk: [result.afkX, result.afkZ],
+      huts: result.huts,
+    },
+    {
+      seed: result.seed,
+      version: config.version,
+      recipe: config,
+      sampleBiomes: runner.sampleBiomes,
+    },
+  );
   syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
@@ -1082,6 +1091,7 @@ function clearResults(config) {
   state.inspected = null;
   state.filterResultsFavorites = false;
   $("results-body").replaceChildren();
+  disposeCoordinatePlot($("coordinate-plot"));
   $("coordinate-plot").replaceChildren();
   $("inspection-details").hidden = true;
   $("inspection-empty").hidden = false;

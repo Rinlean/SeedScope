@@ -1,6 +1,209 @@
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CANVAS_SIZE = 320;
+const MIN_VIEW_HALF_SPAN = 32;
+const MAX_VIEW_HALF_SPAN = 7680;
+const ZOOM_STEP = 1.5;
+const PAN_DEBOUNCE_MS = 110;
+const SAFE_BLOCK_LIMIT = 2_147_480_000;
+
+// Canonical Java 1.21.1 / 1.21.4 Overworld biome names and Cubiomes/AMIDST RGB palette
+// matching oracle/cubiomes/util.c (biome2str + initBiomeColors).
+export const OVERWORLD_BIOMES = Object.freeze({
+  0: ["ocean", 0x000070],
+  1: ["plains", 0x8db360],
+  2: ["desert", 0xfa9418],
+  3: ["windswept_hills", 0x606060],
+  4: ["forest", 0x056621],
+  5: ["taiga", 0x0b6a5f],
+  6: ["swamp", 0x07f9b2],
+  7: ["river", 0x0000ff],
+  10: ["frozen_ocean", 0x7070d6],
+  11: ["frozen_river", 0xa0a0ff],
+  12: ["snowy_plains", 0xffffff],
+  14: ["mushroom_fields", 0xff00ff],
+  16: ["beach", 0xfade55],
+  21: ["jungle", 0x507b0a],
+  23: ["sparse_jungle", 0x60930f],
+  24: ["deep_ocean", 0x000030],
+  25: ["stony_shore", 0xa2a284],
+  26: ["snowy_beach", 0xfaf0c0],
+  27: ["birch_forest", 0x307444],
+  29: ["dark_forest", 0x40511a],
+  30: ["snowy_taiga", 0x31554a],
+  32: ["old_growth_pine_taiga", 0x596651],
+  34: ["windswept_forest", 0x5b7352],
+  35: ["savanna", 0xbdb25f],
+  36: ["savanna_plateau", 0xa79d64],
+  37: ["badlands", 0xd94515],
+  38: ["wooded_badlands", 0xb09765],
+  44: ["warm_ocean", 0x0000ac],
+  45: ["lukewarm_ocean", 0x000090],
+  46: ["cold_ocean", 0x202070],
+  47: ["deep_warm_ocean", 0x000050],
+  48: ["deep_lukewarm_ocean", 0x000040],
+  49: ["deep_cold_ocean", 0x202038],
+  50: ["deep_frozen_ocean", 0x404090],
+  129: ["sunflower_plains", 0xb5db88],
+  131: ["windswept_gravelly_hills", 0x888888],
+  132: ["flower_forest", 0x2d8e49],
+  140: ["ice_spikes", 0xb4dcdc],
+  155: ["old_growth_birch_forest", 0x589c6c],
+  160: ["old_growth_spruce_taiga", 0x818e79],
+  163: ["windswept_savanna", 0xe5da87],
+  165: ["eroded_badlands", 0xff6d3d],
+  168: ["bamboo_jungle", 0x849500],
+  174: ["dripstone_caves", 0x4e3012],
+  175: ["lush_caves", 0x283c00],
+  177: ["meadow", 0x60a445],
+  178: ["grove", 0x47726c],
+  179: ["snowy_slopes", 0xc4c4c4],
+  180: ["jagged_peaks", 0xdcdcc8],
+  181: ["frozen_peaks", 0xb0b3ce],
+  182: ["stony_peaks", 0x7b8f74],
+  183: ["deep_dark", 0x031f29],
+  184: ["mangrove_swamp", 0x2ccc8e],
+  185: ["cherry_grove", 0xff91c8],
+  186: ["pale_garden", 0x696d95],
+});
+
+const BIOME_ID_BY_NAME = new Map(
+  Object.entries(OVERWORLD_BIOMES).map(([id, [name]]) => [name, Number(id)]),
+);
+
+const BIOME_RGB = new Uint8Array(256 * 3);
+for (let id = 0; id < 256; id++) {
+  const hex = OVERWORLD_BIOMES[id]?.[1] ?? 0x223029;
+  BIOME_RGB[id * 3] = (hex >> 16) & 0xff;
+  BIOME_RGB[id * 3 + 1] = (hex >> 8) & 0xff;
+  BIOME_RGB[id * 3 + 2] = hex & 0xff;
+}
+
+export function biomeNameById(id) {
+  return OVERWORLD_BIOMES[id]?.[0] ?? `biome_${id}`;
+}
+
+function formatBiomeLabel(name) {
+  return name.replaceAll("_", " ").replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
 function halfDistance(minimum, value) {
   const distance = value - minimum;
   return Number.isFinite(distance) ? distance / 2 : value / 2 - minimum / 2;
+}
+
+function computeScaleBar(viewHalfSpan) {
+  const scaleLimit = Math.max(viewHalfSpan * 0.42, 1);
+  const scaleUnit = 10 ** Math.floor(Math.log10(scaleLimit));
+  const ratio = scaleLimit / scaleUnit;
+  const scaleBlocks = (ratio >= 5 ? 5 : ratio >= 2 ? 2 : 1) * scaleUnit;
+  const scalePercent = 50 * (scaleBlocks / viewHalfSpan);
+  return { scaleBlocks, scalePercent };
+}
+
+function chooseSampleScale(viewHalfSpan) {
+  const span = 2 * viewHalfSpan;
+  if (span <= 220) return 1;
+  if (span <= 880) return 4;
+  if (span <= 3520) return 16;
+  return 64;
+}
+
+function tileRequestForView(view) {
+  const scale = chooseSampleScale(view.halfSpan);
+  const minBlockX = view.centerX - view.halfSpan;
+  const maxBlockX = view.centerX + view.halfSpan;
+  const minBlockZ = view.centerZ - view.halfSpan;
+  const maxBlockZ = view.centerZ + view.halfSpan;
+  if (
+    !Number.isFinite(minBlockX) || !Number.isFinite(maxBlockX) ||
+    !Number.isFinite(minBlockZ) || !Number.isFinite(maxBlockZ) ||
+    Math.abs(minBlockX) > SAFE_BLOCK_LIMIT || Math.abs(maxBlockX) > SAFE_BLOCK_LIMIT ||
+    Math.abs(minBlockZ) > SAFE_BLOCK_LIMIT || Math.abs(maxBlockZ) > SAFE_BLOCK_LIMIT
+  ) {
+    return null;
+  }
+  const x = Math.floor(minBlockX / scale) - 1;
+  const z = Math.floor(minBlockZ / scale) - 1;
+  const maxX = Math.floor(maxBlockX / scale) + 1;
+  const maxZ = Math.floor(maxBlockZ / scale) + 1;
+  const width = clamp(maxX - x + 1, 1, 256);
+  const height = clamp(maxZ - z + 1, 1, 256);
+  return { scale, x, z, width, height };
+}
+
+function lookupTileBiome(tile, worldX, worldZ) {
+  if (!tile) return null;
+  const gx = Math.floor(worldX / tile.scale) - tile.originX;
+  const gz = Math.floor(worldZ / tile.scale) - tile.originZ;
+  if (gx < 0 || gz < 0 || gx >= tile.width || gz >= tile.height) return null;
+  return tile.biomes[gz * tile.width + gx];
+}
+
+function paintTileOffscreen(tile, highlightIds) {
+  const { width, height, biomes } = tile;
+  if (!tile.offscreen) {
+    const offscreen = document.createElement("canvas");
+    offscreen.width = width;
+    offscreen.height = height;
+    tile.offscreen = offscreen;
+    tile.offscreenCtx = offscreen.getContext("2d");
+    tile.imageData = tile.offscreenCtx.createImageData(width, height);
+  }
+  const data = tile.imageData.data;
+  const hasHighlight = highlightIds !== null && highlightIds.size > 0;
+
+  for (let gz = 0; gz < height; gz++) {
+    const rowOffset = gz * width;
+    for (let gx = 0; gx < width; gx++) {
+      const idx = rowOffset + gx;
+      const id = biomes[idx];
+      let r = BIOME_RGB[id * 3];
+      let g = BIOME_RGB[id * 3 + 1];
+      let b = BIOME_RGB[id * 3 + 2];
+
+      if (hasHighlight) {
+        if (highlightIds.has(id)) {
+          const isEdge =
+            (gx > 0 && !highlightIds.has(biomes[idx - 1])) ||
+            (gx + 1 < width && !highlightIds.has(biomes[idx + 1])) ||
+            (gz > 0 && !highlightIds.has(biomes[idx - width])) ||
+            (gz + 1 < height && !highlightIds.has(biomes[idx + width]));
+          if (isEdge) {
+            r = Math.min(255, Math.round(r * 0.45 + 243 * 0.55));
+            g = Math.min(255, Math.round(g * 0.45 + 244 * 0.55));
+            b = Math.min(255, Math.round(b * 0.45 + 233 * 0.55));
+          }
+        } else {
+          const lum = r * 0.299 + g * 0.587 + b * 0.114;
+          r = Math.round(lum * 0.24 + r * 0.14 + 10);
+          g = Math.round(lum * 0.24 + g * 0.14 + 14);
+          b = Math.round(lum * 0.24 + b * 0.14 + 12);
+        }
+      }
+
+      const px = idx * 4;
+      data[px] = r;
+      data[px + 1] = g;
+      data[px + 2] = b;
+      data[px + 3] = 255;
+    }
+  }
+  tile.offscreenCtx.putImageData(tile.imageData, 0, 0);
+}
+
+function collectRecipeBiomeNames(recipe) {
+  if (!recipe) return [];
+  const names = [];
+  for (const name of [recipe.targetBiome, recipe.centerBiome, recipe.nearbyBiome]) {
+    if (name && BIOME_ID_BY_NAME.has(name) && !names.includes(name)) {
+      names.push(name);
+    }
+  }
+  return names;
 }
 
 export function projectCoordinates({ target, afk, huts }) {
@@ -39,49 +242,724 @@ export function projectCoordinates({ target, afk, huts }) {
   };
 }
 
-export function renderCoordinatePlot(mount, coordinates) {
-  const { points, scaleBlocks, scalePercent } = projectCoordinates(coordinates);
+export function disposeCoordinatePlot(mount) {
+  if (mount && typeof mount.__plotDispose === "function") {
+    mount.__plotDispose();
+    mount.__plotDispose = null;
+  }
+}
+
+export function renderCoordinatePlot(mount, coordinates, options = {}) {
+  disposeCoordinatePlot(mount);
+
+  const { seed = null, version = "1.21.4", recipe = null, sampleBiomes = null } = options;
+  const projected = projectCoordinates(coordinates);
+  const points = projected.points;
   const doc = mount.ownerDocument;
+
+  const xs = points.map((p) => p.x);
+  const zs = points.map((p) => p.z);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const initialCenterX = minX + halfDistance(minX, maxX);
+  const initialCenterZ = minZ + halfDistance(minZ, maxZ);
+  const rawHalfSpan = Math.max(halfDistance(minX, maxX), halfDistance(minZ, maxZ), 4);
+  const initialHalfSpan = clamp(rawHalfSpan / 0.84, MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
+
+  const view = {
+    centerX: initialCenterX,
+    centerZ: initialCenterZ,
+    halfSpan: initialHalfSpan,
+  };
+
+  const recipeBiomes = collectRecipeBiomeNames(recipe);
+  const mapState = {
+    disposed: false,
+    showBiomes: Boolean(sampleBiomes && seed !== null),
+    showHighlights: true,
+    highlightValue: "",
+    hoveredWorld: null,
+    selectedPointIndex: null,
+    tile: null,
+    tileKey: null,
+    requestSeq: 0,
+    abortController: null,
+    debounceTimer: null,
+    dragging: false,
+    dragPointerId: null,
+    dragStartClientX: 0,
+    dragStartClientY: 0,
+    dragStartCenterX: 0,
+    dragStartCenterZ: 0,
+    dragMoved: false,
+  };
+
   const field = doc.createElement("div");
   field.className = "plot-field";
-  field.style.setProperty("--scale-size", scalePercent + "%");
+  field.dataset.biomeState = mapState.showBiomes ? "loading" : "idle";
+
+  const toolbar = doc.createElement("div");
+  toolbar.className = "plot-toolbar";
+
+  const navGroup = doc.createElement("div");
+  navGroup.className = "plot-nav-group";
+  navGroup.setAttribute("role", "group");
+  navGroup.setAttribute("aria-label", "Map controls");
+
+  const makeToolButton = (label, action, ariaLabel, pressed = null) => {
+    const btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "plot-tool-btn";
+    btn.dataset.mapAction = action;
+    btn.textContent = label;
+    btn.setAttribute("aria-label", ariaLabel);
+    if (pressed !== null) btn.setAttribute("aria-pressed", String(pressed));
+    return btn;
+  };
+
+  const zoomInBtn = makeToolButton("＋", "zoom-in", "Zoom in");
+  const zoomOutBtn = makeToolButton("−", "zoom-out", "Zoom out");
+  const resetBtn = makeToolButton("Fit", "reset", "Reset map view to fit match");
+  const biomesBtn = makeToolButton("Biomes", "toggle-biomes", "Toggle generated biome layer", mapState.showBiomes);
+  if (!sampleBiomes || seed === null) biomesBtn.disabled = true;
+  const highlightsBtn = makeToolButton("Highlights", "toggle-highlights", "Toggle match highlights", mapState.showHighlights);
+  navGroup.append(zoomInBtn, zoomOutBtn, resetBtn, biomesBtn, highlightsBtn);
 
   const direction = doc.createElement("p");
   direction.className = "plot-direction";
   direction.textContent = "−Z ↑  ·  +X →";
+  toolbar.append(navGroup, direction);
 
   const grid = doc.createElement("div");
   grid.className = "plot-grid";
-  grid.setAttribute("aria-hidden", "true");
+  grid.tabIndex = 0;
+  grid.setAttribute("role", "application");
+  grid.setAttribute(
+    "aria-label",
+    "Interactive seed inspection map. Drag or use arrow keys to pan, scroll or press plus and minus to zoom, press 0 to fit.",
+  );
 
-  const scale = doc.createElement("p");
-  scale.className = "plot-scale";
-  scale.textContent = scaleBlocks + " blocks";
-  field.append(direction, grid, scale);
+  const canvas = doc.createElement("canvas");
+  canvas.className = "plot-biome-canvas";
+  canvas.width = CANVAS_SIZE;
+  canvas.height = CANVAS_SIZE;
+  canvas.setAttribute("aria-hidden", "true");
+  const ctx = canvas.getContext("2d");
+
+  const overlay = doc.createElementNS(SVG_NS, "svg");
+  overlay.setAttribute("class", "plot-overlay");
+  overlay.setAttribute("viewBox", "0 0 100 100");
+  overlay.setAttribute("aria-hidden", "true");
+
+  grid.append(canvas, overlay);
+
+  const highlightBar = doc.createElement("div");
+  highlightBar.className = "plot-highlight-bar";
+  const highlightLabel = doc.createElement("label");
+  highlightLabel.className = "plot-highlight-label";
+  const highlightCaption = doc.createElement("span");
+  highlightCaption.textContent = "Highlight biome";
+  const highlightSelect = doc.createElement("select");
+  highlightSelect.className = "plot-highlight-select";
+  highlightSelect.setAttribute("aria-label", "Highlight biome on map");
+  if (!sampleBiomes || seed === null) highlightSelect.disabled = true;
+  highlightLabel.append(highlightCaption, highlightSelect);
+  highlightBar.append(highlightLabel);
+
+  const footer = doc.createElement("div");
+  footer.className = "plot-footer";
+  const scaleEl = doc.createElement("p");
+  scaleEl.className = "plot-scale";
+  const readoutEl = doc.createElement("p");
+  readoutEl.className = "plot-readout";
+  footer.append(scaleEl, readoutEl);
+
+  field.append(toolbar, grid, highlightBar, footer);
 
   const legend = doc.createElement("ul");
   legend.className = "plot-coordinates";
   legend.setAttribute("role", "list");
   legend.setAttribute("aria-label", "Exact coordinates");
 
-  for (const point of points) {
+  const markerEls = [];
+  const rowButtons = [];
+  const rowBiomeBadges = [];
+
+  for (const [index, point] of points.entries()) {
     const marker = doc.createElement("span");
     marker.className = "plot-marker plot-marker--" + point.kind;
-    marker.style.left = point.left + "%";
-    marker.style.top = point.top + "%";
+    marker.dataset.pointIndex = String(index);
+    marker.title = `${point.label} (X ${point.x}, Z ${point.z})`;
     grid.append(marker);
+    markerEls.push(marker);
 
     const item = doc.createElement("li");
+    const rowBtn = doc.createElement("button");
+    rowBtn.type = "button";
+    rowBtn.className = "plot-coordinate-btn";
+    rowBtn.dataset.pointIndex = String(index);
+    rowBtn.setAttribute("aria-label", `Center map on ${point.label} at X ${point.x}, Z ${point.z}`);
+
     const symbol = doc.createElement("span");
-    symbol.className = marker.className;
+    symbol.className = "plot-marker plot-marker--" + point.kind;
     symbol.setAttribute("aria-hidden", "true");
+
     const name = doc.createElement("strong");
     name.textContent = point.label;
+
     const value = doc.createElement("code");
     value.textContent = "X " + point.x + ", Z " + point.z;
-    item.append(symbol, name, " ", value);
+
+    const biomeBadge = doc.createElement("span");
+    biomeBadge.className = "plot-point-biome";
+    biomeBadge.hidden = true;
+
+    rowBtn.append(symbol, name, " ", value, biomeBadge);
+    item.append(rowBtn);
     legend.append(item);
+
+    rowButtons.push(rowBtn);
+    rowBiomeBadges.push(biomeBadge);
   }
 
+  function toPercentX(worldX) {
+    return 50 + 50 * ((worldX - view.centerX) / view.halfSpan);
+  }
+
+  function toPercentZ(worldZ) {
+    return 50 + 50 * ((worldZ - view.centerZ) / view.halfSpan);
+  }
+
+  function radiusToPercent(blocks) {
+    return 50 * (blocks / view.halfSpan);
+  }
+
+  function activeHighlightIds() {
+    if (!mapState.highlightValue) return null;
+    if (mapState.highlightValue === "__recipe__") {
+      const ids = new Set();
+      for (const name of recipeBiomes) {
+        const id = BIOME_ID_BY_NAME.get(name);
+        if (id !== undefined) ids.add(id);
+      }
+      return ids.size > 0 ? ids : null;
+    }
+    const id = BIOME_ID_BY_NAME.get(mapState.highlightValue);
+    return id !== undefined ? new Set([id]) : null;
+  }
+
+  function populateHighlightOptions() {
+    const current = mapState.highlightValue;
+    const optionsList = [["", "None (full color)"]];
+    if (recipeBiomes.length > 0) {
+      optionsList.push(["__recipe__", `Recipe biomes (${recipeBiomes.join(", ")})`]);
+    }
+    const visibleNames = new Set(["swamp"]);
+    for (const name of recipeBiomes) visibleNames.add(name);
+    if (mapState.tile) {
+      const seen = new Set();
+      const biomes = mapState.tile.biomes;
+      for (let i = 0; i < biomes.length; i++) seen.add(biomes[i]);
+      for (const id of seen) {
+        if (OVERWORLD_BIOMES[id]) visibleNames.add(OVERWORLD_BIOMES[id][0]);
+      }
+    }
+    const sorted = [...visibleNames].sort((a, b) => a.localeCompare(b));
+    for (const name of sorted) {
+      optionsList.push([name, `${formatBiomeLabel(name)} (${name})`]);
+    }
+
+    const fragment = doc.createDocumentFragment();
+    let stillValid = false;
+    for (const [value, text] of optionsList) {
+      const option = doc.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      if (value === current) stillValid = true;
+      fragment.append(option);
+    }
+    highlightSelect.replaceChildren(fragment);
+    mapState.highlightValue = stillValid ? current : "";
+    highlightSelect.value = mapState.highlightValue;
+    field.dataset.highlightedBiome = mapState.highlightValue;
+  }
+
+  function drawBiomeCanvas() {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!mapState.showBiomes || !mapState.tile || !mapState.tile.offscreen) {
+      canvas.hidden = !mapState.showBiomes;
+      return;
+    }
+    canvas.hidden = false;
+    const tile = mapState.tile;
+    const viewSpan = 2 * view.halfSpan;
+    const viewMinX = view.centerX - view.halfSpan;
+    const viewMinZ = view.centerZ - view.halfSpan;
+    const tileMinX = tile.originX * tile.scale;
+    const tileMinZ = tile.originZ * tile.scale;
+    const tileSpanX = tile.width * tile.scale;
+    const tileSpanZ = tile.height * tile.scale;
+
+    const destX = ((tileMinX - viewMinX) / viewSpan) * canvas.width;
+    const destY = ((tileMinZ - viewMinZ) / viewSpan) * canvas.height;
+    const destW = (tileSpanX / viewSpan) * canvas.width;
+    const destH = (tileSpanZ / viewSpan) * canvas.height;
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tile.offscreen, destX, destY, destW, destH);
+  }
+
+  function renderOverlay(scaleBlocks) {
+    const fragment = doc.createDocumentFragment();
+    const viewMinX = view.centerX - view.halfSpan;
+    const viewMaxX = view.centerX + view.halfSpan;
+    const viewMinZ = view.centerZ - view.halfSpan;
+    const viewMaxZ = view.centerZ + view.halfSpan;
+
+    // World-aligned subtle coordinate grid lines at scaleBlocks intervals.
+    const firstX = Math.ceil(viewMinX / scaleBlocks) * scaleBlocks;
+    for (let x = firstX; x <= viewMaxX; x += scaleBlocks) {
+      const px = toPercentX(x);
+      const line = doc.createElementNS(SVG_NS, "line");
+      line.setAttribute("class", x === 0 ? "plot-grid-axis" : "plot-grid-line");
+      line.setAttribute("x1", px.toFixed(3));
+      line.setAttribute("y1", "0");
+      line.setAttribute("x2", px.toFixed(3));
+      line.setAttribute("y2", "100");
+      fragment.append(line);
+    }
+    const firstZ = Math.ceil(viewMinZ / scaleBlocks) * scaleBlocks;
+    for (let z = firstZ; z <= viewMaxZ; z += scaleBlocks) {
+      const pz = toPercentZ(z);
+      const line = doc.createElementNS(SVG_NS, "line");
+      line.setAttribute("class", z === 0 ? "plot-grid-axis" : "plot-grid-line");
+      line.setAttribute("x1", "0");
+      line.setAttribute("y1", pz.toFixed(3));
+      line.setAttribute("x2", "100");
+      line.setAttribute("y2", pz.toFixed(3));
+      fragment.append(line);
+    }
+
+    if (mapState.showHighlights) {
+      const targetPt = points[0];
+      const afkPt = points[1];
+      const tx = toPercentX(targetPt.x);
+      const tz = toPercentZ(targetPt.z);
+      const ax = toPercentX(afkPt.x);
+      const az = toPercentZ(afkPt.z);
+
+      const addCircle = (cx, cy, radiusBlocks, cls) => {
+        if (!Number.isFinite(radiusBlocks) || radiusBlocks <= 0) return;
+        const r = radiusToPercent(radiusBlocks);
+        if (r < 0.25 || r > 500) return;
+        const circle = doc.createElementNS(SVG_NS, "circle");
+        circle.setAttribute("class", cls);
+        circle.setAttribute("cx", cx.toFixed(3));
+        circle.setAttribute("cy", cy.toFixed(3));
+        circle.setAttribute("r", r.toFixed(3));
+        fragment.append(circle);
+      };
+
+      if (recipe) {
+        addCircle(tx, tz, recipe.spawnRadius, "plot-ring plot-ring--target");
+        if (recipe.nearbyBiome && recipe.nearbyRadius) {
+          addCircle(tx, tz, recipe.nearbyRadius, "plot-ring plot-ring--nearby");
+        }
+        if (recipe.minBiomes && recipe.biomeDiversityRadius) {
+          addCircle(tx, tz, recipe.biomeDiversityRadius, "plot-ring plot-ring--diversity");
+        }
+        if (recipe.minVillages && recipe.villageRadius) {
+          addCircle(tx, tz, recipe.villageRadius, "plot-ring plot-ring--structure");
+        }
+        if (recipe.structure && recipe.structureRadius) {
+          addCircle(tx, tz, recipe.structureRadius, "plot-ring plot-ring--structure");
+        }
+        addCircle(ax, az, recipe.hutRadius, "plot-ring plot-ring--afk");
+      }
+
+      // Connect Candidate AFK to each confirmed Witch Hut so the cluster pops on top of biomes.
+      for (let i = 2; i < points.length; i++) {
+        const hut = points[i];
+        const line = doc.createElementNS(SVG_NS, "line");
+        line.setAttribute("class", "plot-match-link");
+        line.setAttribute("x1", ax.toFixed(3));
+        line.setAttribute("y1", az.toFixed(3));
+        line.setAttribute("x2", toPercentX(hut.x).toFixed(3));
+        line.setAttribute("y2", toPercentZ(hut.z).toFixed(3));
+        fragment.append(line);
+      }
+    }
+
+    overlay.replaceChildren(fragment);
+  }
+
+  function syncPointSelection() {
+    for (let i = 0; i < markerEls.length; i++) {
+      const selected = mapState.selectedPointIndex === i;
+      markerEls[i].classList.toggle("is-highlighted", selected);
+      rowButtons[i].classList.toggle("is-highlighted", selected);
+      rowButtons[i].setAttribute("aria-pressed", String(selected));
+    }
+  }
+
+  function updatePointBiomeBadges() {
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      const badge = rowBiomeBadges[i];
+      const id = mapState.showBiomes ? lookupTileBiome(mapState.tile, Math.floor(pt.x), Math.floor(pt.z)) : null;
+      if (id !== null && id !== undefined) {
+        const name = biomeNameById(id);
+        badge.textContent = name;
+        badge.hidden = false;
+        markerEls[i].title = `${pt.label} (X ${pt.x}, Z ${pt.z}) · ${name}`;
+      } else {
+        badge.hidden = true;
+        markerEls[i].title = `${pt.label} (X ${pt.x}, Z ${pt.z})`;
+      }
+    }
+  }
+
+  function updateReadout() {
+    const scale = chooseSampleScale(view.halfSpan);
+    if (mapState.hoveredWorld) {
+      const bx = Math.floor(mapState.hoveredWorld.x);
+      const bz = Math.floor(mapState.hoveredWorld.z);
+      const id = mapState.showBiomes ? lookupTileBiome(mapState.tile, bx, bz) : null;
+      const biomeSuffix = id !== null && id !== undefined
+        ? ` · ${formatBiomeLabel(biomeNameById(id))} (${biomeNameById(id)})`
+        : "";
+      readoutEl.textContent = `X ${bx}, Z ${bz}${biomeSuffix}`;
+      return;
+    }
+    const cx = Math.round(view.centerX);
+    const cz = Math.round(view.centerZ);
+    const stateLabel = field.dataset.biomeState === "loading"
+      ? " · loading biomes…"
+      : field.dataset.biomeState === "error"
+        ? " · biomes unavailable"
+        : mapState.showBiomes
+          ? ` · 1:${scale} · Y=64`
+          : " · biomes hidden";
+    readoutEl.textContent = `Center X ${cx}, Z ${cz}${stateLabel}`;
+  }
+
+  function syncView() {
+    const { scaleBlocks, scalePercent } = computeScaleBar(view.halfSpan);
+    field.style.setProperty("--scale-size", scalePercent + "%");
+    field.dataset.mapScale = String(chooseSampleScale(view.halfSpan));
+    field.dataset.mapCenterX = String(Math.round(view.centerX));
+    field.dataset.mapCenterZ = String(Math.round(view.centerZ));
+    field.dataset.mapHalfSpan = String(Math.round(view.halfSpan));
+
+    scaleEl.textContent = scaleBlocks + " blocks";
+    zoomInBtn.disabled = view.halfSpan <= MIN_VIEW_HALF_SPAN + 0.01;
+    zoomOutBtn.disabled = view.halfSpan >= MAX_VIEW_HALF_SPAN - 0.01;
+    biomesBtn.setAttribute("aria-pressed", String(mapState.showBiomes));
+    highlightsBtn.setAttribute("aria-pressed", String(mapState.showHighlights));
+    highlightSelect.disabled = !mapState.showBiomes || !sampleBiomes || seed === null;
+
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      markerEls[i].style.left = toPercentX(pt.x) + "%";
+      markerEls[i].style.top = toPercentZ(pt.z) + "%";
+    }
+
+    drawBiomeCanvas();
+    renderOverlay(scaleBlocks);
+    syncPointSelection();
+    updateReadout();
+  }
+
+  function scheduleBiomeFetch(immediate = false) {
+    if (mapState.debounceTimer !== null) {
+      clearTimeout(mapState.debounceTimer);
+      mapState.debounceTimer = null;
+    }
+    if (!mapState.showBiomes || !sampleBiomes || seed === null) {
+      mapState.abortController?.abort();
+      mapState.abortController = null;
+      field.dataset.biomeState = mapState.showBiomes ? "idle" : "hidden";
+      updateReadout();
+      return;
+    }
+    const req = tileRequestForView(view);
+    if (!req) {
+      field.dataset.biomeState = "error";
+      updateReadout();
+      return;
+    }
+    const key = `${seed}|${version}|${req.scale}|${req.x}|${req.z}|${req.width}|${req.height}`;
+    if (mapState.tileKey === key && mapState.tile) {
+      field.dataset.biomeState = "ready";
+      updateReadout();
+      return;
+    }
+
+    const runFetch = () => {
+      if (mapState.disposed || !mapState.showBiomes) return;
+      mapState.abortController?.abort();
+      const controller = new AbortController();
+      mapState.abortController = controller;
+      const seq = ++mapState.requestSeq;
+      field.dataset.biomeState = "loading";
+      updateReadout();
+
+      Promise.resolve()
+        .then(() =>
+          sampleBiomes(
+            { seed, version, scale: req.scale, x: req.x, z: req.z, width: req.width, height: req.height },
+            { signal: controller.signal },
+          ),
+        )
+        .then((res) => {
+          if (mapState.disposed || seq !== mapState.requestSeq || !mapState.showBiomes) return;
+          mapState.tile = {
+            scale: res.scale,
+            originX: req.x,
+            originZ: req.z,
+            width: res.width,
+            height: res.height,
+            biomes: res.biomes,
+            offscreen: null,
+            offscreenCtx: null,
+            imageData: null,
+          };
+          mapState.tileKey = key;
+          populateHighlightOptions();
+          paintTileOffscreen(mapState.tile, activeHighlightIds());
+          field.dataset.biomeState = "ready";
+          drawBiomeCanvas();
+          updatePointBiomeBadges();
+          updateReadout();
+        })
+        .catch((error) => {
+          if (mapState.disposed || seq !== mapState.requestSeq || error?.name === "AbortError") return;
+          field.dataset.biomeState = "error";
+          updateReadout();
+        });
+    };
+
+    if (immediate) {
+      // Defer onto a microtask so synchronous post-click DOM snapshots remain runner-independent.
+      Promise.resolve().then(runFetch);
+    } else {
+      mapState.debounceTimer = setTimeout(runFetch, PAN_DEBOUNCE_MS);
+    }
+  }
+
+  function setView(nextCenterX, nextCenterZ, nextHalfSpan, { immediate = false } = {}) {
+    view.centerX = clamp(nextCenterX, -SAFE_BLOCK_LIMIT, SAFE_BLOCK_LIMIT);
+    view.centerZ = clamp(nextCenterZ, -SAFE_BLOCK_LIMIT, SAFE_BLOCK_LIMIT);
+    view.halfSpan = clamp(nextHalfSpan, MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
+    syncView();
+    scheduleBiomeFetch(immediate);
+  }
+
+  function zoomBy(factor, anchorClientX = null, anchorClientY = null) {
+    const nextHalfSpan = clamp(view.halfSpan * factor, MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
+    if (Math.abs(nextHalfSpan - view.halfSpan) < 1e-6) return;
+    let nextCenterX = view.centerX;
+    let nextCenterZ = view.centerZ;
+    if (anchorClientX !== null && anchorClientY !== null) {
+      const rect = grid.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nx = (anchorClientX - rect.left) / rect.width - 0.5;
+        const nz = (anchorClientY - rect.top) / rect.height - 0.5;
+        const anchorX = view.centerX + nx * 2 * view.halfSpan;
+        const anchorZ = view.centerZ + nz * 2 * view.halfSpan;
+        nextCenterX = anchorX - nx * 2 * nextHalfSpan;
+        nextCenterZ = anchorZ - nz * 2 * nextHalfSpan;
+      }
+    }
+    setView(nextCenterX, nextCenterZ, nextHalfSpan, { immediate: false });
+  }
+
+  function resetView() {
+    mapState.selectedPointIndex = null;
+    setView(initialCenterX, initialCenterZ, initialHalfSpan, { immediate: true });
+  }
+
+  zoomInBtn.addEventListener("click", () => zoomBy(1 / ZOOM_STEP));
+  zoomOutBtn.addEventListener("click", () => zoomBy(ZOOM_STEP));
+  resetBtn.addEventListener("click", resetView);
+
+  biomesBtn.addEventListener("click", () => {
+    if (!sampleBiomes || seed === null) return;
+    mapState.showBiomes = !mapState.showBiomes;
+    field.dataset.biomeState = mapState.showBiomes ? (mapState.tile ? "ready" : "loading") : "hidden";
+    syncView();
+    updatePointBiomeBadges();
+    if (mapState.showBiomes) {
+      scheduleBiomeFetch(true);
+    } else {
+      mapState.abortController?.abort();
+    }
+  });
+
+  highlightsBtn.addEventListener("click", () => {
+    mapState.showHighlights = !mapState.showHighlights;
+    syncView();
+  });
+
+  highlightSelect.addEventListener("change", () => {
+    mapState.highlightValue = highlightSelect.value;
+    field.dataset.highlightedBiome = mapState.highlightValue;
+    if (mapState.tile) {
+      paintTileOffscreen(mapState.tile, activeHighlightIds());
+      drawBiomeCanvas();
+    }
+  });
+
+  grid.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    mapState.dragging = true;
+    mapState.dragMoved = false;
+    mapState.dragPointerId = event.pointerId;
+    mapState.dragStartClientX = event.clientX;
+    mapState.dragStartClientY = event.clientY;
+    mapState.dragStartCenterX = view.centerX;
+    mapState.dragStartCenterZ = view.centerZ;
+    grid.classList.add("is-dragging");
+    grid.setPointerCapture?.(event.pointerId);
+  });
+
+  grid.addEventListener("pointermove", (event) => {
+    const rect = grid.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const nx = (event.clientX - rect.left) / rect.width;
+      const nz = (event.clientY - rect.top) / rect.height;
+      mapState.hoveredWorld = {
+        x: view.centerX + (nx - 0.5) * 2 * view.halfSpan,
+        z: view.centerZ + (nz - 0.5) * 2 * view.halfSpan,
+      };
+    }
+    if (mapState.dragging && event.pointerId === mapState.dragPointerId && rect.width > 0 && rect.height > 0) {
+      const dxPx = event.clientX - mapState.dragStartClientX;
+      const dyPx = event.clientY - mapState.dragStartClientY;
+      if (Math.hypot(dxPx, dyPx) > 3) mapState.dragMoved = true;
+      const blocksPerPxX = (2 * view.halfSpan) / rect.width;
+      const blocksPerPxZ = (2 * view.halfSpan) / rect.height;
+      view.centerX = clamp(mapState.dragStartCenterX - dxPx * blocksPerPxX, -SAFE_BLOCK_LIMIT, SAFE_BLOCK_LIMIT);
+      view.centerZ = clamp(mapState.dragStartCenterZ - dyPx * blocksPerPxZ, -SAFE_BLOCK_LIMIT, SAFE_BLOCK_LIMIT);
+      syncView();
+      return;
+    }
+    updateReadout();
+  });
+
+  const endDrag = (event) => {
+    if (!mapState.dragging || event.pointerId !== mapState.dragPointerId) return;
+    const moved = mapState.dragMoved;
+    mapState.dragging = false;
+    mapState.dragPointerId = null;
+    grid.classList.remove("is-dragging");
+    if (grid.hasPointerCapture?.(event.pointerId)) {
+      grid.releasePointerCapture(event.pointerId);
+    }
+    if (moved) {
+      scheduleBiomeFetch(false);
+    } else {
+      const marker = event.target.closest?.(".plot-marker[data-point-index]");
+      if (marker) {
+        const idx = Number(marker.dataset.pointIndex);
+        mapState.selectedPointIndex = mapState.selectedPointIndex === idx ? null : idx;
+        syncPointSelection();
+      }
+    }
+  };
+  grid.addEventListener("pointerup", endDrag);
+  grid.addEventListener("pointercancel", endDrag);
+
+  grid.addEventListener("pointerleave", () => {
+    if (!mapState.dragging) {
+      mapState.hoveredWorld = null;
+      updateReadout();
+    }
+  });
+
+  grid.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1 / 1.2 : 1.2;
+      zoomBy(factor, event.clientX, event.clientY);
+    },
+    { passive: false },
+  );
+
+  grid.addEventListener("dblclick", (event) => {
+    zoomBy(1 / ZOOM_STEP, event.clientX, event.clientY);
+  });
+
+  grid.addEventListener("keydown", (event) => {
+    const step = view.halfSpan * 0.3;
+    switch (event.key) {
+      case "ArrowUp":
+        event.preventDefault();
+        setView(view.centerX, view.centerZ - step, view.halfSpan);
+        break;
+      case "ArrowDown":
+        event.preventDefault();
+        setView(view.centerX, view.centerZ + step, view.halfSpan);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        setView(view.centerX - step, view.centerZ, view.halfSpan);
+        break;
+      case "ArrowRight":
+        event.preventDefault();
+        setView(view.centerX + step, view.centerZ, view.halfSpan);
+        break;
+      case "+":
+      case "=":
+        event.preventDefault();
+        zoomBy(1 / ZOOM_STEP);
+        break;
+      case "-":
+      case "_":
+        event.preventDefault();
+        zoomBy(ZOOM_STEP);
+        break;
+      case "0":
+        event.preventDefault();
+        resetView();
+        break;
+      default:
+        break;
+    }
+  });
+
+  for (const [index, btn] of rowButtons.entries()) {
+    btn.addEventListener("mouseenter", () => {
+      markerEls[index].classList.add("is-hovered");
+    });
+    btn.addEventListener("mouseleave", () => {
+      markerEls[index].classList.remove("is-hovered");
+    });
+    btn.addEventListener("click", () => {
+      const pt = points[index];
+      mapState.selectedPointIndex = index;
+      setView(pt.x, pt.z, view.halfSpan, { immediate: true });
+    });
+  }
+
+  populateHighlightOptions();
+  syncView();
   mount.replaceChildren(field, legend);
+  if (mapState.showBiomes) {
+    scheduleBiomeFetch(true);
+  }
+
+  mount.__plotDispose = () => {
+    mapState.disposed = true;
+    if (mapState.debounceTimer !== null) {
+      clearTimeout(mapState.debounceTimer);
+      mapState.debounceTimer = null;
+    }
+    mapState.abortController?.abort();
+    mapState.abortController = null;
+  };
 }

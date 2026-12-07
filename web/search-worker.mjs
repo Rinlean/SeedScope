@@ -89,6 +89,31 @@ async function handleValidate({ requestId, params }) {
   }
 }
 
+async function handleBiomes({ requestId, params }) {
+  try {
+    const engine = await ensureEngine();
+    const res = engine.biomes(params);
+    if (!res.ok) {
+      postError({ requestId }, res);
+      return;
+    }
+    self.postMessage(
+      {
+        type: "biomes",
+        requestId,
+        ok: true,
+        width: res.width,
+        height: res.height,
+        scale: res.scale,
+        biomes: res.biomes,
+      },
+      [res.biomes.buffer],
+    );
+  } catch (error) {
+    postError({ requestId }, error);
+  }
+}
+
 async function handleScan({ jobId, taskId, params, chunkSize }) {
   if (activeScan) activeScan.cancelled = true;
   const scan = { jobId, taskId, cancelled: false };
@@ -193,6 +218,9 @@ self.onmessage = ({ data }) => {
       break;
     case "validate":
       handleValidate(data);
+      break;
+    case "biomes":
+      handleBiomes(data);
       break;
     case "scan":
       handleScan(data);

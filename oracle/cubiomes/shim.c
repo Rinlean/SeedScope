@@ -62,6 +62,24 @@ int oracle_biome_square(const void *handle, int *cache, int x, int y, int z, int
     return genBiomes((const Generator *)handle, cache, area);
 }
 
+size_t oracle_biome_grid_size(const void *handle, int scale, int width, int height) {
+    return getMinCacheSize((const Generator *)handle, scale, width, 1, height);
+}
+
+int oracle_biome_grid(
+    const void *handle,
+    int *cache,
+    int scale,
+    int x,
+    int y,
+    int z,
+    int width,
+    int height
+) {
+    Range area = {scale, x, z, width, height, y, 1};
+    return genBiomes((const Generator *)handle, cache, area);
+}
+
 static int java_profile(int patch) {
     switch (patch) {
         case 1: return MC_1_21_1;

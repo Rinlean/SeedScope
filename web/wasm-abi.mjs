@@ -2,9 +2,11 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 4;
+export const ABI_VERSION = 5;
 export const REQUEST_HEADER_BYTES = 96;
 export const RESPONSE_HEADER_BYTES = 24;
+export const BIOME_REQUEST_BYTES = 28;
+export const BIOME_RESPONSE_HEADER_BYTES = 16;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES = 1 << 1;
@@ -59,6 +61,7 @@ export const ERROR_CODES = Object.freeze({
   24: "InvalidStructureRadius",
   25: "IncompleteStructureCount",
   26: "InvalidStructureCountArea",
+  27: "InvalidBiomeMapRequest",
 });
 
 const textEncoder = new TextEncoder();
@@ -347,6 +350,90 @@ export function decodeResponse(bytes) {
   };
 }
 
+export function encodeBiomeRequest(params) {
+  const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
+  const seed = parseSignedI64(params.seed, "seed");
+  const scale = Number(params.scale ?? 4);
+  const x = Number(params.x ?? 0);
+  const z = Number(params.z ?? 0);
+  const width = Number(params.width ?? 0);
+  const height = Number(params.height ?? 0);
+  if (!Number.isInteger(scale) || scale < 0 || scale > 0xffff) {
+    throw new RangeError("scale must be a 16-bit unsigned integer");
+  }
+  if (!Number.isInteger(x) || x < -2147483648 || x > 2147483647) {
+    throw new RangeError("x must be a signed 32-bit integer");
+  }
+  if (!Number.isInteger(z) || z < -2147483648 || z > 2147483647) {
+    throw new RangeError("z must be a signed 32-bit integer");
+  }
+  if (!Number.isInteger(width) || width < 0 || width > 0xffff) {
+    throw new RangeError("width must be a 16-bit unsigned integer");
+  }
+  if (!Number.isInteger(height) || height < 0 || height > 0xffff) {
+    throw new RangeError("height must be a 16-bit unsigned integer");
+  }
+
+  const buffer = new ArrayBuffer(BIOME_REQUEST_BYTES);
+  const view = new DataView(buffer);
+  view.setUint32(0, ABI_VERSION, true);
+  view.setUint8(4, versionCode);
+  view.setUint8(5, 0);
+  view.setUint16(6, scale, true);
+  view.setBigInt64(8, seed, true);
+  view.setInt32(16, x, true);
+  view.setInt32(20, z, true);
+  view.setUint16(24, width, true);
+  view.setUint16(26, height, true);
+  return new Uint8Array(buffer);
+}
+
+export function decodeBiomeResponse(bytes) {
+  if (bytes.byteLength < BIOME_RESPONSE_HEADER_BYTES) {
+    throw new Error("WASM ABI biome response shorter than header");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const abiVersion = view.getUint32(0, true);
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`Unsupported WASM ABI biome response version: ${abiVersion}`);
+  }
+  const status = view.getUint32(4, true);
+  const width = view.getUint16(8, true);
+  const height = view.getUint16(10, true);
+  const scale = view.getUint16(12, true);
+  const errorLen = view.getUint16(14, true);
+
+  if (status !== 0) {
+    if (bytes.byteLength !== BIOME_RESPONSE_HEADER_BYTES + errorLen) {
+      throw new Error("WASM ABI biome error response length mismatch");
+    }
+    const error = textDecoder.decode(
+      bytes.subarray(BIOME_RESPONSE_HEADER_BYTES, BIOME_RESPONSE_HEADER_BYTES + errorLen),
+    );
+    return {
+      ok: false,
+      abiVersion,
+      errorCode: status,
+      errorName: ERROR_CODES[status] ?? "UnknownError",
+      error,
+    };
+  }
+
+  const expected = width * height;
+  if (errorLen !== 0 || expected === 0 || bytes.byteLength !== BIOME_RESPONSE_HEADER_BYTES + expected) {
+    throw new Error("WASM ABI biome Ok response payload length mismatch");
+  }
+  const biomes = bytes.slice(BIOME_RESPONSE_HEADER_BYTES);
+  return {
+    ok: true,
+    abiVersion,
+    width,
+    height,
+    scale,
+    biomes,
+  };
+}
+
 export function createWasiImports(getMemory) {
   return {
     wasi_snapshot_preview1: {
@@ -420,9 +507,7 @@ export async function instantiateWasmEngine(source) {
     throw new Error(`Expected WASM ABI version ${ABI_VERSION}, got ${abiVersion}`);
   }
 
-  function call(fn, paramsOrBytes) {
-    const reqBytes =
-      paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeRequest(paramsOrBytes);
+  function callRaw(fn, reqBytes) {
     const reqLen = reqBytes.byteLength;
     const reqPtr = reqLen > 0 ? exports.wasm_alloc(reqLen) : 0;
     if (reqLen > 0 && reqPtr === 0) {
@@ -440,11 +525,17 @@ export async function instantiateWasmEngine(source) {
       if (resLen > 0) {
         copy.set(new Uint8Array(exports.memory.buffer, resPtr, resLen));
       }
-      return decodeResponse(copy);
+      return copy;
     } finally {
       if (resHandle !== 0) exports.wasm_buffer_free(resHandle);
       if (reqLen > 0) exports.wasm_dealloc(reqPtr, reqLen);
     }
+  }
+
+  function call(fn, paramsOrBytes) {
+    const reqBytes =
+      paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeRequest(paramsOrBytes);
+    return decodeResponse(callRaw(fn, reqBytes));
   }
 
   return {
@@ -457,6 +548,11 @@ export async function instantiateWasmEngine(source) {
     },
     scan(paramsOrBytes) {
       return call(exports.wasm_scan, paramsOrBytes);
+    },
+    biomes(paramsOrBytes) {
+      const reqBytes =
+        paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeBiomeRequest(paramsOrBytes);
+      return decodeBiomeResponse(callRaw(exports.wasm_biomes, reqBytes));
     },
   };
 }
