@@ -12,9 +12,26 @@ pub mod spawn;
 pub mod structures;
 pub mod wasm_abi;
 
-use biome::{BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter};
+use biome::{BiomeOracle, CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter};
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
+
+/// Optional post-cluster filters evaluated around the resolved Overworld target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchFilters {
+    pub nearby_biome: Option<NearbyBiomeFilter>,
+    pub village_count: Option<VillageCountFilter>,
+}
+
+impl SearchFilters {
+    pub fn supports_target(self, target: (f64, f64)) -> bool {
+        self.nearby_biome
+            .is_none_or(|filter| filter.supports_target(target))
+            && self
+                .village_count
+                .is_none_or(|filter| filter.supports_target(target))
+    }
+}
 
 #[cfg(test)]
 mod nearby_biome_tests {
@@ -264,7 +281,31 @@ pub fn find_confirmed_double_with_biome_filters(
     nearby_biome: Option<NearbyBiomeFilter>,
     threads: Option<usize>,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
-    let count = if nearby_biome.is_none_or(|filter| filter.supports_target(recipe.target)) {
+    find_confirmed_double_with_filters(
+        start_seed,
+        count,
+        recipe,
+        version,
+        target_biome,
+        SearchFilters {
+            nearby_biome,
+            village_count: None,
+        },
+        threads,
+    )
+}
+
+/// Finds doubles satisfying all biome and structure-count filters. An unsupported filter area scans no seeds.
+pub fn find_confirmed_double_with_filters(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    target_biome: Option<CenterBiome>,
+    filters: SearchFilters,
+    threads: Option<usize>,
+) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    let count = if filters.supports_target(recipe.target) {
         count
     } else {
         0
@@ -283,6 +324,11 @@ pub fn find_confirmed_double_with_biome_filters(
         .matches
         .iter()
         .filter_map(|first| {
+            if let Some(village_filter) = filters.village_count {
+                if !village_filter.has_enough_candidates(first.seed, recipe.target) {
+                    return None;
+                }
+            }
             oracle.apply_seed(first.seed);
             if !oracle.matches_biome_filter(recipe.target, target_biome) {
                 return None;
@@ -291,7 +337,13 @@ pub fn find_confirmed_double_with_biome_filters(
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
             })?;
-            nearby_biome
+            if let Some(village_filter) = filters.village_count {
+                if !oracle.matches_village_count(first.seed, recipe.target, village_filter) {
+                    return None;
+                }
+            }
+            filters
+                .nearby_biome
                 .is_none_or(|filter| oracle.matches_nearby_biome(recipe.target, filter))
                 .then_some(hit)
         })
@@ -354,7 +406,31 @@ pub fn find_confirmed_quad_with_biome_filters(
     nearby_biome: Option<NearbyBiomeFilter>,
     threads: Option<usize>,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
-    let count = if nearby_biome.is_none_or(|filter| filter.supports_target(recipe.target)) {
+    find_confirmed_quad_with_filters(
+        start_seed,
+        count,
+        recipe,
+        version,
+        target_biome,
+        SearchFilters {
+            nearby_biome,
+            village_count: None,
+        },
+        threads,
+    )
+}
+
+/// Finds quads satisfying all biome and structure-count filters. An unsupported filter area scans no seeds.
+pub fn find_confirmed_quad_with_filters(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    target_biome: Option<CenterBiome>,
+    filters: SearchFilters,
+    threads: Option<usize>,
+) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    let count = if filters.supports_target(recipe.target) {
         count
     } else {
         0
@@ -373,6 +449,11 @@ pub fn find_confirmed_quad_with_biome_filters(
         .matches
         .iter()
         .filter_map(|first| {
+            if let Some(village_filter) = filters.village_count {
+                if !village_filter.has_enough_candidates(first.seed, recipe.target) {
+                    return None;
+                }
+            }
             oracle.apply_seed(first.seed);
             if !oracle.matches_biome_filter(recipe.target, target_biome) {
                 return None;
@@ -381,7 +462,13 @@ pub fn find_confirmed_quad_with_biome_filters(
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
             })?;
-            nearby_biome
+            if let Some(village_filter) = filters.village_count {
+                if !oracle.matches_village_count(first.seed, recipe.target, village_filter) {
+                    return None;
+                }
+            }
+            filters
+                .nearby_biome
                 .is_none_or(|filter| oracle.matches_nearby_biome(recipe.target, filter))
                 .then_some(hit)
         })

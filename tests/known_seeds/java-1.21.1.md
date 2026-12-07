@@ -31,6 +31,14 @@ Cubiomes identified the location for this comparison and both Mojang jars
 confirmed their own biome there. The point is a standalone biome sample.
 The structure checks cover starts before full chunk decoration.
 
+The bundled 1.21.1 `villages` structure set (`spacing = 34`, `separation = 8`,
+`salt = 10387312`, `spread = linear`) and all five `has_structure/village_*`
+biome tags were byte-for-byte identical to 1.21.4. Running
+`VanillaHutStarts1211 --villages` on all 34 checked candidate regions across
+seeds `0`, `6`, `71`, `257`, `2120`, `54382`, and `-9007199254754573` matched
+every [Java 1.21.4 village start row](java-1.21.4.md#overworld-village-starts)
+and biome sample identically.
+
 ## Reproduce the vanilla checks
 
 Place the [official server jar][server] at `target/vanilla-1.21.1/server.jar`.
@@ -73,7 +81,14 @@ try {
         @('-9007199254754573', '-1', '-1', '0', '-1'),
         @('--center-biomes', '257', '4000', '3920', '-4320', '-11200'),
         @('--center-biomes', '24469', '448', '-80', '488', '24'),
-        @('--center-biomes', '54382', '-68', '380')
+        @('--center-biomes', '54382', '-68', '380'),
+        @('--villages', '0', '1', '1', '0', '1', '0', '0'),
+        @('--villages', '2120', '-1', '-1', '0', '0'),
+        @('--villages', '71', '-2', '-1', '-1', '-2', '-1', '-1', '0', '-2', '0', '-1', '1', '-1', '1', '0', '-2', '0'),
+        @('--villages', '6', '-2', '-1', '-1', '-1', '0', '0', '1', '1'),
+        @('--villages', '54382', '-2', '-1', '-1', '-1', '0', '-1', '0', '0', '1', '0', '1', '1', '-1', '1', '0', '1'),
+        @('--villages', '257', '6', '6', '6', '7', '7', '6', '7', '7', '8', '7', '6', '8', '7', '8', '8', '6', '8', '8', '7', '5', '5', '7'),
+        @('--villages', '-9007199254754573', '-2', '-1', '-1', '-1', '0', '-1', '0', '0', '1', '0', '1', '1', '-1', '0', '-1', '1', '0', '1')
     )
     foreach ($fixture in $fixtures) {
         java -cp $classpath VanillaHutStarts1211 @fixture

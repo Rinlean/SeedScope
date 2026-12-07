@@ -135,6 +135,8 @@ window.__fillForm = (cfg) => {
   set("center-biome", cfg.centerBiome ?? "");
   set("nearby-biome", cfg.nearbyBiome ?? "");
   set("nearby-biome-radius", cfg.nearbyRadius ?? "");
+  set("min-villages", cfg.minVillages ?? "");
+  set("village-radius", cfg.villageRadius ?? "");
   set("start-seed", cfg.startSeed);
   set("seed-count", cfg.count);
 };
@@ -488,6 +490,21 @@ const scenarios = [
       assert.match(out.notice, /^Invalid search job parameters/);
     },
   },
+  ...[479, 480].map((radius) => ({
+    name: `village-boundary-${radius}`,
+    cfg: {
+      target: "custom", dimension: "overworld", x: "24", z: "-280", mode: "double", startSeed: "2120", count: "1",
+      minVillages: "1", villageRadius: String(radius),
+      inspect: radius === 480 ? [0] : [],
+    },
+    expect(out) {
+      assert.equal(out.rows.length, radius === 480 ? 1 : 0);
+      if (radius === 480) {
+        assert.equal(out.rows[0][0], "2120");
+        assert.match(out.inspections[0].recipe, /At least 1 village within 480 Overworld blocks/);
+      }
+    },
+  })),
 ];
 
 const normalize = (out) => ({

@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { ABI_VERSION } from "../web/wasm-abi.mjs";
 
 const wasmPath = resolve(
   process.argv[2] ?? "target/wasm32-wasip1/release/mc_seed_finder.wasm",
@@ -215,6 +216,40 @@ const harnessHtml = `<!doctype html>
           centerBiome: "swamp",
           nearbyBiome: "plains",
           nearbyBiomeRadius: 85,
+        },
+      });
+
+      // Village count boundary (radius 479 rejected vs radius 480 matched)
+      out.village479 = await runWorkerScan(worker1, {
+        jobId: "village-479",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "2120",
+          count: "1",
+          targetX: 24,
+          targetZ: -280,
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 479,
+        },
+      });
+      out.village480 = await runWorkerScan(worker1, {
+        jobId: "village-480",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "2120",
+          count: "1",
+          targetX: 24,
+          targetZ: -280,
+          targetRadius: 512,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 480,
         },
       });
 
@@ -551,7 +586,7 @@ try {
   // Verify non-isolated execution context (crossOriginIsolated === false everywhere)
   assert.equal(suite.windowCrossOriginIsolated, false, "window must not be crossOriginIsolated");
   assert.equal(suite.readyByUrl.type, "ready", `worker init failed: ${JSON.stringify(suite.readyByUrl)}`);
-  assert.equal(suite.readyByUrl.abiVersion, 1);
+  assert.equal(suite.readyByUrl.abiVersion, ABI_VERSION);
   assert.equal(suite.readyByUrl.crossOriginIsolated, false, "worker must not be crossOriginIsolated");
   assert.ok(suite.readyByUrl.memoryBytes > 0, "worker must report positive WASM linear memory");
 
@@ -622,6 +657,12 @@ try {
   assert.equal(suite.netherRadius85.matches.length, 1);
   assert.equal(suite.netherRadius85.matches[0].targetX, 4000);
   assert.equal(suite.netherRadius85.matches[0].targetZ, 3920);
+
+  assert.equal(suite.village479.terminal.type, "done");
+  assert.equal(suite.village479.matches.length, 0);
+  assert.equal(suite.village480.terminal.type, "done");
+  assert.equal(suite.village480.matches.length, 1);
+  assert.equal(suite.village480.matches[0].seed, "2120");
 
   // Verify validation & error reporting keep worker alive
   assert.equal(suite.validateBadBiome.type, "validated");

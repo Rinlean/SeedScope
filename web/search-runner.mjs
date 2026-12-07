@@ -82,6 +82,10 @@ export function createHttpRunner(apiBase) {
         params.set("nearby_biome", config.nearbyBiome);
         params.set("nearby_biome_radius", config.nearbyRadius);
       }
+      if (config.minVillages) {
+        params.set("min_villages", config.minVillages);
+        params.set("village_radius", config.villageRadius);
+      }
       try {
         await post("start", params, signal);
         return { aborted: false };
@@ -129,6 +133,8 @@ function wasmParams(config) {
     centerBiome: config.centerBiome,
     nearbyBiome: config.nearbyBiome,
     nearbyBiomeRadius: config.nearbyBiome ? config.nearbyRadius : undefined,
+    minVillages: config.minVillages ? config.minVillages : undefined,
+    villageRadius: config.minVillages ? config.villageRadius : undefined,
   };
 }
 

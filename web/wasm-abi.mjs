@@ -2,11 +2,13 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 1;
-export const REQUEST_HEADER_BYTES = 68;
+export const ABI_VERSION = 2;
+export const REQUEST_HEADER_BYTES = 76;
 export const RESPONSE_HEADER_BYTES = 24;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
+const REQ_FLAG_HAS_MIN_VILLAGES = 1 << 1;
+const REQ_FLAG_HAS_VILLAGE_RADIUS = 1 << 2;
 const RESP_FLAG_EXPLICIT_TARGET = 1 << 0;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
@@ -34,6 +36,10 @@ export const ERROR_CODES = Object.freeze({
   11: "InvalidNearbyBiomeRadius",
   12: "IncompleteNearbyBiome",
   13: "InvalidNearbyBiomeArea",
+  14: "InvalidMinVillages",
+  15: "InvalidVillageRadius",
+  16: "IncompleteVillageCount",
+  17: "InvalidVillageCountArea",
 });
 
 const textEncoder = new TextEncoder();
@@ -106,6 +112,32 @@ export function encodeRequest(params) {
         : 0xffffffff;
   }
 
+  let minVillages = 0;
+  if (
+    params.minVillages !== undefined &&
+    params.minVillages !== null &&
+    params.minVillages !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_MIN_VILLAGES;
+    const rawMin = Number(params.minVillages);
+    minVillages =
+      Number.isInteger(rawMin) && rawMin >= 0 && rawMin <= 0xffffffff ? rawMin : 0xffffffff;
+  }
+
+  let villageRadius = 0;
+  if (
+    params.villageRadius !== undefined &&
+    params.villageRadius !== null &&
+    params.villageRadius !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_VILLAGE_RADIUS;
+    const rawRadius = Number(params.villageRadius);
+    villageRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
   const totalBytes =
     REQUEST_HEADER_BYTES +
     targetBiome.byteLength +
@@ -131,6 +163,8 @@ export function encodeRequest(params) {
   view.setUint16(62, centerBiome.byteLength, true);
   view.setUint16(64, nearbyBiome.byteLength, true);
   view.setUint16(66, 0, true);
+  view.setUint32(68, minVillages, true);
+  view.setUint32(72, villageRadius, true);
 
   let cursor = REQUEST_HEADER_BYTES;
   bytes.set(targetBiome, cursor);

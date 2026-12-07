@@ -89,6 +89,24 @@ function readConfig() {
     throw new Error("Enter a lowercase nearby biome name such as plains or dark_forest.");
   }
 
+  const minVillagesInput = $("min-villages");
+  const minVillagesText = minVillagesInput.value.trim();
+  const minVillages = Number(minVillagesText);
+  if (minVillagesInput.validity.badInput ||
+      (minVillagesText && (!/^[0-9]+$/.test(minVillagesText) || minVillages < 1 || minVillages > 256))) {
+    throw new Error("Enter a minimum village count from 1 to 256.");
+  }
+  const villageRadiusInput = $("village-radius");
+  const villageRadiusText = villageRadiusInput.value.trim();
+  const villageRadius = Number(villageRadiusText);
+  if (villageRadiusInput.validity.badInput ||
+      (villageRadiusText && (!/^[0-9]+$/.test(villageRadiusText) || villageRadius < 1 || villageRadius > 4096))) {
+    throw new Error("Enter a village radius from 1 to 4096 whole blocks.");
+  }
+  if (Boolean(minVillagesText) !== Boolean(villageRadiusText)) {
+    throw new Error("Enter both a minimum village count and a village radius.");
+  }
+
   return {
     mode,
     version: $("version").value,
@@ -103,6 +121,8 @@ function readConfig() {
     centerBiome,
     nearbyBiome,
     nearbyRadius,
+    minVillages: minVillagesText ? minVillages : 0,
+    villageRadius: villageRadiusText ? villageRadius : 0,
   };
 }
 
@@ -150,6 +170,7 @@ function syncConditionCount() {
   if ($("target-biome").value.trim()) count += 1;
   if ($("center-biome").value.trim()) count += 1;
   if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
+  if ($("min-villages").value.trim() && $("village-radius").value.trim()) count += 1;
   $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
 }
 
@@ -195,7 +216,7 @@ function appendResults(results) {
 
 function inspectResult(button) {
   const result = state.results[Number(button.dataset.resultIndex)];
-  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius } = state.resultConfig;
+  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius } = state.resultConfig;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button.setAttribute("aria-pressed", "true");
@@ -206,7 +227,8 @@ function inspectResult(button) {
   const targetBiomeLabel = targetBiome ? ` · Target biome ${targetBiome} at Y=64` : "";
   const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
   const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
-  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}`;
+  const villageLabel = minVillages ? ` · At least ${minVillages} village${minVillages === 1 ? "" : "s"} within ${villageRadius} Overworld blocks` : "";
+  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}`;
   const estimatedSpawn = targetKind === "spawn";
   const nether = target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -457,6 +479,9 @@ $("target-x").addEventListener("input", syncTargetLabel);
 $("target-z").addEventListener("input", syncTargetLabel);
 $("target-biome").addEventListener("input", syncConditionCount);
 $("center-biome").addEventListener("input", syncConditionCount);
+for (const id of ["min-villages", "village-radius"]) {
+  $(id).addEventListener("input", syncConditionCount);
+}
 for (const id of ["nearby-biome", "nearby-biome-radius"]) {
   $(id).addEventListener("input", () => {
     syncConditionCount();

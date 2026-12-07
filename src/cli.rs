@@ -6,10 +6,10 @@
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mc_seed_finder::{
-    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
+    biome::{CenterBiome, JavaVersion, NearbyBiomeFilter, VillageCountFilter},
     conditions::{supports_search_area, CoordinateDimension},
     spawn::EstimatedSpawnRecipe,
-    HutSearchRecipe, DOUBLE_HUT_CONDITION,
+    HutSearchRecipe, SearchFilters, DOUBLE_HUT_CONDITION,
 };
 
 /// Default number of seeds to scan when `count` is omitted.
@@ -140,6 +140,14 @@ pub struct SearchAreaArgs {
     /// Nearby biome radius in whole Overworld blocks (1–128).
     #[arg(long, requires = "nearby_biome")]
     nearby_biome_radius: Option<u16>,
+
+    /// Minimum number of biome-confirmed Overworld villages within --village-radius (1–256).
+    #[arg(long, requires = "village_radius")]
+    min_villages: Option<u16>,
+
+    /// Overworld village search radius in whole Overworld blocks (1–4096).
+    #[arg(long, requires = "min_villages")]
+    village_radius: Option<u16>,
 }
 
 pub enum SearchRecipe {
@@ -155,7 +163,7 @@ impl SearchAreaArgs {
     pub fn recipe(
         self,
         version: JavaVersion,
-    ) -> Result<(SearchRecipe, Option<NearbyBiomeFilter>), &'static str> {
+    ) -> Result<(SearchRecipe, SearchFilters), &'static str> {
         const INVALID_AREA: &str =
             "search area must fit within signed 32-bit block coordinates and use positive radii";
 
@@ -208,6 +216,21 @@ impl SearchAreaArgs {
             }
             _ => return Err("--nearby-biome and --nearby-biome-radius must be used together"),
         };
+        let village_count = match (self.min_villages, self.village_radius) {
+            (None, None) => None,
+            (Some(min_count), Some(radius)) => {
+                if !(1..=VillageCountFilter::MAX_MIN_COUNT).contains(&min_count) {
+                    return Err("--min-villages must be a whole number from 1 to 256");
+                }
+                let filter = VillageCountFilter::new(min_count, radius)
+                    .ok_or("--village-radius must be a whole number from 1 to 4096")?;
+                if !self.estimated_spawn && !filter.supports_target(target) {
+                    return Err("village search area is out of bounds");
+                }
+                Some(filter)
+            }
+            _ => return Err("--min-villages and --village-radius must be used together"),
+        };
         let recipe = if self.estimated_spawn {
             spawn_recipe.center_biome = center_biome;
             spawn_recipe.target_biome = target_biome;
@@ -225,7 +248,13 @@ impl SearchAreaArgs {
                 target_biome,
             }
         };
-        Ok((recipe, nearby_biome))
+        Ok((
+            recipe,
+            SearchFilters {
+                nearby_biome,
+                village_count,
+            },
+        ))
     }
 }
 
@@ -326,7 +355,9 @@ mod tests {
                 panic!("expected Search");
             };
             match (area.recipe(java_version), valid) {
-                (Ok((SearchRecipe::EstimatedSpawn(recipe), None)), true) => {
+                (Ok((SearchRecipe::EstimatedSpawn(recipe), filters)), true)
+                    if filters == SearchFilters::default() =>
+                {
                     assert_eq!(recipe.center_biome, Some("forest".parse().unwrap()));
                     assert_eq!(recipe.target_biome, Some("pale_garden".parse().unwrap()));
                 }
@@ -417,10 +448,12 @@ mod tests {
                 panic!("expected Search");
             };
             assert_eq!(count, expected_count);
-            let (SearchRecipe::EstimatedSpawn(recipe), None) = area.recipe(java_version).unwrap()
+            let (SearchRecipe::EstimatedSpawn(recipe), filters) =
+                area.recipe(java_version).unwrap()
             else {
                 panic!("expected estimated-spawn search target");
             };
+            assert_eq!(filters, SearchFilters::default());
             assert_eq!(recipe.target_radius, 512.0);
             assert_eq!(recipe.hut_radius, 128.0);
         }
@@ -492,11 +525,12 @@ mod tests {
                 nether_target: None,
                 ..
             },
-            None,
+            filters,
         ) = area.recipe(java_version).unwrap()
         else {
             panic!("expected fixed search target");
         };
+        assert_eq!(filters, SearchFilters::default());
         assert_eq!(recipe.target, (-4000.0, 3920.0));
         assert_eq!(recipe.target_radius, 16.0);
         assert_eq!(recipe.hut_radius, 128.0);
@@ -526,11 +560,12 @@ mod tests {
                         nether_target: None,
                         target_biome: None,
                     },
-                    None,
+                    filters,
                 ) = area.recipe(java_version).unwrap()
                 else {
                     panic!("expected fixed search target");
                 };
+                assert_eq!(filters, SearchFilters::default());
                 assert_eq!(recipe.target, (0.0, 0.0));
                 assert_eq!(recipe.target_radius, 512.0);
                 assert_eq!(recipe.hut_radius, 128.0);
@@ -606,6 +641,71 @@ mod tests {
                 assert_eq!(mode, Mode::Quad);
             }
             _ => panic!("expected Search"),
+        }
+    }
+    #[test]
+    fn village_count_cli_validates_the_pair_bounds_and_area() {
+        for (args, valid) in [
+            (
+                &["--min-villages", "1", "--village-radius", "480"][..],
+                true,
+            ),
+            (
+                &["--min-villages", "256", "--village-radius", "4096"][..],
+                true,
+            ),
+            (&["--min-villages", "1"][..], false),
+            (&["--village-radius", "480"][..], false),
+            (
+                &["--min-villages", "0", "--village-radius", "480"][..],
+                false,
+            ),
+            (
+                &["--min-villages", "257", "--village-radius", "480"][..],
+                false,
+            ),
+            (&["--min-villages", "1", "--village-radius", "0"][..], false),
+            (
+                &["--min-villages", "1", "--village-radius", "4097"][..],
+                false,
+            ),
+            (
+                &["--min-villages", "1", "--village-radius", "480.5"][..],
+                false,
+            ),
+            (
+                &[
+                    "--min-villages",
+                    "1",
+                    "--village-radius",
+                    "512",
+                    "--target-x",
+                    "2147483500",
+                    "--target-z",
+                    "0",
+                    "--spawn-radius",
+                    "1",
+                    "--hut-radius",
+                    "1",
+                ][..],
+                false,
+            ),
+        ] {
+            let parsed = Cli::try_parse_from(
+                ["mc-seed-finder", "search"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            );
+            let accepted = parsed.ok().is_some_and(|cli| {
+                let Command::Search {
+                    area, java_version, ..
+                } = cli.command
+                else {
+                    panic!("expected Search")
+                };
+                area.recipe(java_version).is_ok()
+            });
+            assert_eq!(accepted, valid, "{args:?}");
         }
     }
 }

@@ -29,6 +29,8 @@ fn base_request(start_seed: i64, count: i64) -> ScanRequest {
         center_biome: String::new(),
         nearby_biome: String::new(),
         nearby_biome_radius: None,
+        min_villages: None,
+        village_radius: None,
     }
 }
 
@@ -112,6 +114,8 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
                 center_biome: "swamp".into(),
                 nearby_biome: "plains".into(),
                 nearby_biome_radius: Some(radius),
+                min_villages: None,
+                village_radius: None,
             };
             let decoded = decode_response(&handle_scan(&encode_request(&req))).unwrap();
             let AbiResponse::Ok {
@@ -148,6 +152,8 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             center_biome: "swamp".into(),
             nearby_biome: "plains".into(),
             nearby_biome_radius: Some(1),
+            min_villages: None,
+            village_radius: None,
         };
         let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
         let AbiResponse::Ok {
@@ -201,6 +207,8 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         center_biome: "swamp".into(),
         nearby_biome: String::new(),
         nearby_biome_radius: None,
+        min_villages: None,
+        village_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&double_req))).unwrap();
     let AbiResponse::Ok {
@@ -255,6 +263,8 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         center_biome: "swamp".into(),
         nearby_biome: "forest".into(),
         nearby_biome_radius: Some(1),
+        min_villages: None,
+        village_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
     let AbiResponse::Ok { matches, .. } = decoded else {
@@ -340,8 +350,14 @@ fn reports_structured_validation_errors_without_panicking() {
     );
 
     // Seed interval errors
-    assert_err(&encode_request(&base_request(0, 0)), AbiErrorCode::InvalidSeedInterval);
-    assert_err(&encode_request(&base_request(0, -1)), AbiErrorCode::InvalidSeedInterval);
+    assert_err(
+        &encode_request(&base_request(0, 0)),
+        AbiErrorCode::InvalidSeedInterval,
+    );
+    assert_err(
+        &encode_request(&base_request(0, -1)),
+        AbiErrorCode::InvalidSeedInterval,
+    );
     assert_err(
         &encode_request(&base_request(i64::MAX, 2)),
         AbiErrorCode::InvalidSeedInterval,
@@ -450,6 +466,104 @@ fn reports_structured_validation_errors_without_panicking() {
         }),
         AbiErrorCode::InvalidNearbyBiomeArea,
     );
+
+    // Village count validation errors
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_villages: Some(1),
+            village_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteVillageCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_villages: None,
+            village_radius: Some(512),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteVillageCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_villages: Some(0),
+            village_radius: Some(512),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinVillages,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_villages: Some(257),
+            village_radius: Some(512),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinVillages,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_villages: Some(1),
+            village_radius: Some(0),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidVillageRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            min_villages: Some(1),
+            village_radius: Some(4097),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidVillageRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: 2_147_483_500.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            min_villages: Some(1),
+            village_radius: Some(512),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidVillageCountArea,
+    );
+
+    // Village count roundtrip boundary on seed 2120 (479 rejected vs 480 matched) and Nether seed 257 (903 vs 904)
+    for (radius, expected) in [(479_u32, 0_usize), (480_u32, 1_usize)] {
+        let req = ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: 24.0,
+            target_z: -280.0,
+            min_villages: Some(1),
+            village_radius: Some(radius),
+            ..base_request(2120, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
+    for (radius, expected) in [(903_u32, 0_usize), (904_u32, 1_usize)] {
+        let req = ScanRequest {
+            target_kind: AbiTargetKind::CustomNether,
+            target_x: 500.0,
+            target_z: 490.0,
+            target_radius: 16.0,
+            min_villages: Some(1),
+            village_radius: Some(radius),
+            ..base_request(257, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
 
     // Valid request passes handle_validate with 0 scanned and 0 matches
     let valid_wire = encode_request(&ScanRequest {
