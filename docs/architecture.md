@@ -110,6 +110,20 @@ The recipe labels come from the accepted search settings, so editing the
 form does not relabel already-confirmed results. Copy and CSV use the
 original signed decimal seed string from the API.
 
+### Shareable recipes and match limits
+
+The browser UI can copy a shareable URL containing the validated version,
+mode, seed range, target, radii, and active biome, village, and diversity
+filters. It preserves the `api` and `runner` query parameters so links keep
+their selected runner. Loading a recipe URL restores those controls, including
+the exact signed decimal start-seed text and Nether target dimension.
+
+The optional **Max matches** setting accepts 1–10,000 confirmed matches;
+leaving it blank is unlimited. When reached, the browser keeps only the first
+matches up to the configured limit in seed order, cancels remaining runner
+work, and marks the search complete. The limit is part of shared recipe URLs
+and appears in result inspection details.
+
 ## Local HTTP API
 
 The development API binds to loopback and uses the query string rather than a JSON request body. Keep it local. The WASM static prototype is a separate build and needs no native API.

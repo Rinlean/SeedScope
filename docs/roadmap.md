@@ -11,7 +11,7 @@ The goal is a standalone seed finder with the search and result-inspection capab
 | Java double and quad witch-hut searches | The CLI and local web app support origin, estimated spawn, and custom targets. Target, cluster-center, nearby-biome, village-count, and biome-diversity conditions and end-to-end timing are available. See the [coverage limits](architecture.md#accuracy-and-coverage). |
 | Public browser delivery | **Current evidence:** A hosted Cloudflare WASM preview reproduces one double-hut recipe (desktop Chrome and desktop mobile emulation verified; physical phone measurements pending). **Decided direction:** Static-hosted public web app (Cloudflare Pages primary target, GitHub Pages compatible, current prototype preview on Cloudflare Workers Static Assets) running full-parity searches on the visitor's CPU via WebAssembly and Web Workers, with no hosted search API or local install. |
 | Result inspection | The local web app plots the target, huts, and AFK point and shows the evaluated recipe. Exact seed copy and CSV export are available. |
-| Live results, stop and continue, saved searches | Live results, Stop, and Continue work while the page and engine are open. Saved searches are planned. |
+| Live results, stop and continue, saved searches | Live results, Stop, and Continue work while the page and engine are open. Shareable recipe URLs and optional confirmed-match limits are available; persistent saved searches are planned. |
 | Bedrock | Part of the parity goal. A generation provider and fixture coverage remain open. |
 
 ### Public app delivery direction
@@ -108,7 +108,7 @@ See the [prototype and reproduction commands](../spikes/estimated-spawn/README.m
 | --- | --- |
 | Java version and dimension coverage | Java 1.21.1 and 1.21.4 support estimated spawn and Nether-coordinate projection for Overworld searches. The official dimension data in both versions specifies a coordinate scale of 1 for the Overworld and 8 for the Nether. Add verified generation conditions in additional versions and dimensions over time. |
 | Recipe coverage | Target, cluster-center, and nearby biome filters sample at Y=64. Add structure counts and clusters, biome patches and diversity, island sizing, terrain height, and flatness. Record sampling step and model limits where they affect results. |
-| Exploration and repeat searches | Add generated biome layers, map navigation, highlighted matches, favorites, persistent sessions, time and result limits, and shareable recipes. |
+| Exploration and repeat searches | Add generated biome layers, map navigation, highlighted matches, favorites, persistent sessions, and time limits. Optional confirmed-match limits and shareable recipe URLs are available. |
 | Bedrock | Investigate generation providers early. Treat biome, structure, spawn, and terrain coverage as separate milestones. Verify each supported combination against fixtures before exposing it. |
 
 The parity scope is the Seed Finder workflow and its map-based result inspection. Other standalone Chunk Base tools are outside this roadmap.

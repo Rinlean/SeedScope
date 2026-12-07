@@ -139,6 +139,7 @@ window.__fillForm = (cfg) => {
   set("village-radius", cfg.villageRadius ?? "");
   set("min-biomes", cfg.minBiomes ?? "");
   set("biome-diversity-radius", cfg.biomeDiversityRadius ?? "");
+  set("max-results", cfg.maxResults ?? "");
   set("start-seed", cfg.startSeed);
   set("seed-count", cfg.count);
 };
@@ -522,12 +523,28 @@ const scenarios = [
       }
     },
   })),
+  {
+    name: "max-results-limit-3",
+    cfg: { target: "origin", mode: "double", startSeed: "0", count: "10000", maxResults: "3", inspect: [0] },
+    expect(out) {
+      assert.equal(out.rows.length, 3);
+      assert.equal(out.rows[0][0], "2120");
+      assert.equal(out.resultsStatus, "Search complete");
+      assert.match(out.notice, /Reached limit of 3 confirmed matches/);
+      assert.match(out.inspections[0].recipe, /Limit 3 matches/);
+      assert.equal(out.csv.text.split("\n").length, 4);
+    },
+  },
 ];
 
-const normalize = (out) => ({
-  ...out,
-  notice: out.notice.replace(/in \d+(\.\d+)?s\./, "in <time>."),
-});
+  const normalize = (out) => ({
+    ...out,
+    notice: out.notice
+      .replace(/in \d+(\.\d+)?s\./, "in <time>.")
+      .replace(/after scanning [\d,]+ seeds\./, "after scanning <n> seeds."),
+    progress: out.notice.includes("Reached limit of") ? "<stopped>" : out.progress,
+    scanned: out.notice.includes("Reached limit of") ? "<stopped>" : out.scanned,
+  });
 
 const chrome = await launchChrome(chromePath, "seedscope-ui-");
 try {
@@ -752,8 +769,93 @@ try {
   assert.equal(cancelledNative.out.scanned, "1");
   console.log(`ok cancel-new-search-native (replacement done in ${cancelledNative.secondElapsedMs.toFixed(0)}ms)`);
 
+  // Shareable recipe URL roundtrip: copy link with exact 64-bit seed + all filters + max_results, reload URL, verify hydration.
+  await openTarget("wasm");
+  const shareUrl = await (async () => {
+    const { result, exceptionDetails } = await command("Runtime.evaluate", {
+      expression: `(async () => {
+        window.__fillForm({
+          target: "custom", dimension: "nether", x: "500", z: "490", version: "1.21.1", mode: "double",
+          spawnRadius: 16, hutRadius: 128, targetBiome: "swamp", centerBiome: "swamp",
+          nearbyBiome: "plains", nearbyRadius: "85", minVillages: "1", villageRadius: "904",
+          minBiomes: "2", biomeDiversityRadius: "85", maxResults: "5",
+          startSeed: "-9007199254754573", count: "25",
+        });
+        document.getElementById("share-recipe").click();
+        await new Promise((r) => setTimeout(r, 50));
+        return { notice: document.getElementById("engine-notice").textContent, url: window.__copied.at(-1) };
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    assert.equal(result.value.notice, "Recipe link copied to clipboard.");
+    assert.ok(result.value.url.includes("start_seed=-9007199254754573"), result.value.url);
+    assert.ok(result.value.url.includes("max_results=5"), result.value.url);
+    return result.value.url;
+  })();
+  responses = [];
+  const navShare = await command("Page.navigate", { url: shareUrl });
+  assert.equal(navShare.errorText, undefined);
+  if (!loaded.has(navShare.loaderId)) {
+    await receive(
+      ({ method, params }) =>
+        method === "Page.lifecycleEvent" && params.name === "load" && params.loaderId === navShare.loaderId,
+    );
+  }
+  const hydrated = await (async () => {
+    const { result, exceptionDetails } = await command("Runtime.evaluate", {
+      expression: `({
+        version: document.getElementById("version").value,
+        mode: document.getElementById("mode").value,
+        customPressed: document.getElementById("target-custom").getAttribute("aria-pressed"),
+        dimension: document.getElementById("target-dimension").value,
+        x: document.getElementById("target-x").value,
+        z: document.getElementById("target-z").value,
+        spawnRadius: document.getElementById("spawn-radius").value,
+        targetBiome: document.getElementById("target-biome").value,
+        centerBiome: document.getElementById("center-biome").value,
+        nearbyBiome: document.getElementById("nearby-biome").value,
+        nearbyRadius: document.getElementById("nearby-biome-radius").value,
+        minVillages: document.getElementById("min-villages").value,
+        villageRadius: document.getElementById("village-radius").value,
+        minBiomes: document.getElementById("min-biomes").value,
+        biomeDiversityRadius: document.getElementById("biome-diversity-radius").value,
+        maxResults: document.getElementById("max-results").value,
+        startSeed: document.getElementById("start-seed").value,
+        count: document.getElementById("seed-count").value,
+        conditionCount: document.getElementById("overworld-count").textContent,
+      })`,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  })();
+  assert.deepEqual(hydrated, {
+    version: "1.21.1",
+    mode: "double",
+    customPressed: "true",
+    dimension: "nether",
+    x: "500",
+    z: "490",
+    spawnRadius: "16",
+    targetBiome: "swamp",
+    centerBiome: "swamp",
+    nearbyBiome: "plains",
+    nearbyRadius: "85",
+    minVillages: "1",
+    villageRadius: "904",
+    minBiomes: "2",
+    biomeDiversityRadius: "85",
+    maxResults: "5",
+    startSeed: "-9007199254754573",
+    count: "25",
+    conditionCount: "6 required conditions",
+  });
+  console.log("ok shareable-recipe-url (exact 64-bit seed, Nether target, all filters, and max_results roundtripped)");
+
   console.log(
-    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, and immediate Cancel across browser WASM Workers, native /app/, and static ?api= loopback.`,
+    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, and shareable recipe URLs across browser WASM Workers, native /app/, and static ?api= loopback.`,
   );
 } finally {
   native.kill();
