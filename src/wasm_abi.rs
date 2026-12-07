@@ -7,7 +7,8 @@
 use crate::{
     biome::{
         BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
-        NearbyBiomeFilter, StructureCountFilter, VillageCountFilter,
+        NearbyBiomeFilter, StructureCountFilter, StructureMapRequest, StructurePin,
+        VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -17,11 +18,14 @@ use crate::{
     HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 5;
+pub const ABI_VERSION: u32 = 6;
 pub const REQUEST_HEADER_BYTES: usize = 96;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 28;
 pub const BIOME_RESPONSE_HEADER_BYTES: usize = 16;
+pub const STRUCTURE_REQUEST_BYTES: usize = 32;
+pub const STRUCTURE_RESPONSE_HEADER_BYTES: usize = 16;
+pub const STRUCTURE_PIN_RECORD_BYTES: usize = 12;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS: u8 = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES: u8 = 1 << 1;
@@ -92,6 +96,7 @@ pub enum AbiErrorCode {
     IncompleteStructureCount = 25,
     InvalidStructureCountArea = 26,
     InvalidBiomeMapRequest = 27,
+    InvalidStructureMapRequest = 28,
 }
 
 impl AbiErrorCode {
@@ -124,6 +129,7 @@ impl AbiErrorCode {
             25 => Some(Self::IncompleteStructureCount),
             26 => Some(Self::InvalidStructureCountArea),
             27 => Some(Self::InvalidBiomeMapRequest),
+            28 => Some(Self::InvalidStructureMapRequest),
             _ => None,
         }
     }
@@ -192,6 +198,28 @@ pub enum BiomeGridResponse {
         height: u16,
         scale: u16,
         biomes: Vec<u8>,
+    },
+    Err {
+        code: AbiErrorCode,
+        message: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureGridRequest {
+    pub version: JavaVersion,
+    pub structure_mask: u8,
+    pub seed: i64,
+    pub min_x: i32,
+    pub max_x: i32,
+    pub min_z: i32,
+    pub max_z: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StructureGridResponse {
+    Ok {
+        pins: Vec<StructurePin>,
     },
     Err {
         code: AbiErrorCode,
@@ -1073,6 +1101,143 @@ fn encode_biome_error(code: AbiErrorCode, message: &str) -> Vec<u8> {
     out
 }
 
+pub fn encode_structure_request(req: &StructureGridRequest) -> Vec<u8> {
+    let version_byte = match req.version {
+        JavaVersion::V1_21_1 => 0_u8,
+        JavaVersion::V1_21_4 => 1_u8,
+    };
+    let mut out = Vec::with_capacity(STRUCTURE_REQUEST_BYTES);
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.push(version_byte);
+    out.push(req.structure_mask);
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&req.seed.to_le_bytes());
+    out.extend_from_slice(&req.min_x.to_le_bytes());
+    out.extend_from_slice(&req.max_x.to_le_bytes());
+    out.extend_from_slice(&req.min_z.to_le_bytes());
+    out.extend_from_slice(&req.max_z.to_le_bytes());
+    debug_assert_eq!(out.len(), STRUCTURE_REQUEST_BYTES);
+    out
+}
+
+pub fn handle_structures(raw: &[u8]) -> Vec<u8> {
+    if raw.len() != STRUCTURE_REQUEST_BYTES {
+        return encode_structure_error(
+            AbiErrorCode::MalformedRequest,
+            "structure request buffer must be 32 bytes",
+        );
+    }
+    if read_u32(raw, 0) != ABI_VERSION {
+        return encode_structure_error(
+            AbiErrorCode::UnsupportedAbiVersion,
+            "unsupported WASM ABI version",
+        );
+    }
+    let version = match raw[4] {
+        0 => JavaVersion::V1_21_1,
+        1 => JavaVersion::V1_21_4,
+        _ => {
+            return encode_structure_error(
+                AbiErrorCode::InvalidJavaVersion,
+                "Java version must be 1.21.1 (0) or 1.21.4 (1)",
+            );
+        }
+    };
+    let structure_mask = raw[5];
+    if read_u16(raw, 6) != 0 {
+        return encode_structure_error(
+            AbiErrorCode::MalformedRequest,
+            "structure request reserved bytes must be zero",
+        );
+    }
+    let seed = read_i64(raw, 8);
+    let min_x = read_i32(raw, 16);
+    let max_x = read_i32(raw, 20);
+    let min_z = read_i32(raw, 24);
+    let max_z = read_i32(raw, 28);
+
+    let Some(request) = StructureMapRequest::new(structure_mask, min_x, max_x, min_z, max_z) else {
+        return encode_structure_error(
+            AbiErrorCode::InvalidStructureMapRequest,
+            "structure map request uses an unsupported structure mask or coordinate range",
+        );
+    };
+
+    let mut oracle = BiomeOracle::for_java_version(version);
+    let pins = oracle.sample_structures(seed, request);
+    let count = u32::try_from(pins.len()).expect("structure pin count fits in u32");
+    let mut out =
+        Vec::with_capacity(STRUCTURE_RESPONSE_HEADER_BYTES + pins.len() * STRUCTURE_PIN_RECORD_BYTES);
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    for pin in pins {
+        out.extend_from_slice(&pin.structure.abi_code().to_le_bytes());
+        out.extend_from_slice(&pin.x.to_le_bytes());
+        out.extend_from_slice(&pin.z.to_le_bytes());
+    }
+    out
+}
+
+pub fn decode_structure_response(raw: &[u8]) -> Result<StructureGridResponse, &'static str> {
+    if raw.len() < STRUCTURE_RESPONSE_HEADER_BYTES {
+        return Err("structure response buffer shorter than header");
+    }
+    if read_u32(raw, 0) != ABI_VERSION {
+        return Err("unsupported structure response ABI version");
+    }
+    let status = read_u32(raw, 4);
+    let count = read_u32(raw, 8) as usize;
+    let reserved = read_u16(raw, 12);
+    let error_len = read_u16(raw, 14) as usize;
+    if status != 0 {
+        let code = AbiErrorCode::from_u32(status).ok_or("unknown ABI error code")?;
+        if raw.len() != STRUCTURE_RESPONSE_HEADER_BYTES + error_len {
+            return Err("structure error response length mismatch");
+        }
+        let message = std::str::from_utf8(&raw[STRUCTURE_RESPONSE_HEADER_BYTES..])
+            .map_err(|_| "error message is not valid UTF-8")?
+            .to_owned();
+        return Ok(StructureGridResponse::Err { code, message });
+    }
+    let expected = count
+        .checked_mul(STRUCTURE_PIN_RECORD_BYTES)
+        .ok_or("structure pin count overflow")?;
+    if reserved != 0
+        || error_len != 0
+        || raw.len() != STRUCTURE_RESPONSE_HEADER_BYTES + expected
+    {
+        return Err("structure Ok response payload length mismatch");
+    }
+    let mut pins = Vec::with_capacity(count);
+    let mut offset = STRUCTURE_RESPONSE_HEADER_BYTES;
+    for _ in 0..count {
+        let code = read_u32(raw, offset);
+        let structure = OverworldStructure::from_abi_code(code)
+            .ok_or("unknown structure type in structure response")?;
+        let x = read_i32(raw, offset + 4);
+        let z = read_i32(raw, offset + 8);
+        pins.push(StructurePin { structure, x, z });
+        offset += STRUCTURE_PIN_RECORD_BYTES;
+    }
+    Ok(StructureGridResponse::Ok { pins })
+}
+
+fn encode_structure_error(code: AbiErrorCode, message: &str) -> Vec<u8> {
+    let bytes = message.as_bytes();
+    let msg_len = u16::try_from(bytes.len()).expect("error message fits in u16");
+    let mut out = Vec::with_capacity(STRUCTURE_RESPONSE_HEADER_BYTES + bytes.len());
+    out.extend_from_slice(&ABI_VERSION.to_le_bytes());
+    out.extend_from_slice(&(code as u32).to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&msg_len.to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
 fn read_u16(raw: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([raw[offset], raw[offset + 1]])
 }
@@ -1139,8 +1304,8 @@ fn read_utf8<'a>(
 #[cfg(target_arch = "wasm32")]
 mod ffi {
     use super::{
-        encode_biome_error, encode_error, handle_biomes, handle_scan, handle_validate,
-        AbiErrorCode, ABI_VERSION,
+        encode_biome_error, encode_error, encode_structure_error, handle_biomes, handle_scan,
+        handle_structures, handle_validate, AbiErrorCode, ABI_VERSION,
     };
     use std::alloc::{alloc, dealloc, Layout};
 
@@ -1231,6 +1396,25 @@ mod ffi {
             unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
         };
         WasmBuffer::into_raw(handle_biomes(slice))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_structures(
+        req_ptr: *const u8,
+        req_len: usize,
+    ) -> *mut WasmBuffer {
+        if req_len > 0 && req_ptr.is_null() {
+            return WasmBuffer::into_raw(encode_structure_error(
+                AbiErrorCode::MalformedRequest,
+                "request pointer is null",
+            ));
+        }
+        let slice = if req_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        WasmBuffer::into_raw(handle_structures(slice))
     }
 
     #[no_mangle]

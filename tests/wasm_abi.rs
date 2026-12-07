@@ -9,9 +9,10 @@ use mc_seed_finder::{
     },
     structures::OverworldStructure,
     wasm_abi::{
-        decode_biome_response, decode_response, encode_biome_request, encode_request,
-        handle_biomes, handle_scan, handle_validate, AbiErrorCode, AbiResponse, AbiTargetKind,
-        BiomeGridRequest, BiomeGridResponse, ScanRequest, ABI_VERSION,
+        decode_biome_response, decode_response, decode_structure_response, encode_biome_request,
+        encode_request, encode_structure_request, handle_biomes, handle_scan, handle_structures,
+        handle_validate, AbiErrorCode, AbiResponse, AbiTargetKind, BiomeGridRequest,
+        BiomeGridResponse, ScanRequest, StructureGridRequest, StructureGridResponse, ABI_VERSION,
     },
     HutSearchRecipe,
 };
@@ -922,5 +923,126 @@ fn biome_grid_abi_matches_oracle_and_validates_inputs() {
             ..base
         }),
         AbiErrorCode::InvalidBiomeMapRequest,
+    );
+}
+
+#[test]
+fn structure_grid_abi_matches_oracle_and_validates_inputs() {
+    use mc_seed_finder::biome::{BiomeOracle, StructureMapRequest};
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        for (seed, mask, min_x, max_x, min_z, max_z) in [
+            (
+                2120_i64,
+                StructureMapRequest::ALL_STRUCTURES_MASK,
+                -1500,
+                1500,
+                -1500,
+                1500,
+            ),
+            (
+                -9_007_199_254_754_573_i64,
+                StructureMapRequest::mask_for(OverworldStructure::PillagerOutpost),
+                800,
+                900,
+                -900,
+                -800,
+            ),
+            (
+                257_i64,
+                StructureMapRequest::ALL_STRUCTURES_MASK,
+                4000,
+                4500,
+                4000,
+                4500,
+            ),
+        ] {
+            let expected = oracle.sample_structures(
+                seed,
+                StructureMapRequest::new(mask, min_x, max_x, min_z, max_z).unwrap(),
+            );
+            let req = StructureGridRequest {
+                version,
+                structure_mask: mask,
+                seed,
+                min_x,
+                max_x,
+                min_z,
+                max_z,
+            };
+            let decoded =
+                decode_structure_response(&handle_structures(&encode_structure_request(&req)))
+                    .expect("structure response decodes");
+            assert_eq!(decoded, StructureGridResponse::Ok { pins: expected });
+        }
+    }
+
+    let assert_struct_err = |wire: &[u8], expected_code: AbiErrorCode| {
+        let decoded =
+            decode_structure_response(&handle_structures(wire)).expect("error envelope decodes");
+        match decoded {
+            StructureGridResponse::Err { code, message } => {
+                assert_eq!(code, expected_code, "message={message}");
+                assert!(!message.is_empty());
+            }
+            StructureGridResponse::Ok { .. } => {
+                panic!("expected error {expected_code:?}, got Ok")
+            }
+        }
+    };
+
+    assert_struct_err(&[0_u8; 8], AbiErrorCode::MalformedRequest);
+
+    let base = StructureGridRequest {
+        version: JavaVersion::V1_21_4,
+        structure_mask: StructureMapRequest::ALL_STRUCTURES_MASK,
+        seed: 2120,
+        min_x: -512,
+        max_x: 512,
+        min_z: -512,
+        max_z: 512,
+    };
+    let mut bad_ver = encode_structure_request(&base);
+    bad_ver[0..4].copy_from_slice(&(ABI_VERSION + 1).to_le_bytes());
+    assert_struct_err(&bad_ver, AbiErrorCode::UnsupportedAbiVersion);
+
+    let mut bad_java = encode_structure_request(&base);
+    bad_java[4] = 9;
+    assert_struct_err(&bad_java, AbiErrorCode::InvalidJavaVersion);
+
+    let mut bad_reserved = encode_structure_request(&base);
+    bad_reserved[6] = 1;
+    assert_struct_err(&bad_reserved, AbiErrorCode::MalformedRequest);
+
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            structure_mask: 0,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            structure_mask: 0b1000,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            min_x: 10,
+            max_x: 5,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            min_x: 0,
+            max_x: 16_385,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
     );
 }

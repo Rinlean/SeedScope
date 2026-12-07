@@ -29,7 +29,7 @@ cargo run --release --locked -- serve
 2. Choose Java **1.21.1** or **1.21.4**, then **Witch Hut ×2** or **Witch Hut ×4**. Enter the first seed, number of seeds, two radii, and thread count.
 3. Start the search. Progress and confirmed results update after each batch. You can export the matches found so far at any time.
 4. Select **Stop** to pause after the current batch. Larger search radii can make that batch take longer. **Continue** resumes the same search and keeps its matches, even if you edited the form. Select **Search** to start a new run with the current settings. Keep the page and Rust server open while paused.
-5. Select **Inspect** on a matching row to open the interactive Overworld biome map with highlighted target/AFK radii, hut connectors, and exact coordinates. Drag or use arrow keys to pan, scroll or click **＋**/**−** to zoom, use **Highlight biome** to emphasize recipe or visible biomes, and click any coordinate row to center on that point. Use **Copy seed** to copy the exact seed.
+5. Select **Inspect** on a matching row to open the interactive Overworld biome map with highlighted target/AFK radii, hut connectors, confirmed `village`/`igloo`/`pillager_outpost` structure pins, and exact coordinates. Drag or use arrow keys to pan, scroll or click **＋**/**−** to zoom, use **Highlight biome** to emphasize recipe or visible biomes, toggle **Pins** or individual structure chips to inspect nearby confirmed starts, and click any coordinate row or structure pin to inspect its coordinates and biome. Use **Copy seed** to copy the exact seed.
 
 Choose **Estimated spawn** to evaluate a different target for each seed. The
 estimate is the center of the chunk selected by the climate search. Actual

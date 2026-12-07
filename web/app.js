@@ -1020,6 +1020,7 @@ function inspectEntry(result, config, button) {
       version: config.version,
       recipe: config,
       sampleBiomes: runner.sampleBiomes,
+      sampleStructures: runner.sampleStructures,
     },
   );
   syncInspectionFavoriteButton();

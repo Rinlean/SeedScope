@@ -104,6 +104,22 @@ h1 { margin: 0 0 8px; font-size: clamp(32px, 5vw, 54px); letter-spacing: -.055em
 .plot-highlight-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .plot-highlight-select { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; color: var(--text); background: var(--panel-2); font: 500 11px/1.3 Inter, ui-sans-serif, system-ui, sans-serif; }
 .plot-highlight-select:disabled { opacity: .45; cursor: not-allowed; }
+.plot-structure-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.plot-structure-bar[hidden] { display: none; }
+.plot-structure-chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px 3px 5px; color: var(--text); background: var(--panel-2); font: 600 10.5px/1.2 Inter, ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+.plot-structure-chip:hover { border-color: #5b7b6a; }
+.plot-structure-chip.is-recipe-active { border-color: #86ad62; background: #b8d86d14; }
+.plot-structure-chip[aria-pressed="false"] { opacity: .42; }
+.plot-structure-swatch { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; font: 800 9px/1 ui-monospace, monospace; }
+.plot-structure-swatch--village, .plot-structure-pin--village { background: #f4d06f; color: #1b1708; border: 1.5px solid #c99b2e; }
+.plot-structure-swatch--igloo, .plot-structure-pin--igloo { background: #7ee0f4; color: #082026; border: 1.5px solid #38a8c0; }
+.plot-structure-swatch--pillager_outpost, .plot-structure-pin--pillager_outpost { background: #ef7c6b; color: #260b08; border: 1.5px solid #c04b3c; }
+.plot-structure-count { color: var(--muted); font: 600 10px/1 ui-monospace, monospace; }
+.plot-structures-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.plot-structure-pin { position: absolute; translate: -50% -50%; width: 17px; height: 17px; border-radius: 5px; display: grid; place-items: center; font: 800 9.5px/1 ui-monospace, monospace; box-shadow: 0 0 0 1.5px #0f1613d9; pointer-events: auto; cursor: pointer; user-select: none; transition: transform .1s ease, box-shadow .12s ease; }
+.plot-structure-pin:hover { z-index: 4; transform: scale(1.15); }
+.plot-structure-pin.is-recipe-match { box-shadow: 0 0 0 1.5px #0f1613, 0 0 0 3.5px var(--green); }
+.plot-structure-pin.is-highlighted { z-index: 5; transform: scale(1.18); box-shadow: 0 0 0 2px #0f1613, 0 0 0 4px var(--text); }
 .plot-footer { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .plot-scale { width: 100%; }
 .plot-scale::before { content: ""; display: block; width: var(--scale-size); height: 5px; margin-bottom: 2px; border: 1px solid currentColor; border-bottom: 0; }

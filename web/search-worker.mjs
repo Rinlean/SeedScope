@@ -114,6 +114,25 @@ async function handleBiomes({ requestId, params }) {
   }
 }
 
+async function handleStructures({ requestId, params }) {
+  try {
+    const engine = await ensureEngine();
+    const res = engine.structures(params);
+    if (!res.ok) {
+      postError({ requestId }, res);
+      return;
+    }
+    self.postMessage({
+      type: "structures",
+      requestId,
+      ok: true,
+      structures: res.structures,
+    });
+  } catch (error) {
+    postError({ requestId }, error);
+  }
+}
+
 async function handleScan({ jobId, taskId, params, chunkSize }) {
   if (activeScan) activeScan.cancelled = true;
   const scan = { jobId, taskId, cancelled: false };
@@ -221,6 +240,9 @@ self.onmessage = ({ data }) => {
       break;
     case "biomes":
       handleBiomes(data);
+      break;
+    case "structures":
+      handleStructures(data);
       break;
     case "scan":
       handleScan(data);

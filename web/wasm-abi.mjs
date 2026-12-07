@@ -2,11 +2,15 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 5;
+export const ABI_VERSION = 6;
 export const REQUEST_HEADER_BYTES = 96;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 28;
 export const BIOME_RESPONSE_HEADER_BYTES = 16;
+export const STRUCTURE_REQUEST_BYTES = 32;
+export const STRUCTURE_RESPONSE_HEADER_BYTES = 16;
+export const STRUCTURE_PIN_RECORD_BYTES = 12;
+export const ALL_STRUCTURES_MASK = (1 << 0) | (1 << 1) | (1 << 2);
 
 const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES = 1 << 1;
@@ -26,6 +30,11 @@ export const STRUCTURE_CODES = Object.freeze({
   village: 0,
   igloo: 1,
   pillager_outpost: 2,
+});
+export const STRUCTURE_NAMES_BY_CODE = Object.freeze({
+  0: "village",
+  1: "igloo",
+  2: "pillager_outpost",
 });
 export const TARGET_KINDS = Object.freeze({
   origin: 0,
@@ -62,6 +71,7 @@ export const ERROR_CODES = Object.freeze({
   25: "IncompleteStructureCount",
   26: "InvalidStructureCountArea",
   27: "InvalidBiomeMapRequest",
+  28: "InvalidStructureMapRequest",
 });
 
 const textEncoder = new TextEncoder();
@@ -434,6 +444,123 @@ export function decodeBiomeResponse(bytes) {
   };
 }
 
+function resolveStructureMask(structures) {
+  if (structures === undefined || structures === null) {
+    return ALL_STRUCTURES_MASK;
+  }
+  if (typeof structures === "number") {
+    if (!Number.isInteger(structures) || structures < 0 || structures > 0xff) {
+      throw new RangeError("structures mask must be an 8-bit unsigned integer");
+    }
+    return structures;
+  }
+  if (Array.isArray(structures)) {
+    let mask = 0;
+    for (const name of structures) {
+      if (typeof name === "string" && Object.hasOwn(STRUCTURE_CODES, name)) {
+        mask |= 1 << STRUCTURE_CODES[name];
+      } else {
+        return 0xff;
+      }
+    }
+    return mask;
+  }
+  throw new TypeError("structures must be an array of structure names or an 8-bit mask");
+}
+
+export function encodeStructureRequest(params) {
+  const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
+  const structureMask = resolveStructureMask(params.structures ?? params.structureMask);
+  const seed = parseSignedI64(params.seed, "seed");
+  const minX = Number(params.minX ?? 0);
+  const maxX = Number(params.maxX ?? 0);
+  const minZ = Number(params.minZ ?? 0);
+  const maxZ = Number(params.maxZ ?? 0);
+  for (const [label, value] of [
+    ["minX", minX],
+    ["maxX", maxX],
+    ["minZ", minZ],
+    ["maxZ", maxZ],
+  ]) {
+    if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
+      throw new RangeError(`${label} must be a signed 32-bit integer`);
+    }
+  }
+
+  const buffer = new ArrayBuffer(STRUCTURE_REQUEST_BYTES);
+  const view = new DataView(buffer);
+  view.setUint32(0, ABI_VERSION, true);
+  view.setUint8(4, versionCode);
+  view.setUint8(5, structureMask);
+  view.setUint16(6, 0, true);
+  view.setBigInt64(8, seed, true);
+  view.setInt32(16, minX, true);
+  view.setInt32(20, maxX, true);
+  view.setInt32(24, minZ, true);
+  view.setInt32(28, maxZ, true);
+  return new Uint8Array(buffer);
+}
+
+export function decodeStructureResponse(bytes) {
+  if (bytes.byteLength < STRUCTURE_RESPONSE_HEADER_BYTES) {
+    throw new Error("WASM ABI structure response shorter than header");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const abiVersion = view.getUint32(0, true);
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`Unsupported WASM ABI structure response version: ${abiVersion}`);
+  }
+  const status = view.getUint32(4, true);
+  const count = view.getUint32(8, true);
+  const reserved = view.getUint16(12, true);
+  const errorLen = view.getUint16(14, true);
+
+  if (status !== 0) {
+    if (bytes.byteLength !== STRUCTURE_RESPONSE_HEADER_BYTES + errorLen) {
+      throw new Error("WASM ABI structure error response length mismatch");
+    }
+    const error = textDecoder.decode(
+      bytes.subarray(STRUCTURE_RESPONSE_HEADER_BYTES, STRUCTURE_RESPONSE_HEADER_BYTES + errorLen),
+    );
+    return {
+      ok: false,
+      abiVersion,
+      errorCode: status,
+      errorName: ERROR_CODES[status] ?? "UnknownError",
+      error,
+    };
+  }
+
+  const expected = count * STRUCTURE_PIN_RECORD_BYTES;
+  if (
+    reserved !== 0 ||
+    errorLen !== 0 ||
+    bytes.byteLength !== STRUCTURE_RESPONSE_HEADER_BYTES + expected
+  ) {
+    throw new Error("WASM ABI structure Ok response payload length mismatch");
+  }
+  const structures = new Array(count);
+  let offset = STRUCTURE_RESPONSE_HEADER_BYTES;
+  for (let i = 0; i < count; i++) {
+    const code = view.getUint32(offset, true);
+    const kind = STRUCTURE_NAMES_BY_CODE[code];
+    if (!kind) {
+      throw new Error(`Unknown structure code in WASM response: ${code}`);
+    }
+    structures[i] = {
+      kind,
+      x: view.getInt32(offset + 4, true),
+      z: view.getInt32(offset + 8, true),
+    };
+    offset += STRUCTURE_PIN_RECORD_BYTES;
+  }
+  return {
+    ok: true,
+    abiVersion,
+    structures,
+  };
+}
+
 export function createWasiImports(getMemory) {
   return {
     wasi_snapshot_preview1: {
@@ -553,6 +680,13 @@ export async function instantiateWasmEngine(source) {
       const reqBytes =
         paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeBiomeRequest(paramsOrBytes);
       return decodeBiomeResponse(callRaw(exports.wasm_biomes, reqBytes));
+    },
+    structures(paramsOrBytes) {
+      const reqBytes =
+        paramsOrBytes instanceof Uint8Array
+          ? paramsOrBytes
+          : encodeStructureRequest(paramsOrBytes);
+      return decodeStructureResponse(callRaw(exports.wasm_structures, reqBytes));
     },
   };
 }

@@ -153,6 +153,38 @@ export function createHttpRunner(apiBase) {
       }
       return { width, height, scale, biomes };
     },
+    async sampleStructures({ seed, version, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
+      const params = new URLSearchParams({
+        seed: String(seed),
+        version,
+        min_x: String(minX),
+        max_x: String(maxX),
+        min_z: String(minZ),
+        max_z: String(maxZ),
+      });
+      if (Array.isArray(structures) && structures.length > 0) {
+        params.set("structures", structures.join(","));
+      }
+      let response;
+      try {
+        response = await fetch(`${apiBase}/api/structures?${params}`, { signal });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        error.unreachable = true;
+        throw error;
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        const error = new Error(payload.error || "Failed to load structures.");
+        error.status = response.status;
+        throw error;
+      }
+      const payload = await response.json();
+      if (!Array.isArray(payload.structures)) {
+        throw new Error("Structure map response payload malformed.");
+      }
+      return { structures: payload.structures };
+    },
   };
 }
 
@@ -537,6 +569,26 @@ export function createWasmRunner({
         scale: res.scale,
         biomes: res.biomes,
       };
+    },
+    async sampleStructures({ seed, version, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
+      const prepared = await raceAbort(ensureMapWorker(), signal);
+      if (prepared.aborted) throw new DOMException("Structure sample aborted", "AbortError");
+      const worker = prepared.value;
+      const res = await request(
+        worker,
+        {
+          type: "structures",
+          requestId: `structures-${nextRequest++}`,
+          params: { seed: String(seed), version, minX, maxX, minZ, maxZ, structures },
+        },
+        ["structures"],
+        signal,
+        { abortOnPoolReset: false },
+      );
+      if (res.aborted || signal?.aborted) {
+        throw new DOMException("Structure sample aborted", "AbortError");
+      }
+      return { structures: res.structures };
     },
   };
 }

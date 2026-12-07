@@ -1281,6 +1281,77 @@ try {
       await waitBiomeReady();
       const stateWhenShown = field.dataset.biomeState;
 
+      // Confirmed structure pins on seed 2120 with active village filter (24, -280, radius 480)
+      const waitStructuresReady = async (timeoutMs = 15000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const f = $("coordinate-plot").querySelector(".plot-field");
+          if (f && f.dataset.structureState === "ready") return f;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error("Timed out waiting for structure pins ready");
+      };
+
+      await window.__driveSearch({
+        target: "custom",
+        x: "24",
+        z: "-280",
+        mode: "double",
+        threads: 2,
+        spawnRadius: 512,
+        hutRadius: 128,
+        minVillages: "1",
+        villageRadius: "480",
+        startSeed: "2120",
+        count: "1",
+      });
+      document.querySelector(".inspect-result").click();
+      await waitBiomeReady();
+      const structField = await waitStructuresReady();
+
+      // Zoom out so the full 480-block village radius fits inside the viewport
+      for (let i = 0; i < 4; i++) {
+        $("coordinate-plot").querySelector('[data-map-action="zoom-out"]').click();
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      await waitBiomeReady();
+      await waitStructuresReady();
+
+      const pinSnapshot = () =>
+        [...$("coordinate-plot").querySelectorAll(".plot-structure-pin")].map((el) => ({
+          kind: el.dataset.structureKind,
+          title: el.title,
+          matched: el.classList.contains("is-recipe-match"),
+        }));
+      const initialPins = pinSnapshot();
+      const villageChip = $("coordinate-plot").querySelector('.plot-structure-chip[data-structure-kind="village"]');
+      const villageChipActive = villageChip.classList.contains("is-recipe-active");
+
+      // Click first village pin and verify readout displays exact coordinates
+      const firstVillagePin = $("coordinate-plot").querySelector('.plot-structure-pin[data-structure-kind="village"]');
+      let pinReadout = "";
+      if (firstVillagePin) {
+        firstVillagePin.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, pointerType: "mouse" }));
+        firstVillagePin.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, pointerType: "mouse" }));
+        pinReadout = $("coordinate-plot").querySelector(".plot-readout").textContent;
+      }
+
+      // Toggle village filter chip off and back on
+      villageChip.click();
+      const villagesAfterFilterOff = $("coordinate-plot").querySelectorAll('.plot-structure-pin[data-structure-kind="village"]').length;
+      villageChip.click();
+      const villagesAfterFilterOn = $("coordinate-plot").querySelectorAll('.plot-structure-pin[data-structure-kind="village"]').length;
+
+      // Toggle Pins toolbar button off and back on
+      const pinsBtn = $("coordinate-plot").querySelector('[data-map-action="toggle-structures"]');
+      pinsBtn.click();
+      const pinsStateHidden = structField.dataset.structureState;
+      const pinsCountHidden = $("coordinate-plot").querySelectorAll(".plot-structure-pin").length;
+      pinsBtn.click();
+      await waitStructuresReady();
+      const pinsStateShown = structField.dataset.structureState;
+      const pinsCountShown = $("coordinate-plot").querySelectorAll(".plot-structure-pin").length;
+
       return {
         initialCanvas,
         highlightedCanvas,
@@ -1302,6 +1373,15 @@ try {
         resetCenterZ,
         stateWhenHidden,
         stateWhenShown,
+        initialPins,
+        villageChipActive,
+        pinReadout,
+        villagesAfterFilterOff,
+        villagesAfterFilterOn,
+        pinsStateHidden,
+        pinsCountHidden,
+        pinsStateShown,
+        pinsCountShown,
       };
     })()`);
 
@@ -1324,13 +1404,22 @@ try {
     assert.equal(m.resetCenterZ, m.initialCenterZ, `${targetName}: reset must restore centerZ`);
     assert.equal(m.stateWhenHidden, "hidden");
     assert.equal(m.stateWhenShown, "ready");
-    console.log(`ok interactive-biome-map-${targetName} (${m.initialCanvas.distinctColors} biomes, hash=${m.initialCanvas.hash}, zoom/pan/center/reset/highlights verified)`);
+    assert.equal(m.villageChipActive, true, `${targetName}: village chip must emphasize active recipe structure`);
+    assert.ok(m.initialPins.some((p) => p.kind === "village" && p.matched), `${targetName}: expected matched village pin inside radius 480`);
+    assert.match(m.pinReadout, /^Village · X -?\d+, Z -?\d+/, `${targetName}: clicking village pin must show coordinates in readout`);
+    assert.equal(m.villagesAfterFilterOff, 0, `${targetName}: disabling village chip must hide village pins`);
+    assert.ok(m.villagesAfterFilterOn >= 1, `${targetName}: re-enabling village chip must restore village pins`);
+    assert.equal(m.pinsStateHidden, "hidden");
+    assert.equal(m.pinsCountHidden, 0);
+    assert.equal(m.pinsStateShown, "ready");
+    assert.equal(m.pinsCountShown, m.initialPins.length);
+    console.log(`ok interactive-biome-map-${targetName} (${m.initialCanvas.distinctColors} biomes, ${m.initialPins.length} structure pins, hash=${m.initialCanvas.hash}, zoom/pan/center/reset/highlights/pins verified)`);
   }
-  assert.deepEqual(mapResults.wasm, mapResults.native, "WASM and native biome maps must render pixel-identically");
-  assert.deepEqual(mapResults["static-api"], mapResults.native, "static-api and native biome maps must render pixel-identically");
+  assert.deepEqual(mapResults.wasm, mapResults.native, "WASM and native biome maps and structure pins must render identically");
+  assert.deepEqual(mapResults["static-api"], mapResults.native, "static-api and native biome maps and structure pins must render identically");
 
   console.log(
-    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, scan time limits, and interactive biome map parity across browser WASM Workers, native /app/, and static ?api= loopback.`,
+    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, scan time limits, and interactive biome map + structure pin parity across browser WASM Workers, native /app/, and static ?api= loopback.`,
   );
 } finally {
   native.kill();
