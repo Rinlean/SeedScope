@@ -88,10 +88,10 @@ export async function launchChrome(chrome, prefix = "seedscope-cdp-") {
   }
 
   let requestId = 0;
-  async function command(method, params = {}) {
+  async function command(method, params = {}, sessionId) {
     const id = ++requestId;
     const response = receive((message) => message.id === id);
-    socket.send(JSON.stringify({ id, method, params }));
+    socket.send(JSON.stringify({ id, method, params, sessionId }));
     const { result, error } = await response;
     if (error) throw new Error(`${method}: ${error.message}`);
     return result;

@@ -7,6 +7,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { launchChrome } from "./chrome-cdp.mjs";
+import { assertKnownSearches, drivePage } from "./static-browser-smoke.mjs";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log("Usage: node scripts/verify-static-site.mjs [site-dir] [chrome-path]");
@@ -38,21 +39,6 @@ const MIME_BY_EXT = {
   ".txt": "text/plain; charset=utf-8",
   ".wasm": "application/wasm",
 };
-
-const KNOWN_DOUBLE_ORIGIN_SEEDS = [
-  "2120",
-  "2142",
-  "2260",
-  "2566",
-  "3564",
-  "3621",
-  "4558",
-  "5122",
-  "7859",
-  "9063",
-  "9487",
-  "9717",
-];
 
 // 1. Validate static output directory contents and relative HTML asset references.
 const entries = (await readdir(siteDir, { withFileTypes: true }))
@@ -157,111 +143,6 @@ function closeServer(server) {
   return new Promise((resolveClose) => server.close(() => resolveClose()));
 }
 
-const drivePage = `
-Object.defineProperty(navigator, "hardwareConcurrency", { value: 4, configurable: true });
-window.__workerStats = { nextId: 0, created: 0, scannedWorkers: new Set(), completedWorkers: new Set() };
-const NativeWorker = window.Worker;
-window.Worker = class TrackedWorker extends NativeWorker {
-  constructor(...args) {
-    super(...args);
-    this.__workerId = window.__workerStats.nextId++;
-    window.__workerStats.created += 1;
-    this.addEventListener("message", ({ data }) => {
-      if (data && data.type === "done") window.__workerStats.completedWorkers.add(this.__workerId);
-    });
-  }
-  postMessage(message, ...rest) {
-    if (message && message.type === "scan") window.__workerStats.scannedWorkers.add(this.__workerId);
-    return super.postMessage(message, ...rest);
-  }
-};
-
-window.__runStaticCheck = async () => {
-  const $ = (id) => document.getElementById(id);
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const set = (id, value) => {
-    const el = $(id);
-    el.value = value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  };
-  const run = async (cfg) => {
-    window.__workerStats.scannedWorkers.clear();
-    window.__workerStats.completedWorkers.clear();
-    $("target-" + cfg.target).click();
-    set("version", cfg.version ?? "1.21.4");
-    set("mode", cfg.mode);
-    set("threads", cfg.threads ?? 4);
-    set("spawn-radius", cfg.spawnRadius ?? 512);
-    set("hut-radius", cfg.hutRadius ?? 128);
-    set("target-biome", cfg.targetBiome ?? "");
-    set("center-biome", cfg.centerBiome ?? "");
-    set("nearby-biome", cfg.nearbyBiome ?? "");
-    set("nearby-biome-radius", cfg.nearbyRadius ?? "");
-    set("start-seed", cfg.startSeed);
-    set("seed-count", cfg.count);
-    $("start-search").click();
-    const deadline = Date.now() + 60_000;
-    do {
-      await sleep(25);
-      if (Date.now() > deadline) throw new Error("Search timed out: " + $("engine-notice").textContent);
-    } while ($("results").getAttribute("aria-busy") === "true");
-    const rows = [...$("results-body").rows].map((row) => [...row.cells].slice(0, 4).map((cell) => cell.textContent));
-    let inspected = null;
-    if (cfg.inspectFirst && rows.length > 0) {
-      document.querySelector(".inspect-result").click();
-      inspected = {
-        seed: $("inspection-seed").textContent,
-        markers: $("coordinate-plot").querySelectorAll(".plot-grid .plot-marker").length,
-      };
-    }
-    return {
-      status: $("results-status").textContent,
-      notice: $("engine-notice").textContent,
-      count: $("result-count").textContent,
-      rows,
-      inspected,
-      workersScanned: window.__workerStats.scannedWorkers.size,
-      workersCompleted: window.__workerStats.completedWorkers.size,
-    };
-  };
-
-  const doubleOrigin = await run({
-    target: "origin",
-    mode: "double",
-    threads: 4,
-    startSeed: "0",
-    count: "10000",
-    inspectFirst: true,
-  });
-
-  const quadSpawnBiomes = await run({
-    target: "spawn",
-    mode: "quad",
-    threads: 2,
-    spawnRadius: 512,
-    hutRadius: 256,
-    targetBiome: "forest",
-    centerBiome: "swamp",
-    nearbyBiome: "forest",
-    nearbyRadius: 1,
-    startSeed: "54382",
-    count: "1",
-    inspectFirst: true,
-  });
-
-  return {
-    href: location.href,
-    crossOriginIsolated: Boolean(self.crossOriginIsolated),
-    badge: $("engine-badge").textContent.trim(),
-    stylesheets: document.styleSheets.length,
-    bodyBg: getComputedStyle(document.body).backgroundColor,
-    doubleOrigin,
-    quadSpawnBiomes,
-  };
-};
-`;
-
 let rootMount;
 let subpathMount;
 let chrome;
@@ -335,26 +216,7 @@ try {
       assert.equal(out.stylesheets, 1, `${name}: styles.css did not load`);
       assert.notEqual(out.bodyBg, "rgba(0, 0, 0, 0)", `${name}: CSS styles were not applied`);
 
-      // Multi-worker double-hut known-seed parity
-      assert.equal(out.doubleOrigin.status, "Search complete");
-      assert.equal(out.doubleOrigin.count, "12");
-      assert.ok(
-        out.doubleOrigin.workersScanned >= 2 && out.doubleOrigin.workersCompleted >= 2,
-        `${name}: expected multi-worker execution (>=2 workers), got scanned=${out.doubleOrigin.workersScanned}, completed=${out.doubleOrigin.workersCompleted}`,
-      );
-      assert.deepEqual(
-        out.doubleOrigin.rows.map((r) => r[0]),
-        KNOWN_DOUBLE_ORIGIN_SEEDS,
-        `${name}: double-hut origin seeds mismatch`,
-      );
-      assert.deepEqual(out.doubleOrigin.rows[0], ["2120", "-96", "-360", "(-200, -392) · (8, -328)"]);
-      assert.deepEqual(out.doubleOrigin.inspected, { seed: "2120", markers: 4 });
-
-      // Quad-hut + estimated spawn + 3 biome filters parity
-      assert.equal(out.quadSpawnBiomes.status, "Search complete");
-      assert.equal(out.quadSpawnBiomes.count, "1");
-      assert.equal(out.quadSpawnBiomes.rows[0][0], "54382");
-      assert.deepEqual(out.quadSpawnBiomes.inspected, { seed: "54382", markers: 6 });
+      assertKnownSearches(out, name);
 
       // CDP-observed request checks (catches external origins, /api/* attempts, and blocked requests)
       const prefixNoSlash = mountPrefix.length > 1 ? mountPrefix.slice(0, -1) : mountPrefix;

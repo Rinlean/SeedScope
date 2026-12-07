@@ -47,8 +47,38 @@ The verifier serves the folder in headless Chrome without isolation headers acro
 - the folder holds exactly the nine files above, and this page's default section lists the same nine filenames (an inventory check, not a prose lint);
 - Chrome receives `application/wasm` for `.wasm`, a JavaScript MIME type for `.js` and `.mjs`, and no COOP or COEP header;
 - `crossOriginIsolated === false`, at least two Workers finish scans, and the page makes no `/api/*` request;
-- known seeds match, including double-hut origin seed `2120` and quad-hut spawn/biome seed `54382`;
+- the 12 double-hut origin rows and the filtered quad-hut spawn row match the native seeds, AFK points, and hut coordinates;
 - the default JS/MJS bundle contains no `SharedArrayBuffer`, `Atomics`, or shared WASM memory calls.
+
+### Verify a served URL
+
+Run the deployment verifier from the repository root with Node 22 or later and Chrome. Supply the Chrome executable as the last argument if Chrome is installed outside the default Windows location.
+
+For a local check, serve the built folder in one terminal:
+
+```powershell
+python -m http.server 8080 --bind 127.0.0.1 --directory target/static-site
+```
+
+Run both modes from another terminal:
+
+```powershell
+node scripts/verify-static-deployment.mjs http://127.0.0.1:8080/ desktop
+node scripts/verify-static-deployment.mjs http://127.0.0.1:8080/ mobile
+```
+
+For a hosted check, pass the HTTPS URL that serves the full bundle:
+
+```powershell
+node scripts/verify-static-deployment.mjs https://<preview-host>/ desktop
+node scripts/verify-static-deployment.mjs https://<preview-host>/ mobile
+```
+
+Each run starts with a fresh Chrome profile and disables the browser cache. It checks the WASM response MIME type, the app's streaming compilation, completed work from at least two Workers, and the native reference rows. It also checks page and Worker traffic for `/api/*` requests. Both values of `crossOriginIsolated` are accepted and reported.
+
+`coldLoadMs` measures navigation through WASM readiness. SeedScope compiles when the verifier first clicks Search, so this includes the page load and first-click setup. `wasmCompileMs` measures the streaming compile call, including any remaining download time. The mobile mode emulates a phone viewport and touch in desktop Chrome. Record physical-device measurements separately.
+
+The [current Workers preview](https://seedscope-wasm-preview.rinlean.workers.dev/) serves the earlier single-recipe prototype. The full-bundle verifier rejects that page. Its [prototype verifier](../spikes/wasm-double-hut/verify-preview.mjs) remains available for that deployment.
 
 ## Optional future shared-memory threading
 
