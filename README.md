@@ -4,11 +4,11 @@ SeedScope is a Minecraft seed search tool that began as a school project demo ba
 
 SeedScope currently searches Minecraft Java Edition seeds for double and quad witch-hut clusters. Rust and Rayon scan candidate placements, and Cubiomes checks whether the hut locations are biome-viable. A match provides a seed, hut coordinates, and a candidate AFK point.
 
-The native executable serves its browser UI and API on loopback. A separate WebAssembly prototype runs double-hut searches entirely in the browser. The project aims for the search and result-inspection capabilities of [Chunk Base Seed Finder](https://www.chunkbase.com/apps/seed-finder), including support for both editions over time.
+The public browser app is live at [seedscope-ahc.pages.dev](https://seedscope-ahc.pages.dev/) and runs full-parity searches entirely in your browser via WebAssembly and Web Workers (no hosted search API or local install). The native executable also serves the same browser UI and API on loopback. The project aims for the search and result-inspection capabilities of [Chunk Base Seed Finder](https://www.chunkbase.com/apps/seed-finder), including support for both editions over time.
 
 ## Quick start
 
-Install Rust and a C toolchain. See the [user guide](docs/usage.md#prerequisites) for setup by platform.
+Try SeedScope immediately in your browser at [seedscope-ahc.pages.dev](https://seedscope-ahc.pages.dev/), or run the native binary locally with Rust and a C toolchain. See the [user guide](docs/usage.md#prerequisites) for setup by platform.
 
 ```sh
 git clone https://github.com/Rinlean/SeedScope.git
