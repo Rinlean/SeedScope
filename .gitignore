@@ -1,4 +1,5 @@
 /target
+/.wrangler
 
 # OpenSpec-generated assistant skills
 /.agents/skills/.openspec-target

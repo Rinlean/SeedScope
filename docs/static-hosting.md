@@ -78,7 +78,18 @@ Each run starts with a fresh Chrome profile and disables the browser cache. It c
 
 `coldLoadMs` measures navigation through WASM readiness. SeedScope compiles when the verifier first clicks Search, so this includes the page load and first-click setup. `wasmCompileMs` measures the streaming compile call, including any remaining download time. The mobile mode emulates a phone viewport and touch in desktop Chrome. Record physical-device measurements separately.
 
-The [current Workers preview](https://seedscope-wasm-preview.rinlean.workers.dev/) serves the earlier single-recipe prototype. The full-bundle verifier rejects that page. Its [prototype verifier](../spikes/wasm-double-hut/verify-preview.mjs) remains available for that deployment.
+### Deploy to Cloudflare Pages
+
+Publish a verified `target/static-site/` build to the `seedscope` Cloudflare Pages project (`https://seedscope-ahc.pages.dev/`):
+
+```powershell
+pwsh -NoProfile -File scripts/build-static-site.ps1 -Verify
+wrangler pages deploy target/static-site --project-name seedscope --branch main
+node scripts/verify-static-deployment.mjs https://seedscope-ahc.pages.dev/ desktop
+node scripts/verify-static-deployment.mjs https://seedscope-ahc.pages.dev/ mobile
+```
+
+The live public deployment at [seedscope-ahc.pages.dev](https://seedscope-ahc.pages.dev/) serves the full 9-file static bundle verified by `verify-static-deployment.mjs`. The earlier [Workers preview](https://seedscope-wasm-preview.rinlean.workers.dev/) serves the historical single-recipe prototype (verified separately by [spikes/wasm-double-hut/verify-preview.mjs](../spikes/wasm-double-hut/verify-preview.mjs)).
 
 ## Optional future shared-memory threading
 
