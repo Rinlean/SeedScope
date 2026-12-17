@@ -186,3 +186,16 @@ h1 { margin: 0 0 8px; font-size: clamp(32px, 5vw, 54px); letter-spacing: -.055em
 #toggle-search { min-width: 100px; }
 #toggle-search[aria-disabled="true"] { cursor: wait; }
 @media (max-width: 780px) { .finder-top { grid-template-columns: 1fr 1fr; }.thread-field { grid-column: span 2; }.target-row, .condition-line { flex-wrap: wrap; }.dimension-tabs { margin-left: -12px; margin-right: -12px; padding: 0 12px; }.finder { padding: 18px 12px 14px; }.finder-footer { flex-wrap: wrap; }.search-actions { width: 100%; margin-left: 0; }.seed-range input { width: 82px; } }
+
+.row-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin:12px 0; }
+.row-toolbar .field { flex:1; min-width:145px; }
+#condition-rows fieldset { min-width:0; padding:12px; border:1px solid var(--border); border-radius:8px; margin:12px 0; }
+#condition-rows legend { color:var(--green); font-size:13px; font-weight:700; padding:0 6px; }
+.row-fields { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr)); align-items:end; }
+.row-fields .field { min-width:0; }
+.row-fields .biomes { grid-column:1/-1; }
+#condition-rows .button { margin-top:10px; }
+.row-error, .sample-warning { font-size:12px; color:var(--orange); overflow-wrap:anywhere; margin:8px 0 0; }
+.row-error:empty, .sample-warning:empty { display:none; }
+#draft-status { margin:0; align-self:center; color:var(--green); }
+#preset { min-width:0; text-overflow:ellipsis; }

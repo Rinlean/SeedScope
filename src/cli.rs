@@ -107,6 +107,9 @@ pub enum Command {
 
 #[derive(Args, Debug)]
 pub struct SearchAreaArgs {
+    /// Ordered JSON condition array (maximum 4096 percent-encoded bytes).
+    #[arg(long)]
+    pub conditions_v1: Option<String>,
     /// Target each seed's estimated Overworld spawn using climate data.
     #[arg(long, conflicts_with_all = ["target_x", "target_z", "target_dimension"])]
     estimated_spawn: bool,
@@ -379,7 +382,7 @@ impl SearchAreaArgs {
                 target: (!self.estimated_spawn).then_some(target),
                 target_biome,
             };
-            if !recipe.is_supported(filters) {
+            if self.conditions_v1.is_none() && !recipe.is_supported(filters) {
                 return Err("general searches require a valid target and at least one biome or structure condition");
             }
             SearchRecipe::General(recipe)

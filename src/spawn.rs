@@ -93,12 +93,35 @@ pub fn find_confirmed_double_near_spawn_with_filters(
     Pass1Result<DoubleHutMatch>,
     Vec<EstimatedSpawnMatch<DoubleHutMatch>>,
 ) {
+    find_confirmed_double_near_spawn_with_conditions(
+        start_seed,
+        count,
+        EstimatedSpawnRecipe {
+            target_biome: None,
+            ..recipe
+        },
+        version,
+        &filters.conditions(recipe.target_biome),
+        threads,
+    )
+}
+pub fn find_confirmed_double_near_spawn_with_conditions(
+    start_seed: i64,
+    count: i64,
+    recipe: EstimatedSpawnRecipe,
+    version: JavaVersion,
+    rows: &[crate::Condition],
+    threads: Option<usize>,
+) -> (
+    Pass1Result<DoubleHutMatch>,
+    Vec<EstimatedSpawnMatch<DoubleHutMatch>>,
+) {
     find_near_spawn(
         start_seed,
         count,
         recipe,
         version,
-        filters,
+        rows,
         threads,
         |hit: &DoubleHutMatch| hit.seed,
         |seed, recipe, oracle| {
@@ -168,12 +191,35 @@ pub fn find_confirmed_quad_near_spawn_with_filters(
     Pass1Result<QuadHutMatch>,
     Vec<EstimatedSpawnMatch<QuadHutMatch>>,
 ) {
+    find_confirmed_quad_near_spawn_with_conditions(
+        start_seed,
+        count,
+        EstimatedSpawnRecipe {
+            target_biome: None,
+            ..recipe
+        },
+        version,
+        &filters.conditions(recipe.target_biome),
+        threads,
+    )
+}
+pub fn find_confirmed_quad_near_spawn_with_conditions(
+    start_seed: i64,
+    count: i64,
+    recipe: EstimatedSpawnRecipe,
+    version: JavaVersion,
+    rows: &[crate::Condition],
+    threads: Option<usize>,
+) -> (
+    Pass1Result<QuadHutMatch>,
+    Vec<EstimatedSpawnMatch<QuadHutMatch>>,
+) {
     find_near_spawn(
         start_seed,
         count,
         recipe,
         version,
-        filters,
+        rows,
         threads,
         |hit: &QuadHutMatch| hit.seed,
         |seed, recipe, oracle| {
@@ -196,12 +242,15 @@ fn find_near_spawn<M: Send + Sync>(
     count: i64,
     recipe: EstimatedSpawnRecipe,
     version: JavaVersion,
-    filters: SearchFilters,
+    rows: &[crate::Condition],
     threads: Option<usize>,
     seed_of: impl Fn(&M) -> i64 + Send + Sync,
     find_at: impl Fn(i64, HutSearchRecipe, Option<&BiomeOracle>) -> Option<M> + Sync + Send,
 ) -> (Pass1Result<M>, Vec<EstimatedSpawnMatch<M>>) {
-    if !recipe.is_supported() {
+    if recipe.target_biome.is_some()
+        || !recipe.is_supported()
+        || crate::validate_conditions(rows, None, false, version).is_err()
+    {
         return (
             Pass1Result {
                 matches: Vec::new(),
@@ -235,27 +284,11 @@ fn find_near_spawn<M: Send + Sync>(
                         target_radius: recipe.target_radius,
                         ..wide
                     };
-                    if !oracle.matches_biome_filter(exact.target, recipe.target_biome) {
+                    if !crate::recipe::candidates(rows, seed, exact.target) {
                         return None;
                     }
-                    if let Some(village_filter) = filters.village_count {
-                        if !village_filter.has_enough_candidates(seed, exact.target) {
-                            return None;
-                        }
-                    }
-                    if let Some(structure_filter) = filters.structure_count {
-                        if !structure_filter.has_enough_candidates(seed, exact.target) {
-                            return None;
-                        }
-                    }
-                    if let Some(cluster_filter) = filters.structure_cluster {
-                        if !cluster_filter.has_candidate_cluster(seed, exact.target) {
-                            return None;
-                        }
-                    }
                     let hit = find_at(seed, exact, Some(&oracle))?;
-                    filters
-                        .matches(&mut oracle, seed, exact.target)
+                    crate::recipe::matches(rows, &mut oracle, seed, exact.target)
                         .then_some(EstimatedSpawnMatch { target, hit })
                 })
                 .collect()

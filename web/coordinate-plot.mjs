@@ -161,42 +161,23 @@ function structureRequestForView(view) {
   return { minX, maxX, minZ, maxZ };
 }
 
-function isRecipeStructureMatch(pin, targetPt, recipe, matchedCluster = null) {
+function isRecipeStructureMatch(pin, targetPt, recipe, clusters) {
   if (!recipe || !targetPt) return false;
-  const dx = pin.x - targetPt.x;
-  const dz = pin.z - targetPt.z;
-  const distSq = dx * dx + dz * dz;
-  if (pin.kind === "village" && recipe.minVillages && recipe.villageRadius) {
-    if (distSq <= recipe.villageRadius * recipe.villageRadius) return true;
-  }
-  if (recipe.structure === pin.kind && recipe.structureRadius) {
-    if (distSq <= recipe.structureRadius * recipe.structureRadius) return true;
-  }
-  if (recipe.clusterStructure === pin.kind && recipe.clusterSearchRadius) {
-    if (matchedCluster) {
-      if (matchedCluster.pinKeys.has(pinKey(pin))) return true;
-    } else if (distSq <= recipe.clusterSearchRadius * recipe.clusterSearchRadius) {
-      return true;
-    }
-  }
-  return false;
+  const distSq = (pin.x - targetPt.x) ** 2 + (pin.z - targetPt.z) ** 2;
+  return recipe.conditions.some(row => row.structure === pin.kind &&
+    (row.kind === "count" ? distSq <= row.radius ** 2 : clusters.get(row)?.pinKeys.has(pinKey(pin))));
 }
 
 function isRecipeStructureKind(kind, recipe) {
-  if (!recipe) return false;
-  if (kind === "village" && recipe.minVillages) return true;
-  return recipe.structure === kind || recipe.clusterStructure === kind;
+  return recipe?.conditions.some(row => row.structure === kind);
 }
 
-function findMatchedStructureCluster(structures, targetPt, recipe) {
-  if (!recipe?.clusterStructure || !recipe.clusterCount || !recipe.clusterRadius || !recipe.clusterSearchRadius || !targetPt) {
-    return null;
-  }
-  const minCount = recipe.clusterCount;
-  const r = recipe.clusterRadius;
-  const searchSq = recipe.clusterSearchRadius * recipe.clusterSearchRadius;
+function findMatchedStructureCluster(structures, targetPt, row) {
+  const minCount = row.minimum;
+  const r = row.cluster_radius;
+  const searchSq = row.radius ** 2;
   const eligible = structures.filter((pin) => {
-    if (pin.kind !== recipe.clusterStructure) return false;
+    if (pin.kind !== row.structure) return false;
     const dx = pin.x - targetPt.x;
     const dz = pin.z - targetPt.z;
     return dx * dx + dz * dz <= searchSq;
@@ -336,7 +317,7 @@ function paintTileOffscreen(tile, highlightIds) {
 function collectRecipeBiomeNames(recipe) {
   if (!recipe) return [];
   const names = [];
-  for (const name of [recipe.targetBiome, recipe.centerBiome, recipe.nearbyBiome]) {
+  for (const name of [recipe.centerBiome, ...recipe.conditions.flatMap(row => row.biomes ?? [])]) {
     if (name && BIOME_ID_BY_NAME.has(name) && !names.includes(name)) {
       names.push(name);
     }
@@ -410,8 +391,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   const initialCenterX = minX + halfDistance(minX, maxX);
   const initialCenterZ = minZ + halfDistance(minZ, maxZ);
   const rawHalfSpan = recipe?.mode === "general"
-    ? Math.max(64, recipe.nearbyRadius ?? 0, recipe.biomeDiversityRadius ?? 0, recipe.villageRadius ?? 0,
-        recipe.structureRadius ?? 0, recipe.clusterSearchRadius ?? 0)
+    ? Math.max(64, ...recipe.conditions.map(row => row.radius ?? 0))
     : Math.max(halfDistance(minX, maxX), halfDistance(minZ, maxZ), 4);
   const initialHalfSpan = clamp(rawHalfSpan / 0.84, MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
 
@@ -440,7 +420,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     debounceTimer: null,
     structures: [],
     structuresKey: null,
-    matchedCluster: null,
+    clusters: new Map(),
     structureRequestSeq: 0,
     structureAbortController: null,
     structureDebounceTimer: null,
@@ -763,28 +743,26 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
       if (recipe) {
         addCircle(tx, tz, recipe.spawnRadius, "plot-ring plot-ring--target");
-        if (recipe.nearbyBiome && recipe.nearbyRadius) {
-          addCircle(tx, tz, recipe.nearbyRadius, "plot-ring plot-ring--nearby");
-        }
-        if (recipe.minBiomes && recipe.biomeDiversityRadius) {
-          addCircle(tx, tz, recipe.biomeDiversityRadius, "plot-ring plot-ring--diversity");
-        }
-        if (recipe.minVillages && recipe.villageRadius) {
-          addCircle(tx, tz, recipe.villageRadius, "plot-ring plot-ring--structure");
-        }
-        if (recipe.structure && recipe.structureRadius) {
-          addCircle(tx, tz, recipe.structureRadius, "plot-ring plot-ring--structure");
-        }
-        if (recipe.clusterStructure && recipe.clusterSearchRadius) {
-          addCircle(tx, tz, recipe.clusterSearchRadius, "plot-ring plot-ring--structure");
-          if (mapState.matchedCluster && recipe.clusterRadius) {
-            addCircle(
-              toPercentX(mapState.matchedCluster.centerX),
-              toPercentZ(mapState.matchedCluster.centerZ),
-              recipe.clusterRadius,
-              "plot-ring plot-ring--cluster",
-            );
+        for (const row of recipe.conditions) {
+          if (!row.radius) continue;
+          const cls = "plot-ring plot-ring--" + (row.structure ? "structure" : row.kind);
+          const x = row.structure ? tx : toPercentX(Math.floor(targetPt.x));
+          const z = row.structure ? tz : toPercentZ(Math.floor(targetPt.z));
+          if (row.shape === "square") {
+            const r = radiusToPercent(row.radius);
+            const square = doc.createElementNS(SVG_NS, "rect");
+            square.setAttribute("class", cls);
+            square.setAttribute("x", x - r);
+            square.setAttribute("y", z - r);
+            square.setAttribute("width", 2 * r);
+            square.setAttribute("height", 2 * r);
+            fragment.append(square);
+          } else {
+            addCircle(x, z, row.radius, cls);
           }
+          const cluster = mapState.clusters.get(row);
+          if (cluster) addCircle(toPercentX(cluster.centerX), toPercentZ(cluster.centerZ),
+            row.cluster_radius, "plot-ring plot-ring--cluster");
         }
         if (afkPt) addCircle(ax, az, recipe.hutRadius, "plot-ring plot-ring--afk");
       }
@@ -837,7 +815,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     structureBar.hidden = !mapState.showStructures || !sampleStructures || seed === null;
 
     if (!mapState.showStructures) {
-      mapState.matchedCluster = null;
+      mapState.clusters.clear();
       structuresLayer.replaceChildren();
       structurePinEls = [];
       field.dataset.structureCount = "0";
@@ -847,7 +825,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const fragment = doc.createDocumentFragment();
     const nextEls = [];
     const targetPt = points[0];
-    mapState.matchedCluster = findMatchedStructureCluster(mapState.structures, targetPt, recipe);
+    mapState.clusters.clear();
+    for (const row of recipe?.conditions ?? []) {
+      if (row.kind === "cluster") mapState.clusters.set(row, findMatchedStructureCluster(mapState.structures, targetPt, row));
+    }
     let visibleCount = 0;
     for (const [index, pin] of mapState.structures.entries()) {
       if (!mapState.enabledStructures.has(pin.kind)) continue;
@@ -855,7 +836,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       if (!meta) continue;
       const el = doc.createElement("span");
       el.className = `plot-structure-pin plot-structure-pin--${pin.kind}`;
-      const matched = mapState.showHighlights && isRecipeStructureMatch(pin, targetPt, recipe, mapState.matchedCluster);
+      const matched = mapState.showHighlights && isRecipeStructureMatch(pin, targetPt, recipe, mapState.clusters);
       if (matched) el.classList.add("is-recipe-match");
       const key = pinKey(pin);
       if (mapState.selectedPinKey === key) el.classList.add("is-highlighted");

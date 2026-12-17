@@ -3,11 +3,12 @@
 use crate::{
     biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
     conditions::{DoubleHutMatch, QuadHutMatch},
-    find_confirmed_double_with_filters, find_confirmed_quad_with_filters, find_general,
+    find_confirmed_double_with_conditions, find_confirmed_quad_with_conditions,
+    find_general_with_conditions,
     search::last_seed,
     spawn::{
-        find_confirmed_double_near_spawn_with_filters, find_confirmed_quad_near_spawn_with_filters,
-        EstimatedSpawnMatch, EstimatedSpawnRecipe,
+        find_confirmed_double_near_spawn_with_conditions,
+        find_confirmed_quad_near_spawn_with_conditions, EstimatedSpawnMatch, EstimatedSpawnRecipe,
     },
     GeneralMatch, GeneralRecipe, HutSearchRecipe, SearchFilters,
 };
@@ -89,7 +90,7 @@ pub struct JobBatch {
 #[derive(Debug)]
 pub struct SearchJob {
     recipe: JobRecipe,
-    filters: SearchFilters,
+    rows: Vec<crate::Condition>,
     version: JavaVersion,
     mode: JobMode,
     batch_size: i64,
@@ -170,13 +171,42 @@ impl SearchJob {
         mode: JobMode,
         version: JavaVersion,
     ) -> Result<Self, JobError> {
+        let mut recipe = recipe;
+        let rows = filters.conditions(recipe.take_target_biome());
+        Self::new_with_conditions(start_seed, count, batch_size, recipe, rows, mode, version)
+    }
+
+    pub fn new_with_conditions(
+        start_seed: i64,
+        count: i64,
+        batch_size: i64,
+        mut recipe: JobRecipe,
+        rows: Vec<crate::Condition>,
+        mode: JobMode,
+        version: JavaVersion,
+    ) -> Result<Self, JobError> {
         last_seed(start_seed, count).ok_or(JobError::InvalidSeedInterval)?;
         if batch_size <= 0 {
             return Err(JobError::InvalidBatchSize);
         }
+        if recipe.take_target_biome().is_some()
+            || crate::validate_conditions(&rows, recipe.target(), mode == JobMode::General, version)
+                .is_err()
+        {
+            return Err(JobError::InvalidRecipe);
+        }
         match (mode, recipe) {
-            (JobMode::General, JobRecipe::General(recipe)) if recipe.is_supported(filters) => {}
+            (JobMode::General, JobRecipe::General(_)) => {}
             (JobMode::General, _) | (_, JobRecipe::General(_)) => {
+                return Err(JobError::InvalidRecipe)
+            }
+            (_, JobRecipe::Fixed { recipe, .. })
+                if !crate::conditions::fits_geometry(
+                    recipe.target,
+                    recipe.target_radius,
+                    recipe.hut_radius,
+                ) =>
+            {
                 return Err(JobError::InvalidRecipe)
             }
             (_, JobRecipe::EstimatedSpawn(recipe)) if !recipe.is_supported() => {
@@ -186,7 +216,7 @@ impl SearchJob {
         }
         Ok(Self {
             recipe,
-            filters,
+            rows,
             version,
             mode,
             batch_size,
@@ -210,71 +240,59 @@ impl SearchJob {
             .batch_size
             .min(self.progress.total - self.progress.scanned);
         let matches = match (self.mode, self.recipe) {
-            (JobMode::General, JobRecipe::General(recipe)) => JobMatches::General(find_general(
-                start_seed,
-                count,
-                recipe,
-                self.version,
-                self.filters,
-                threads,
-            )),
-            (JobMode::General, _) | (_, JobRecipe::General(_)) => {
-                unreachable!("validated search recipe")
-            }
-            (
-                JobMode::Double,
-                JobRecipe::Fixed {
-                    recipe,
-                    target_biome,
-                },
-            ) => {
-                let (_, hits) = find_confirmed_double_with_filters(
+            (JobMode::General, JobRecipe::General(recipe)) => {
+                JobMatches::General(find_general_with_conditions(
                     start_seed,
                     count,
                     recipe,
                     self.version,
-                    target_biome,
-                    self.filters,
+                    &self.rows,
+                    threads,
+                ))
+            }
+            (JobMode::General, _) | (_, JobRecipe::General(_)) => {
+                unreachable!("validated search recipe")
+            }
+            (JobMode::Double, JobRecipe::Fixed { recipe, .. }) => {
+                let (_, hits) = find_confirmed_double_with_conditions(
+                    start_seed,
+                    count,
+                    recipe,
+                    self.version,
+                    &self.rows,
                     threads,
                 );
                 JobMatches::Double(hits)
             }
-            (
-                JobMode::Quad,
-                JobRecipe::Fixed {
-                    recipe,
-                    target_biome,
-                },
-            ) => {
-                let (_, hits) = find_confirmed_quad_with_filters(
+            (JobMode::Quad, JobRecipe::Fixed { recipe, .. }) => {
+                let (_, hits) = find_confirmed_quad_with_conditions(
                     start_seed,
                     count,
                     recipe,
                     self.version,
-                    target_biome,
-                    self.filters,
+                    &self.rows,
                     threads,
                 );
                 JobMatches::Quad(hits)
             }
             (JobMode::Double, JobRecipe::EstimatedSpawn(recipe)) => {
-                let (_, hits) = find_confirmed_double_near_spawn_with_filters(
+                let (_, hits) = find_confirmed_double_near_spawn_with_conditions(
                     start_seed,
                     count,
                     recipe,
                     self.version,
-                    self.filters,
+                    &self.rows,
                     threads,
                 );
                 JobMatches::SpawnDouble(hits)
             }
             (JobMode::Quad, JobRecipe::EstimatedSpawn(recipe)) => {
-                let (_, hits) = find_confirmed_quad_near_spawn_with_filters(
+                let (_, hits) = find_confirmed_quad_near_spawn_with_conditions(
                     start_seed,
                     count,
                     recipe,
                     self.version,
-                    self.filters,
+                    &self.rows,
                     threads,
                 );
                 JobMatches::SpawnQuad(hits)
@@ -415,5 +433,22 @@ mod tests {
         );
         assert_eq!(new_job(0, 1, 0).unwrap_err(), JobError::InvalidBatchSize);
         assert_eq!(new_job(0, 1, -1).unwrap_err(), JobError::InvalidBatchSize);
+    }
+}
+
+impl JobRecipe {
+    pub(crate) fn take_target_biome(&mut self) -> Option<CenterBiome> {
+        match self {
+            Self::General(r) => r.target_biome.take(),
+            Self::Fixed { target_biome, .. } => target_biome.take(),
+            Self::EstimatedSpawn(r) => r.target_biome.take(),
+        }
+    }
+    pub(crate) fn target(self) -> Option<(f64, f64)> {
+        match self {
+            Self::General(r) => r.target,
+            Self::Fixed { recipe, .. } => Some(recipe.target),
+            Self::EstimatedSpawn(_) => None,
+        }
     }
 }

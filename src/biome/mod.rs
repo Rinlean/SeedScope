@@ -23,6 +23,9 @@ use std::ops::RangeInclusive;
 use std::os::raw::{c_int, c_longlong};
 use std::{ffi::CString, fmt, os::raw::c_char, str::FromStr};
 
+mod grid;
+pub use grid::{BiomeGrid, Rule, Selection, Shape};
+
 const SAMPLE_Y: c_int = 64;
 
 extern "C" {
@@ -63,6 +66,7 @@ extern "C" {
         height: c_int,
     ) -> c_int;
     fn oracle_java_overworld_biome(name: *const c_char, patch: c_int) -> c_int;
+    fn oracle_valid_biome_id(id: c_int, patch: c_int) -> c_int;
     fn oracle_free(handle: *mut c_void);
 }
 
@@ -125,6 +129,15 @@ impl FromStr for CenterBiome {
 }
 
 impl CenterBiome {
+    pub fn id(self) -> u8 {
+        self.0 as u8
+    }
+
+    pub fn from_id(id: u8, version: JavaVersion) -> Option<Self> {
+        let id = i32::from(id);
+        (unsafe { oracle_valid_biome_id(id, version.patch()) } != 0).then_some(Self(id))
+    }
+
     pub fn parse_for_java_version(
         name: &str,
         version: JavaVersion,
@@ -153,6 +166,13 @@ pub struct NearbyBiomeFilter {
 }
 
 impl NearbyBiomeFilter {
+    pub fn biome(self) -> CenterBiome {
+        self.biome
+    }
+    pub fn radius(self) -> u16 {
+        self.radius
+    }
+
     pub fn new(biome: CenterBiome, radius: u16) -> Option<Self> {
         (1..=128)
             .contains(&radius)
@@ -163,25 +183,8 @@ impl NearbyBiomeFilter {
         self.square_origin(target).is_some()
     }
 
-    fn width(self) -> c_int {
-        2 * c_int::from(self.radius) + 1
-    }
-
     fn square_origin(self, target: (f64, f64)) -> Option<(c_int, c_int)> {
         circle_square_origin(target, self.radius)
-    }
-
-    fn matches_square(self, ids: &[c_int]) -> bool {
-        let width = self.width() as usize;
-        let radius = c_int::from(self.radius);
-        ids[..width * width].iter().enumerate().any(|(index, &id)| {
-            if id != self.biome.0 {
-                return false;
-            }
-            let dx = (index % width) as c_int - radius;
-            let dz = (index / width) as c_int - radius;
-            dx * dx + dz * dz <= radius * radius
-        })
     }
 }
 
@@ -214,34 +217,6 @@ impl BiomeDiversityFilter {
 
     pub fn supports_target(self, target: (f64, f64)) -> bool {
         circle_square_origin(target, self.radius).is_some()
-    }
-
-    fn width(self) -> c_int {
-        2 * c_int::from(self.radius) + 1
-    }
-
-    fn matches_square(self, ids: &[c_int]) -> bool {
-        let width = self.width() as usize;
-        let radius = c_int::from(self.radius);
-        let radius_sq = radius * radius;
-        let target_count = usize::from(self.min_biomes);
-        let mut seen = [0 as c_int; Self::MAX_BIOMES as usize];
-        let mut count = 0usize;
-        for (index, &id) in ids[..width * width].iter().enumerate() {
-            let dx = (index % width) as c_int - radius;
-            let dz = (index / width) as c_int - radius;
-            if dx * dx + dz * dz > radius_sq {
-                continue;
-            }
-            if !seen[..count].contains(&id) {
-                seen[count] = id;
-                count += 1;
-                if count >= target_count {
-                    return true;
-                }
-            }
-        }
-        false
     }
 }
 
@@ -606,6 +581,7 @@ impl VillageCountFilter {
         self.0.supports_target(target)
     }
 
+    #[cfg(test)]
     pub(crate) fn has_enough_candidates(self, seed: i64, target: (f64, f64)) -> bool {
         self.0.has_enough_candidates(seed, target)
     }
@@ -865,7 +841,7 @@ impl BiomeOracle {
         sampled == biome.0
     }
 
-    fn generate_biome_square(&mut self, (x, z): (c_int, c_int), width: c_int) {
+    fn generate_biome_square(&mut self, (x, z): (c_int, c_int), width: c_int, y: c_int) {
         let size = unsafe { oracle_biome_square_size(self.handle, width) };
         assert!(
             size >= (width * width) as usize,
@@ -876,39 +852,44 @@ impl BiomeOracle {
         }
         // The cache includes Cubiomes' scratch area beyond the output square.
         let status = unsafe {
-            oracle_biome_square(
-                self.handle,
-                self.nearby_cache.as_mut_ptr(),
-                x,
-                SAMPLE_Y,
-                z,
-                width,
-            )
+            oracle_biome_square(self.handle, self.nearby_cache.as_mut_ptr(), x, y, z, width)
         };
         assert_eq!(status, 0, "failed to generate nearby biomes");
     }
 
-    pub(crate) fn matches_nearby_biome(
-        &mut self,
-        target: (f64, f64),
-        filter: NearbyBiomeFilter,
-    ) -> bool {
-        let origin = filter
-            .square_origin(target)
-            .expect("validated nearby biome area");
-        self.generate_biome_square(origin, filter.width());
-        filter.matches_square(&self.nearby_cache)
+    #[cfg(test)]
+    fn matches_nearby_biome(&mut self, target: (f64, f64), filter: NearbyBiomeFilter) -> bool {
+        self.matches_selection(
+            target,
+            BiomeGrid {
+                radius: filter.radius,
+                y: SAMPLE_Y,
+                step: 1,
+                shape: Shape::Circle,
+            },
+            &Selection {
+                biomes: vec![filter.biome],
+                rule: Rule::Any,
+            },
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn matches_biome_diversity(
         &mut self,
         target: (f64, f64),
         filter: BiomeDiversityFilter,
     ) -> bool {
-        let origin =
-            circle_square_origin(target, filter.radius).expect("validated biome diversity area");
-        self.generate_biome_square(origin, filter.width());
-        filter.matches_square(&self.nearby_cache)
+        self.matches_diversity(
+            target,
+            BiomeGrid {
+                radius: filter.radius,
+                y: SAMPLE_Y,
+                step: 1,
+                shape: Shape::Circle,
+            },
+            filter.min_biomes,
+        )
     }
 
     /// Checks whether the already-seeded generator has at least `filter.min_count()`
@@ -943,6 +924,7 @@ impl BiomeOracle {
         false
     }
 
+    #[cfg(test)]
     /// Checks whether the already-seeded generator has at least `filter.min_count()`
     /// biome-confirmed Overworld villages within `filter.radius()` blocks of `target`.
     pub(crate) fn matches_village_count(
@@ -1149,6 +1131,18 @@ mod tests {
         }
     }
 
+    fn square_samples(ids: &[i32], radius: u16) -> impl Iterator<Item = i32> + '_ {
+        let r = i32::from(radius);
+        BiomeGrid {
+            radius,
+            y: SAMPLE_Y,
+            step: 1,
+            shape: Shape::Circle,
+        }
+        .offsets()
+        .map(move |(dx, dz)| ids[((dz + r) * (2 * r + 1) + dx + r) as usize])
+    }
+
     #[test]
     fn nearby_biome_includes_the_circle_edge_and_excludes_square_corners() {
         let plains = CenterBiome(1);
@@ -1156,7 +1150,10 @@ mod tests {
         for (dx, dz, expected) in [(0, 0, true), (3, 4, true), (4, 4, false)] {
             let mut ids = [0; 121];
             ids[(dz + 5) * 11 + dx + 5] = plains.0;
-            assert_eq!(filter.matches_square(&ids), expected);
+            assert_eq!(
+                square_samples(&ids, filter.radius()).any(|id| id == filter.biome().0),
+                expected
+            );
         }
     }
 
@@ -1326,15 +1323,30 @@ mod tests {
 
         // Uniform square fails min_biomes=2.
         let uniform = [1_i32; 121];
-        assert!(!filter.matches_square(&uniform));
+        assert!(
+            !(square_samples(&uniform, filter.radius())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= usize::from(filter.min_biomes()))
+        );
         // Second biome only at corner (dx=4, dz=4 -> d^2=32 > 25) fails.
         let mut corner = uniform;
         corner[9 * 11 + 9] = 4;
-        assert!(!filter.matches_square(&corner));
+        assert!(
+            !(square_samples(&corner, filter.radius())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= usize::from(filter.min_biomes()))
+        );
         // Second biome on circle edge (dx=3, dz=4 -> d^2=25 == 25) passes.
         let mut edge = uniform;
         edge[9 * 11 + 8] = 4;
-        assert!(filter.matches_square(&edge));
+        assert!(
+            (square_samples(&edge, filter.radius())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= usize::from(filter.min_biomes()))
+        );
     }
 
     #[test]

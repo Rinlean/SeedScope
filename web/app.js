@@ -1,17 +1,18 @@
+import { parseConditionsV1, supportsBiome } from "./wasm-abi.mjs";
 import { disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
 const targetButtons = { spawn: $("target-spawn"), origin: $("target-origin"), custom: $("target-custom") };
 const spawnEstimateNote = "The estimate uses the climate-selected chunk center. Actual spawn depends on terrain.";
-const biomeName = /^[a-z][a-z0-9_]*$/;
 const MIN_SEED = -(2n ** 63n);
 const MAX_SEED = 2n ** 63n - 1n;
-const FAVORITES_STORAGE_KEY = "seedscope.favorites.v1";
-const SESSIONS_STORAGE_KEY = "seedscope.sessions.v1";
+const FAVORITES_STORAGE_KEY = "seedscope.favorites.v2";
+const SESSIONS_STORAGE_KEY = "seedscope.sessions.v2";
 const MAX_SAVED_SESSIONS = 8;
 const SESSION_SAVE_INTERVAL_MS = 500;
 const URL_RECIPE_PARAMS = [
+  "conditions_v1", "threads",
   "version", "mode", "start_seed", "count", "spawn_radius", "hut_radius",
   "target", "target_x", "target_z", "target_dimension",
   "target_biome", "center_biome", "nearby_biome", "nearby_biome_radius",
@@ -21,7 +22,7 @@ const URL_RECIPE_PARAMS = [
 ];
 
 const state = {
-  results: [], job: null, running: false, stopping: false, resultConfig: null,
+  lastRun: null, linkError: "", results: [], job: null, running: false, stopping: false, resultConfig: null,
   targetKind: "origin", seedCountEdited: false, selectedButton: null, inspected: null,
   runId: 0, pauseController: null, cancelController: null, activeRunTiming: null,
   favorites: [], filterResultsFavorites: false,
@@ -35,16 +36,29 @@ const state = {
 };
 const runner = selectRunner(window.location);
 
-function readStorage(key) {
+// Keep unreadable data for a compatible build. Never fall back to a stale v1
+// session when a newer record exists but cannot be decoded.
+const protectedStores = new Set();
+function protectStorage(key) {
+  protectedStores.add(key);
+  $("storage-warning").textContent = "Some saved recipes are invalid or unsupported. Affected local data will stay unchanged.";
+}
+
+function readStorage(key, legacyKey) {
   try {
-    const raw = window.localStorage?.getItem(key);
-    return raw ? JSON.parse(raw) : null;
+    const raw = window.localStorage?.getItem(key) ?? window.localStorage?.getItem(legacyKey);
+    if (raw == null) return null;
+    const data = JSON.parse(raw);
+    if (data == null) protectStorage(key);
+    return data;
   } catch {
+    protectStorage(key);
     return null;
   }
 }
 
 function writeStorage(key, value) {
+  if (protectedStores.has(key)) return false;
   try {
     window.localStorage?.setItem(key, JSON.stringify(value));
     return true;
@@ -88,6 +102,131 @@ function sanitizeResult(raw, mode) {
   return clean;
 }
 
+const legacyParams = {
+  target_biome: "targetBiome", nearby_biome: "nearbyBiome", nearby_biome_radius: "nearbyRadius",
+  min_villages: "minVillages", village_radius: "villageRadius",
+  structure: "structure", min_structures: "minStructures", structure_radius: "structureRadius",
+  cluster_structure: "clusterStructure", cluster_count: "clusterCount", cluster_radius: "clusterRadius",
+  cluster_search_radius: "clusterSearchRadius", min_biomes: "minBiomes", biome_diversity_radius: "biomeDiversityRadius",
+};
+const legacyKeys = Object.values(legacyParams);
+
+function legacyRows(raw) {
+  const rows = [];
+  if (raw.targetBiome) rows.push({kind: "target", biomes: [raw.targetBiome]});
+  if (raw.nearbyBiome || raw.nearbyRadius) rows.push({kind: "nearby", biomes: [raw.nearbyBiome], radius: raw.nearbyRadius});
+  if (raw.minVillages || raw.villageRadius) {
+    rows.push({kind: "count", structure: "village", minimum: raw.minVillages, radius: raw.villageRadius});
+  }
+  if (raw.structure || raw.minStructures || raw.structureRadius) {
+    rows.push({kind: "count", structure: raw.structure, minimum: raw.minStructures, radius: raw.structureRadius});
+  }
+  if (raw.clusterStructure || raw.clusterCount || raw.clusterSearchRadius || raw.clusterRadius) {
+    rows.push({kind: "cluster", structure: raw.clusterStructure, minimum: raw.clusterCount,
+      radius: raw.clusterSearchRadius, cluster_radius: raw.clusterRadius});
+  }
+  if (raw.minBiomes || raw.biomeDiversityRadius) {
+    rows.push({kind: "diversity", minimum: raw.minBiomes, radius: raw.biomeDiversityRadius});
+  }
+  return rows;
+}
+
+let nextRowId = 0;
+function addRow({kind, ...values}, focus = false) {
+  const row = document.createElement("fieldset");
+  row.dataset.kind = kind;
+  row.id = "condition-" + (++nextRowId);
+  row.innerHTML = `<legend></legend><div class="row-fields"></div>
+    <p class="sample-warning"></p><p class="row-error" role="alert"></p>
+    <button type="button" class="button small">Remove</button>`;
+  const error = row.querySelector(".row-error");
+  error.id = row.id + "-error";
+  row.setAttribute("aria-describedby", error.id);
+  function field(key, text, initial, options, min, max) {
+    const label = document.createElement("label");
+    label.className = "field " + key;
+    label.textContent = text;
+    const input = document.createElement(options ? "select" : "input");
+    input.id = row.id + "-" + key;
+    input.dataset.key = key;
+    if (options) {
+      for (const [value, name] of Object.entries(options)) input.add(new Option(name, value));
+    } else if (min !== undefined) {
+      Object.assign(input, {type: "number", min, max, step: 1});
+    } else {
+      input.placeholder = "plains, forest";
+      input.spellcheck = false;
+    }
+    input.value = key === "biomes" ? (values.biomes ?? []).join(", ") : values[key] ?? initial;
+    label.append(input);
+    row.querySelector(".row-fields").append(label);
+  }
+  if (kind === "count" || kind === "cluster") {
+    const cluster = kind === "cluster";
+    field("structure", "Structure", "village", {village: "Village", igloo: "Igloo", pillager_outpost: "Pillager outpost"});
+    field("minimum", "Minimum", cluster ? 2 : 1, null, cluster ? 2 : 1, cluster ? 32 : 256);
+    field("radius", "Search radius", 1024, null, 1, 4096);
+    if (cluster) field("cluster_radius", "Cluster radius", 320, null, 1, 4096);
+  } else {
+    if (kind === "diversity") field("minimum", "Min distinct biomes", 2, null, 2, 32);
+    else {
+      field("biomes", "Biome names, comma-separated");
+      field("rule", "Match", "any", {any: "Any of", all: "All of", only: "Only", none: "None of"});
+    }
+    field("y", "Height (Y)", 64, null, -64, 319);
+    if (kind !== "target") {
+      field("radius", "Radius", 32, null, 1, 128);
+      field("shape", "Shape", "circle", {circle: "Circle", square: "Square"});
+      field("step", "Step", 1, {1: "1 · Exact", 4: "4 · Sampled", 16: "16 · Sampled"});
+    }
+  }
+  row.querySelector("button").onclick = () => {
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    customDraft();
+    (next?.querySelector("button") ?? $("add-row")).focus();
+  };
+  $("condition-rows").append(row);
+  if (focus) row.querySelector("[data-key]").focus();
+}
+
+function setRows(rows) {
+  state.linkError = "";
+  $("recipe-error").textContent = "";
+  $("condition-rows").replaceChildren();
+  for (const row of rows) addRow(row);
+  $("preset").value = "custom";
+}
+
+function readRows() {
+  const fields = [...$("condition-rows").children];
+  const rows = fields.map(fieldset => {
+    fieldset.querySelector(".row-error").textContent = "";
+    const row = {kind: fieldset.dataset.kind};
+    for (const input of fieldset.querySelectorAll("[data-key]")) {
+      const key = input.dataset.key;
+      if (key === "biomes") row.biomes = input.value.split(",").map(name => name.trim());
+      else if (input.type === "number" || key === "step") row[key] = input.value === "" ? null : Number(input.value);
+      else row[key] = input.value;
+    }
+    return row;
+  });
+  if (!state.linkError) $("recipe-error").textContent = "";
+  try {
+    return parseConditionsV1(JSON.stringify(rows), $("version").value);
+  } catch (error) {
+    const index = Number(error.message.match(/^Row (\d+)/)?.[1]) - 1;
+    (fields[index]?.querySelector(".row-error") ?? $("recipe-error")).textContent = error.message;
+    throw error;
+  }
+}
+
+function customDraft() {
+  $("preset").value = "custom";
+  syncDefaultSeedCount();
+  syncConditionCount();
+}
+
 function sanitizeConfig(raw) {
   if (!raw || typeof raw !== "object") return null;
   const general = raw.mode === "general";
@@ -115,31 +254,16 @@ function sanitizeConfig(raw) {
     const dimension = raw.target.dimension === "nether" ? "nether" : "overworld";
     target = { x: raw.target.x, z: raw.target.z, dimension };
   }
-  const targetBiome = typeof raw.targetBiome === "string" && biomeName.test(raw.targetBiome) ? raw.targetBiome : "";
-  const centerBiome = typeof raw.centerBiome === "string" && biomeName.test(raw.centerBiome) ? raw.centerBiome : "";
-  const hasNearby = typeof raw.nearbyBiome === "string" && biomeName.test(raw.nearbyBiome) &&
-    Number.isSafeInteger(raw.nearbyRadius) && raw.nearbyRadius >= 1 && raw.nearbyRadius <= 128;
-  const hasVillages = Number.isSafeInteger(raw.minVillages) && raw.minVillages >= 1 && raw.minVillages <= 256 &&
-    Number.isSafeInteger(raw.villageRadius) && raw.villageRadius >= 1 && raw.villageRadius <= 4096;
-  const hasStructure = ["village", "igloo", "pillager_outpost"].includes(raw.structure) &&
-    Number.isSafeInteger(raw.minStructures) && raw.minStructures >= 1 && raw.minStructures <= 256 &&
-    Number.isSafeInteger(raw.structureRadius) && raw.structureRadius >= 1 && raw.structureRadius <= 4096;
-  const hasCluster = ["village", "igloo", "pillager_outpost"].includes(raw.clusterStructure) &&
-    Number.isSafeInteger(raw.clusterCount) && raw.clusterCount >= 2 && raw.clusterCount <= 32 &&
-    Number.isSafeInteger(raw.clusterRadius) && raw.clusterRadius >= 1 && raw.clusterRadius <= 4096 &&
-    Number.isSafeInteger(raw.clusterSearchRadius) && raw.clusterSearchRadius >= 1 && raw.clusterSearchRadius <= 4096;
-  const hasDiversity = Number.isSafeInteger(raw.minBiomes) && raw.minBiomes >= 2 && raw.minBiomes <= 32 &&
-    Number.isSafeInteger(raw.biomeDiversityRadius) && raw.biomeDiversityRadius >= 1 && raw.biomeDiversityRadius <= 128;
-
-  if (general) {
-    if (!(targetBiome || hasNearby || hasVillages || hasStructure || hasCluster || hasDiversity)) return null;
-    // Restoring a partial condition must never silently broaden a saved search.
-    if (raw.targetBiome && !targetBiome) return null;
-    if ((raw.nearbyBiome || raw.nearbyRadius) && !hasNearby) return null;
-    if ((raw.minVillages || raw.villageRadius) && !hasVillages) return null;
-    if ((raw.structure || raw.minStructures || raw.structureRadius) && !hasStructure) return null;
-    if ((raw.clusterStructure || raw.clusterCount || raw.clusterRadius || raw.clusterSearchRadius) && !hasCluster) return null;
-    if ((raw.minBiomes || raw.biomeDiversityRadius) && !hasDiversity) return null;
+  const centerBiome = raw.centerBiome ?? "";
+  if (typeof centerBiome !== "string" || (centerBiome && !supportsBiome(centerBiome, raw.version))) return null;
+  let conditions;
+  try {
+    if (Object.keys(raw).some(key => /^conditions/i.test(key) && key !== "conditions")) return null;
+    if ("conditions" in raw && legacyKeys.some(key => key in raw)) return null;
+    conditions = parseConditionsV1(JSON.stringify("conditions" in raw ? raw.conditions : legacyRows(raw)), raw.version);
+    if (general && !conditions.length) return null;
+  } catch {
+    return null;
   }
   return {
     mode: raw.mode,
@@ -152,20 +276,7 @@ function sanitizeConfig(raw) {
     threads,
     targetKind: raw.targetKind,
     target,
-    targetBiome,
-    nearbyBiome: hasNearby ? raw.nearbyBiome : "",
-    nearbyRadius: hasNearby ? raw.nearbyRadius : 0,
-    minVillages: hasVillages ? raw.minVillages : 0,
-    villageRadius: hasVillages ? raw.villageRadius : 0,
-    structure: hasStructure ? raw.structure : "",
-    minStructures: hasStructure ? raw.minStructures : 0,
-    structureRadius: hasStructure ? raw.structureRadius : 0,
-    clusterStructure: hasCluster ? raw.clusterStructure : "",
-    clusterCount: hasCluster ? raw.clusterCount : 0,
-    clusterRadius: hasCluster ? raw.clusterRadius : 0,
-    clusterSearchRadius: hasCluster ? raw.clusterSearchRadius : 0,
-    minBiomes: hasDiversity ? raw.minBiomes : 0,
-    biomeDiversityRadius: hasDiversity ? raw.biomeDiversityRadius : 0,
+    conditions,
   };
 }
 
@@ -239,120 +350,13 @@ function readConfig() {
     target = { x, z, dimension: $("target-dimension").value };
   }
 
-  const targetBiome = $("target-biome").value.trim();
-  if (targetBiome && !biomeName.test(targetBiome)) {
-    throw new Error("Enter a lowercase target biome name such as ocean or dark_forest.");
-  }
+  if (state.linkError) throw new Error(state.linkError);
   const centerBiome = general ? "" : $("center-biome").value.trim();
-  if (centerBiome && !biomeName.test(centerBiome)) {
-    throw new Error("Enter a lowercase biome name such as swamp or dark_forest.");
+  if (centerBiome && !supportsBiome(centerBiome, $("version").value)) {
+    throw new Error("Choose a supported AFK biome for this Java version.");
   }
-  const nearbyBiome = $("nearby-biome").value.trim();
-  const radiusInput = $("nearby-biome-radius");
-  const radiusText = radiusInput.value;
-  const nearbyRadius = Number(radiusText);
-  if (radiusInput.validity.badInput ||
-      (radiusText && (!/^[0-9]+$/.test(radiusText) || nearbyRadius < 1 || nearbyRadius > 128))) {
-    throw new Error("Enter a nearby radius from 1 to 128 whole blocks.");
-  }
-  if (Boolean(nearbyBiome) !== Boolean(radiusText)) {
-    throw new Error("Enter both a nearby biome and its radius.");
-  }
-  if (nearbyBiome && !biomeName.test(nearbyBiome)) {
-    throw new Error("Enter a lowercase nearby biome name such as plains or dark_forest.");
-  }
-
-  const minVillagesInput = $("min-villages");
-  const minVillagesText = minVillagesInput.value.trim();
-  const minVillages = Number(minVillagesText);
-  if (minVillagesInput.validity.badInput ||
-      (minVillagesText && (!/^[0-9]+$/.test(minVillagesText) || minVillages < 1 || minVillages > 256))) {
-    throw new Error("Enter a minimum village count from 1 to 256.");
-  }
-  const villageRadiusInput = $("village-radius");
-  const villageRadiusText = villageRadiusInput.value.trim();
-  const villageRadius = Number(villageRadiusText);
-  if (villageRadiusInput.validity.badInput ||
-      (villageRadiusText && (!/^[0-9]+$/.test(villageRadiusText) || villageRadius < 1 || villageRadius > 4096))) {
-    throw new Error("Enter a village radius from 1 to 4096 whole blocks.");
-  }
-  if (Boolean(minVillagesText) !== Boolean(villageRadiusText)) {
-    throw new Error("Enter both a minimum village count and a village radius.");
-  }
-
-  const structure = $("structure-type").value;
-  if (!["", "village", "igloo", "pillager_outpost"].includes(structure)) {
-    throw new Error("Select a valid Overworld structure type.");
-  }
-  const minStructuresInput = $("min-structures");
-  const minStructuresText = minStructuresInput.value.trim();
-  const minStructures = Number(minStructuresText);
-  if (minStructuresInput.validity.badInput ||
-      (minStructuresText && (!/^[0-9]+$/.test(minStructuresText) || minStructures < 1 || minStructures > 256))) {
-    throw new Error("Enter a minimum structure count from 1 to 256.");
-  }
-  const structureRadiusInput = $("structure-radius");
-  const structureRadiusText = structureRadiusInput.value.trim();
-  const structureRadius = Number(structureRadiusText);
-  if (structureRadiusInput.validity.badInput ||
-      (structureRadiusText && (!/^[0-9]+$/.test(structureRadiusText) || structureRadius < 1 || structureRadius > 4096))) {
-    throw new Error("Enter a structure radius from 1 to 4096 whole blocks.");
-  }
-  if ((structure || minStructuresText || structureRadiusText) &&
-      (!structure || !minStructuresText || !structureRadiusText)) {
-    throw new Error("Select a structure type and enter both a minimum count and radius.");
-  }
-
-  const clusterStructure = $("cluster-structure").value;
-  if (!["", "village", "igloo", "pillager_outpost"].includes(clusterStructure)) {
-    throw new Error("Select a valid Overworld structure type for the cluster.");
-  }
-  const clusterCountInput = $("cluster-count");
-  const clusterCountText = clusterCountInput.value.trim();
-  const clusterCount = Number(clusterCountText);
-  if (clusterCountInput.validity.badInput ||
-      (clusterCountText && (!/^[0-9]+$/.test(clusterCountText) || clusterCount < 2 || clusterCount > 32))) {
-    throw new Error("Enter a cluster count from 2 to 32.");
-  }
-  const clusterRadiusInput = $("cluster-radius");
-  const clusterRadiusText = clusterRadiusInput.value.trim();
-  const clusterRadius = Number(clusterRadiusText);
-  if (clusterRadiusInput.validity.badInput ||
-      (clusterRadiusText && (!/^[0-9]+$/.test(clusterRadiusText) || clusterRadius < 1 || clusterRadius > 4096))) {
-    throw new Error("Enter a cluster radius from 1 to 4096 whole blocks.");
-  }
-  const clusterSearchRadiusInput = $("cluster-search-radius");
-  const clusterSearchRadiusText = clusterSearchRadiusInput.value.trim();
-  const clusterSearchRadius = Number(clusterSearchRadiusText);
-  if (clusterSearchRadiusInput.validity.badInput ||
-      (clusterSearchRadiusText && (!/^[0-9]+$/.test(clusterSearchRadiusText) || clusterSearchRadius < 1 || clusterSearchRadius > 4096))) {
-    throw new Error("Enter a cluster search radius from 1 to 4096 whole blocks.");
-  }
-  if ((clusterStructure || clusterCountText || clusterRadiusText || clusterSearchRadiusText) &&
-      (!clusterStructure || !clusterCountText || !clusterRadiusText || !clusterSearchRadiusText)) {
-    throw new Error("Select a cluster structure and enter count, cluster radius, and search radius.");
-  }
-
-  const minBiomesInput = $("min-biomes");
-  const minBiomesText = minBiomesInput.value.trim();
-  const minBiomes = Number(minBiomesText);
-  if (minBiomesInput.validity.badInput ||
-      (minBiomesText && (!/^[0-9]+$/.test(minBiomesText) || minBiomes < 2 || minBiomes > 32))) {
-    throw new Error("Enter a minimum distinct biome count from 2 to 32.");
-  }
-  const biomeDiversityRadiusInput = $("biome-diversity-radius");
-  const biomeDiversityRadiusText = biomeDiversityRadiusInput.value.trim();
-  const biomeDiversityRadius = Number(biomeDiversityRadiusText);
-  if (biomeDiversityRadiusInput.validity.badInput ||
-      (biomeDiversityRadiusText && (!/^[0-9]+$/.test(biomeDiversityRadiusText) ||
-        biomeDiversityRadius < 1 || biomeDiversityRadius > 128))) {
-    throw new Error("Enter a biome diversity radius from 1 to 128 whole blocks.");
-  }
-  if (Boolean(minBiomesText) !== Boolean(biomeDiversityRadiusText)) {
-    throw new Error("Enter both a minimum distinct biome count and a diversity radius.");
-  }
-
-  if (general && !(targetBiome || nearbyBiome || minVillages || structure || clusterStructure || minBiomes)) {
+  const conditions = readRows();
+  if (general && !conditions.length) {
     throw new Error("General searches need at least one biome or structure condition.");
   }
   return {
@@ -366,20 +370,7 @@ function readConfig() {
     threads,
     targetKind: state.targetKind,
     target,
-    targetBiome,
-    nearbyBiome,
-    nearbyRadius,
-    minVillages: minVillagesText ? minVillages : 0,
-    villageRadius: villageRadiusText ? villageRadius : 0,
-    structure,
-    minStructures: structure ? minStructures : 0,
-    structureRadius: structure ? structureRadius : 0,
-    clusterStructure,
-    clusterCount: clusterStructure ? clusterCount : 0,
-    clusterRadius: clusterStructure ? clusterRadius : 0,
-    clusterSearchRadius: clusterStructure ? clusterSearchRadius : 0,
-    minBiomes: minBiomesText ? minBiomes : 0,
-    biomeDiversityRadius: biomeDiversityRadiusText ? biomeDiversityRadius : 0,
+    conditions,
   };
 }
 
@@ -396,21 +387,8 @@ function applyConfigToForm(config) {
   state.seedCountEdited = true;
   $("spawn-radius").value = config.spawnRadius ?? $("spawn-radius").defaultValue;
   $("hut-radius").value = config.hutRadius ?? $("hut-radius").defaultValue;
-  $("target-biome").value = config.targetBiome || "";
   $("center-biome").value = config.centerBiome || "";
-  $("nearby-biome").value = config.nearbyBiome || "";
-  $("nearby-biome-radius").value = config.nearbyBiome ? String(config.nearbyRadius) : "";
-  $("min-villages").value = config.minVillages ? String(config.minVillages) : "";
-  $("village-radius").value = config.minVillages ? String(config.villageRadius) : "";
-  $("structure-type").value = config.structure || "";
-  $("min-structures").value = config.structure ? String(config.minStructures) : "";
-  $("structure-radius").value = config.structure ? String(config.structureRadius) : "";
-  $("cluster-structure").value = config.clusterStructure || "";
-  $("cluster-count").value = config.clusterStructure ? String(config.clusterCount) : "";
-  $("cluster-radius").value = config.clusterStructure ? String(config.clusterRadius) : "";
-  $("cluster-search-radius").value = config.clusterStructure ? String(config.clusterSearchRadius) : "";
-  $("min-biomes").value = config.minBiomes ? String(config.minBiomes) : "";
-  $("biome-diversity-radius").value = config.minBiomes ? String(config.biomeDiversityRadius) : "";
+  setRows(config.conditions);
   $("max-results").value = config.maxResults ? String(config.maxResults) : "";
   $("max-time").value = config.maxTimeSeconds ? String(config.maxTimeSeconds) : "";
   selectTarget(config.targetKind);
@@ -428,41 +406,31 @@ function applyConfigToForm(config) {
   syncModeLabel();
 }
 
+function describeRow(row) {
+  if (row.kind === "target") return `Target biome ${row.rule} ${row.biomes.join(", ")} at Y=${row.y}`;
+  if (row.structure) {
+    const name = row.structure.replaceAll("_", " ") + (row.minimum === 1 ? "" : "s");
+    return row.kind === "cluster"
+      ? `Cluster of ${row.minimum} ${name} within ${row.cluster_radius} blocks inside ${row.radius} Overworld blocks`
+      : `At least ${row.minimum} ${name} within ${row.radius} Overworld blocks`;
+  }
+  const rule = row.kind === "diversity" ? `At least ${row.minimum} distinct biomes` : `${row.rule} ${row.biomes.join(", ")}`;
+  return `${rule} within ${row.radius} Overworld blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
+}
+
 function formatRecipeSummary(config) {
-  const {
-    mode, version, spawnRadius, hutRadius, targetBiome, centerBiome,
-    nearbyBiome, nearbyRadius, minVillages, villageRadius,
-    structure, minStructures, structureRadius,
-    clusterStructure, clusterCount, clusterRadius, clusterSearchRadius,
-    minBiomes, biomeDiversityRadius,
-    maxResults, maxTimeSeconds,
-  } = config;
+  const {mode, version, spawnRadius, hutRadius, centerBiome, maxResults, maxTimeSeconds} = config;
   const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
-  const targetBiomeLabel = targetBiome ? ` · Target biome ${targetBiome} at Y=64` : "";
   const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
-  const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
-  const villageLabel = minVillages ? ` · At least ${minVillages} village${minVillages === 1 ? "" : "s"} within ${villageRadius} Overworld blocks` : "";
-  const structureNames = {
-    village: ["village", "villages"],
-    igloo: ["igloo", "igloos"],
-    pillager_outpost: ["pillager outpost", "pillager outposts"],
-  };
-  const structureLabel = structure
-    ? ` · At least ${minStructures} ${structureNames[structure][minStructures === 1 ? 0 : 1]} within ${structureRadius} Overworld blocks`
-    : "";
-  const clusterLabel = clusterStructure
-    ? ` · Cluster of ${clusterCount} ${structureNames[clusterStructure][1]} within ${clusterRadius} blocks inside ${clusterSearchRadius} Overworld blocks`
-    : "";
-  const diversityLabel = minBiomes ? ` · At least ${minBiomes} distinct biomes within ${biomeDiversityRadius} Overworld blocks at Y=64` : "";
   const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
   const timeLimitLabel = maxTimeSeconds ? ` · Time limit ${maxTimeSeconds}s` : "";
   const targetLabel = config.targetKind === "custom"
     ? `${config.target.dimension} input (${config.target.x}, ${config.target.z})`
     : config.targetKind === "spawn" ? "Estimated spawn" : "Origin";
   const modeLabel = mode === "general"
-    ? `General · ${targetLabel}${targetBiomeLabel}`
-    : `${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}`;
-  return `Java Edition ${version} Overworld · ${modeLabel}${nearbyBiomeLabel}${villageLabel}${structureLabel}${clusterLabel}${diversityLabel}${limitLabel}${timeLimitLabel}`;
+    ? `General · ${targetLabel}`
+    : `${cluster} · ${targetLabel} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks · ${centerBiomeLabel}`;
+  return [`Java Edition ${version} Overworld · ${modeLabel}`, ...config.conditions.map(describeRow)].join(" · ") + limitLabel + timeLimitLabel;
 }
 
 function favoriteKey(result, config) {
@@ -474,15 +442,21 @@ function favoriteKey(result, config) {
 }
 
 function loadFavorites() {
-  const raw = readStorage(FAVORITES_STORAGE_KEY);
-  if (!Array.isArray(raw)) return [];
+  const raw = readStorage(FAVORITES_STORAGE_KEY, "seedscope.favorites.v1");
+  if (!Array.isArray(raw)) {
+    if (raw !== null) protectStorage(FAVORITES_STORAGE_KEY);
+    return [];
+  }
   const seen = new Set();
   const list = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const result = sanitizeResult(item, item.recipe?.mode);
     const recipe = sanitizeConfig(item.recipe);
-    if (!result || !recipe) continue;
+    if (!result || !recipe) {
+      protectStorage(FAVORITES_STORAGE_KEY);
+      continue;
+    }
     const key = favoriteKey(result, recipe);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -732,15 +706,20 @@ function sanitizeSession(raw) {
 }
 
 function loadSessions() {
-  const raw = readStorage(SESSIONS_STORAGE_KEY);
+  const raw = readStorage(SESSIONS_STORAGE_KEY, "seedscope.sessions.v1");
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) {
+    if (raw !== null) protectStorage(SESSIONS_STORAGE_KEY);
     return { activeId: null, items: [] };
   }
   const seen = new Set();
   const items = [];
   for (const entry of raw.items) {
     const clean = sanitizeSession(entry);
-    if (!clean || seen.has(clean.id)) continue;
+    if (!clean) {
+      protectStorage(SESSIONS_STORAGE_KEY);
+      continue;
+    }
+    if (seen.has(clean.id)) continue;
     seen.add(clean.id);
     items.push(clean);
     if (items.length >= MAX_SAVED_SESSIONS) break;
@@ -751,6 +730,7 @@ function loadSessions() {
 }
 
 function saveSessionsStore() {
+  if (protectedStores.has(SESSIONS_STORAGE_KEY)) return;
   if (writeStorage(SESSIONS_STORAGE_KEY, state.sessions)) return;
   // Quota fallback: drop oldest non-active sessions first, then cap stored results if needed.
   const trimmed = { activeId: state.sessions.activeId, items: [...state.sessions.items] };
@@ -975,22 +955,30 @@ function selectTarget(kind) {
 function syncDefaultSeedCount() {
   if (state.seedCountEdited) return;
   const count = $("seed-count");
-  const nearby = $("nearby-biome").value.trim() || $("nearby-biome-radius").value ||
-    $("min-biomes").value.trim() || $("biome-diversity-radius").value;
+  const nearby = $("condition-rows").querySelector('[data-kind="nearby"],[data-kind="diversity"]');
   count.value = state.targetKind === "spawn" || nearby || $("mode").value === "general" ? "10000" : count.defaultValue;
 }
 
 function syncConditionCount() {
-  const general = $("mode").value === "general";
-  let count = general ? 0 : 1;
-  if ($("target-biome").value.trim()) count += 1;
-  if (!general && $("center-biome").value.trim()) count += 1;
-  if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
-  if ($("min-villages").value.trim() && $("village-radius").value.trim()) count += 1;
-  if ($("structure-type").value && $("min-structures").value.trim() && $("structure-radius").value.trim()) count += 1;
-  if ($("cluster-structure").value && $("cluster-count").value.trim() && $("cluster-radius").value.trim() && $("cluster-search-radius").value.trim()) count += 1;
-  if ($("min-biomes").value.trim() && $("biome-diversity-radius").value.trim()) count += 1;
-  $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
+  const rows = [...$("condition-rows").children];
+  rows.forEach((row, index) => {
+    const name = $("row-kind").querySelector(`[value="${row.dataset.kind}"]`).textContent;
+    row.querySelector("legend").textContent = `${index + 1}. ${name}`;
+    row.querySelector("button").setAttribute("aria-label", `Remove condition ${index + 1}, ${name}`);
+    row.querySelector(".sample-warning").textContent = row.querySelector('[data-key="step"]')?.value > 1
+      ? "Sampled grid. Larger steps can miss biomes, including excluded ones." : "";
+  });
+  $("overworld-count").textContent = `${rows.length} condition${rows.length === 1 ? "" : "s"}`;
+  $("condition-prompt").hidden = rows.length > 0 || $("mode").value !== "general";
+  $("restore-run").disabled = !state.lastRun;
+  let draft;
+  try {
+    draft = readConfig();
+  } catch {
+    // An incomplete edit is different from every accepted recipe.
+  }
+  $("draft-status").textContent = state.lastRun && JSON.stringify(draft) !== JSON.stringify(state.lastRun)
+    ? "Changed since last run" : "";
 }
 
 const hutTip = $("mode-tip").textContent;
@@ -1106,7 +1094,7 @@ function inspectEntry(result, config, button) {
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
-  $("inspection-recipe").textContent = formatRecipeSummary(config);
+  $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map shows Y=64";
   const estimatedSpawn = config.targetKind === "spawn";
   const nether = config.target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -1197,6 +1185,7 @@ function clearResults(config) {
   const focusWasInResults = $("results-body").contains(focus) || $("inspection-details").contains(focus);
   state.results = [];
   state.resultConfig = config;
+  if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   state.inspected = null;
   state.filterResultsFavorites = false;
@@ -1545,31 +1534,9 @@ function buildShareUrl(config) {
     params.set("target_z", String(config.target.z));
     if (config.target.dimension === "nether") params.set("target_dimension", "nether");
   }
-  if (config.targetBiome) params.set("target_biome", config.targetBiome);
   if (config.centerBiome) params.set("center_biome", config.centerBiome);
-  if (config.nearbyBiome) {
-    params.set("nearby_biome", config.nearbyBiome);
-    params.set("nearby_biome_radius", String(config.nearbyRadius));
-  }
-  if (config.minVillages) {
-    params.set("min_villages", String(config.minVillages));
-    params.set("village_radius", String(config.villageRadius));
-  }
-  if (config.structure) {
-    params.set("structure", config.structure);
-    params.set("min_structures", String(config.minStructures));
-    params.set("structure_radius", String(config.structureRadius));
-  }
-  if (config.clusterStructure) {
-    params.set("cluster_structure", config.clusterStructure);
-    params.set("cluster_count", String(config.clusterCount));
-    params.set("cluster_radius", String(config.clusterRadius));
-    params.set("cluster_search_radius", String(config.clusterSearchRadius));
-  }
-  if (config.minBiomes) {
-    params.set("min_biomes", String(config.minBiomes));
-    params.set("biome_diversity_radius", String(config.biomeDiversityRadius));
-  }
+  params.set("threads", config.threads);
+  params.set("conditions_v1", JSON.stringify(config.conditions));
   if (config.maxResults) params.set("max_results", String(config.maxResults));
   if (config.maxTimeSeconds) params.set("max_time", String(config.maxTimeSeconds));
   return url.toString();
@@ -1595,23 +1562,45 @@ async function shareRecipe() {
 
 function hasUrlRecipeParams() {
   const params = new URLSearchParams(window.location.search);
-  return URL_RECIPE_PARAMS.some((key) => params.has(key));
+  return [...params.keys()].some(key => URL_RECIPE_PARAMS.includes(key) || key.startsWith("conditions"));
 }
 
 function hydrateFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  for (const key of params.keys()) {
+    if (key.startsWith("conditions") && key !== "conditions_v1") throw new Error("Unsupported conditions version.");
+    if (URL_RECIPE_PARAMS.includes(key) && params.getAll(key).length > 1) throw new Error("Duplicate recipe parameter.");
+  }
+  const custom = params.has("target_x") || params.has("target_z") || params.has("target_dimension");
+  if (params.has("target") && (params.get("target") !== "estimated_spawn" || custom)) {
+    throw new Error("Invalid or conflicting target settings.");
+  }
+  if (custom && (!["target_x", "target_z"].every(key => params.get(key)?.trim() && Number.isFinite(Number(params.get(key)))) ||
+      !["overworld", "nether"].includes(params.get("target_dimension") ?? "overworld"))) {
+    throw new Error("Custom targets require both coordinates and a supported dimension.");
+  }
   const version = params.get("version");
+  if (version !== null && !["1.21.1", "1.21.4"].includes(version)) throw new Error("Unsupported Java version.");
+  if (params.has("mode") && !["general","double","quad"].includes(params.get("mode"))) throw new Error("Unsupported mode.");
+  const legacy = {};
+  for (const [param, key] of Object.entries(legacyParams)) {
+    if (!params.has(param)) continue;
+    if (params.has("conditions_v1")) throw new Error("Cannot mix legacy filters and conditions.");
+    const value = params.get(param);
+    if (!value || (!/[Bb]iome$|[Ss]tructure$/.test(key) && !/^[1-9][0-9]*$/.test(value))) {
+      throw new Error("Invalid legacy filter " + param + ".");
+    }
+    legacy[key] = /[Bb]iome$|[Ss]tructure$/.test(key) ? value : Number(value);
+  }
+  setRows(parseConditionsV1(params.get("conditions_v1") ?? JSON.stringify(legacyRows(legacy)), version ?? $("version").value));
   if (version === "1.21.1" || version === "1.21.4") $("version").value = version;
   const mode = params.get("mode");
   if (["general", "double", "quad"].includes(mode)) $("mode").value = mode;
   if (mode === "general" && ["spawn_radius", "hut_radius", "center_biome"].some((key) => params.has(key))) {
     $("mode").dataset.invalidRecipe = "true";
+    $("recipe-error").textContent = "General links cannot include hut fields. Change search mode to reset.";
   }
-  const structure = params.get("structure");
-  if (["village", "igloo", "pillager_outpost"].includes(structure)) $("structure-type").value = structure;
-  const clusterStructure = params.get("cluster_structure");
-  if (["village", "igloo", "pillager_outpost"].includes(clusterStructure)) $("cluster-structure").value = clusterStructure;
-
+  if (params.has("threads")) $("threads").value = params.get("threads");
   const startSeed = params.get("start_seed");
   if (startSeed) $("start-seed").value = startSeed;
   const count = params.get("count");
@@ -1622,19 +1611,7 @@ function hydrateFromUrl() {
   for (const [param, id] of [
     ["spawn_radius", "spawn-radius"],
     ["hut_radius", "hut-radius"],
-    ["target_biome", "target-biome"],
     ["center_biome", "center-biome"],
-    ["nearby_biome", "nearby-biome"],
-    ["nearby_biome_radius", "nearby-biome-radius"],
-    ["min_villages", "min-villages"],
-    ["village_radius", "village-radius"],
-    ["min_structures", "min-structures"],
-    ["structure_radius", "structure-radius"],
-    ["cluster_count", "cluster-count"],
-    ["cluster_radius", "cluster-radius"],
-    ["cluster_search_radius", "cluster-search-radius"],
-    ["min_biomes", "min-biomes"],
-    ["biome_diversity_radius", "biome-diversity-radius"],
     ["max_results", "max-results"],
     ["max_time", "max-time"],
   ]) {
@@ -1670,42 +1647,41 @@ function toggleSearch() {
 $("engine-badge").lastChild.textContent = ` ${runner.badgeLabel}`;
 $("mode").addEventListener("change", () => {
   delete $("mode").dataset.invalidRecipe;
+  if (!state.linkError) $("recipe-error").textContent = "";
   syncModeLabel();
   syncDefaultSeedCount();
 });
 for (const [kind, button] of Object.entries(targetButtons)) {
-  button.addEventListener("click", () => selectTarget(kind));
+  button.addEventListener("click", () => { selectTarget(kind); customDraft(); });
 }
 $("target-spawn-hint").textContent = `${spawnEstimateNote} Estimated spawn searches take longer.`;
 $("seed-count").addEventListener("input", () => { state.seedCountEdited = true; });
 $("target-dimension").addEventListener("change", syncTargetLabel);
 $("target-x").addEventListener("input", syncTargetLabel);
 $("target-z").addEventListener("input", syncTargetLabel);
-$("target-biome").addEventListener("input", syncConditionCount);
-$("center-biome").addEventListener("input", syncConditionCount);
-for (const id of ["min-villages", "village-radius"]) {
-  $(id).addEventListener("input", syncConditionCount);
-}
-for (const id of ["structure-type", "min-structures", "structure-radius"]) {
-  $(id).addEventListener("input", syncConditionCount);
-  $(id).addEventListener("change", syncConditionCount);
-}
-for (const id of ["cluster-structure", "cluster-count", "cluster-radius", "cluster-search-radius"]) {
-  $(id).addEventListener("input", syncConditionCount);
-  $(id).addEventListener("change", syncConditionCount);
-}
-for (const id of ["nearby-biome", "nearby-biome-radius"]) {
-  $(id).addEventListener("input", () => {
-    syncConditionCount();
-    syncDefaultSeedCount();
-  });
-}
-for (const id of ["min-biomes", "biome-diversity-radius"]) {
-  $(id).addEventListener("input", () => {
-    syncConditionCount();
-    syncDefaultSeedCount();
-  });
-}
+$("search-form").addEventListener("input", event => {
+  if (event.target.closest("#condition-rows, #mode, #target-coordinates")) customDraft();
+  else syncConditionCount();
+});
+$("preset").addEventListener("change", () => {
+  if ($("preset").value !== "villages") return;
+  state.seedCountEdited = true;
+  $("mode").value = "general";
+  delete $("mode").dataset.invalidRecipe;
+  selectTarget("spawn");
+  setRows([{kind: "count", structure: "village", minimum: 3, radius: 1024}]);
+  $("preset").value = "villages";
+  syncModeLabel();
+});
+$("add-row").onclick = () => {
+  addRow({kind: $("row-kind").value}, true);
+  customDraft();
+};
+$("clear-conditions").onclick = () => {
+  setRows([]);
+  customDraft();
+};
+$("restore-run").onclick = () => applyConfigToForm(state.lastRun);
 $("search-form").addEventListener("submit", startSearch);
 $("toggle-search").addEventListener("click", toggleSearch);
 $("reset-search").addEventListener("click", () => reset({ clearActivePointer: true }));
@@ -1731,10 +1707,11 @@ $("favorite-selected").addEventListener("click", () => {
 });
 $("export-results").addEventListener("click", () => {
   const general = state.resultConfig.mode === "general";
+  const recipeColumn = state.resultConfig.conditions.length ? `,"${formatRecipeSummary(state.resultConfig).replaceAll('"', '""')}"` : "";
   const csv = general
     ? ["seed,target_x,target_z,recipe", ...state.results.map((r) =>
       `${r.seed},${r.targetX},${r.targetZ},"${formatRecipeSummary(state.resultConfig).replaceAll('"', '""')}"`)].join("\n")
-    : ["seed,afk_x,afk_z,huts", ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"`)].join("\n");
+    : ["seed,afk_x,afk_z,huts" + (recipeColumn ? ",recipe" : ""), ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"${recipeColumn}`)].join("\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   link.download = general ? "general-results.csv" : `${state.resultConfig.mode}-hut-results.csv`;
@@ -1778,8 +1755,13 @@ renderFavorites();
 renderSavedSessions();
 
 if (hasUrlRecipeParams()) {
-  hydrateFromUrl();
   reset({ clearActivePointer: false });
+  try {
+    hydrateFromUrl();
+  } catch (error) {
+    state.linkError = error.message + " Clear conditions to start over.";
+    $("recipe-error").textContent = state.linkError;
+  }
 } else {
   const activeSession = state.sessions.items.find((item) => item.id === state.sessions.activeId);
   if (activeSession) {

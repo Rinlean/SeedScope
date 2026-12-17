@@ -41,17 +41,17 @@ Nether. For example, Nether `(500, 490)` sets the Overworld target to
 `(4000, 3920)`. The search radius, hut cluster, and candidate AFK point
 are in Overworld blocks. Inspection shows both the input and evaluated target.
 
-Use **Target biome** to require a biome at the evaluated target. It samples
-block Y=64. In hut modes the **AFK center biome** field independently checks the center of
-the cluster. Fill both to require both conditions.
+### Edit and restore conditions
 
-Fill **Nearby biome** and **Nearby radius (Overworld blocks)** to require at
-least one matching block at Y=64 within a circle centered on the target's
-floored block coordinates. The radius can be any whole number from 1 to 128,
-including the boundary of the circle. When a nearby filter is entered, the
-browser starts at 10,000 seeds if the count has never been edited. Stop waits
-for the current batch of up to 100 seeds. Continue and result inspection keep
-the original biome and radius.
+Choose **Villages near estimated spawn** to start a General search for at least three confirmed villages within 1,024 blocks. The preset preserves your version, seed range, limits and thread count. Editing its target, mode or rows switches the selector to **Custom**. Choose the preset again to reset those rows.
+
+[View an example with two nearby biome conditions](condition-editor.png).
+
+Choose a **Condition type** and select **Add condition**. Repeat as needed. Each row must pass independently. For example, add two **Nearby biomes** rows. Require **Any of** `plains` in a 32-block circle at Y=64, then **None of** `ocean` in a 128-block square at Y=80. Use lowercase names separated by commas. For `forest, taiga`, **All of** requires both and allows other biomes. **Only** allows either or both and excludes every other biome.
+
+**Target biome** checks one block. Nearby and diversity scans use a radius of 1–128 blocks, including the boundary, centered on the floored Overworld target. Choose Y from −64 through 319. Step 1 checks every block. Steps 4 and 16 sample a grid anchored at the center and can miss biomes, including exclusions. The inspection map always displays Y=64. Hut modes can also check the AFK center biome at Y=64.
+
+**Clear conditions** removes all rows. **Restore last run** brings back the accepted recipe, range and limits without restarting the job or changing the results. **Share link** copies the current draft. Inspection, favorites, CSV and **Continue** use the accepted run. Encoded condition lists must fit within 4,096 bytes. Older links and saved searches open with their original exact settings.
 
 ### General searches
 

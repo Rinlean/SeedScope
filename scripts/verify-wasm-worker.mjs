@@ -127,6 +127,16 @@ const harnessHtml = `<!doctype html>
         },
       });
 
+      const composed = {
+        mode: "general", version: "1.21.4", targetKind: "estimated_spawn",
+        startSeed: "-9007199254754573", count: "8",
+        conditions_v1: JSON.stringify([
+          { kind: "nearby", radius: 32, rule: "none", biomes: ["mushroom_fields"] },
+          { kind: "nearby", radius: 128, y: 80, step: 4, shape: "square", rule: "none", biomes: ["badlands"] },
+        ]),
+      };
+      out.composed = await runWorkerScan(worker1, { jobId: "composed", params: composed, chunkSize: 2 });
+      out.replay = await runWorkerScan(worker1, { jobId: "replay", params: composed, chunkSize: 8 });
       // Exact negative 64-bit seed
       out.negativeSeed = await runWorkerScan(worker1, {
         jobId: "neg-64",
@@ -548,6 +558,7 @@ const harnessHtml = `<!doctype html>
 
 const routes = new Map([
   ["/", { body: Buffer.from(harnessHtml, "utf8"), mime: "text/html; charset=utf-8" }],
+  ["/coordinate-plot.mjs", { file: resolve("web/coordinate-plot.mjs"), mime: "text/javascript; charset=utf-8" }],
   ["/wasm-abi.mjs", { file: resolve("web/wasm-abi.mjs"), mime: "text/javascript; charset=utf-8" }],
   ["/search-worker.mjs", { file: resolve("web/search-worker.mjs"), mime: "text/javascript; charset=utf-8" }],
   ["/mc_seed_finder.wasm", { file: wasmPath, mime: "application/wasm" }],
@@ -697,6 +708,10 @@ try {
   // Verify incremental progress and confirmed matches on 0..10000
   assert.equal(suite.general.terminal.type, "done");
   assert.deepEqual(suite.general.matches, [{ seed: "257", targetX: 4000, targetZ: 3920 }]);
+  assert.equal(suite.composed.terminal.type, "done");
+  assert.equal(suite.composed.progressEvents.length, 4);
+  assert.ok(suite.composed.matches.length > 0);
+  assert.deepEqual(suite.composed.matches, suite.replay.matches);
   const origin = suite.chunkedOrigin;
   assert.equal(origin.terminal.type, "done");
   assert.equal(origin.terminal.scanned, "10000");

@@ -2,10 +2,16 @@
 
 pub mod biome;
 pub mod conditions;
+#[cfg(feature = "native")]
+mod transport;
+#[cfg(feature = "native")]
+pub use transport::parse_conditions_v1;
 mod general;
-pub use general::{find_general, GeneralMatch, GeneralRecipe};
+pub use general::{find_general, find_general_with_conditions, GeneralMatch, GeneralRecipe};
 pub mod jobs;
 pub mod placement;
+mod recipe;
+pub use recipe::{validate_conditions, Condition};
 pub mod rng;
 pub mod search;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -32,24 +38,6 @@ pub struct SearchFilters {
 }
 
 impl SearchFilters {
-    /// Evaluate all area conditions after applying the seed and resolving the target.
-    fn matches(self, oracle: &mut BiomeOracle, seed: i64, target: (f64, f64)) -> bool {
-        self.village_count
-            .is_none_or(|filter| oracle.matches_village_count(seed, target, filter))
-            && self
-                .structure_count
-                .is_none_or(|filter| oracle.matches_structure_count(seed, target, filter))
-            && self
-                .structure_cluster
-                .is_none_or(|filter| oracle.matches_structure_cluster(seed, target, filter))
-            && self
-                .nearby_biome
-                .is_none_or(|filter| oracle.matches_nearby_biome(target, filter))
-            && self
-                .biome_diversity
-                .is_none_or(|filter| oracle.matches_biome_diversity(target, filter))
-    }
-
     pub fn supports_target(self, target: (f64, f64)) -> bool {
         self.nearby_biome
             .is_none_or(|filter| filter.supports_target(target))
@@ -340,7 +328,24 @@ pub fn find_confirmed_double_with_filters(
     filters: SearchFilters,
     threads: Option<usize>,
 ) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
-    let count = if filters.supports_target(recipe.target) {
+    find_confirmed_double_with_conditions(
+        start_seed,
+        count,
+        recipe,
+        version,
+        &filters.conditions(target_biome),
+        threads,
+    )
+}
+pub fn find_confirmed_double_with_conditions(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    rows: &[crate::Condition],
+    threads: Option<usize>,
+) -> (Pass1Result<DoubleHutMatch>, Vec<DoubleHutMatch>) {
+    let count = if validate_conditions(rows, Some(recipe.target), false, version).is_ok() {
         count
     } else {
         0
@@ -359,32 +364,15 @@ pub fn find_confirmed_double_with_filters(
         .matches
         .iter()
         .filter_map(|first| {
-            if let Some(village_filter) = filters.village_count {
-                if !village_filter.has_enough_candidates(first.seed, recipe.target) {
-                    return None;
-                }
-            }
-            if let Some(structure_filter) = filters.structure_count {
-                if !structure_filter.has_enough_candidates(first.seed, recipe.target) {
-                    return None;
-                }
-            }
-            if let Some(cluster_filter) = filters.structure_cluster {
-                if !cluster_filter.has_candidate_cluster(first.seed, recipe.target) {
-                    return None;
-                }
-            }
-            oracle.apply_seed(first.seed);
-            if !oracle.matches_biome_filter(recipe.target, target_biome) {
+            if !recipe::candidates(rows, first.seed, recipe.target) {
                 return None;
             }
+            oracle.apply_seed(first.seed);
             let hit = condition.find_at(first.seed, recipe.target, |m| {
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
             })?;
-            filters
-                .matches(&mut oracle, first.seed, recipe.target)
-                .then_some(hit)
+            recipe::matches(rows, &mut oracle, first.seed, recipe.target).then_some(hit)
         })
         .collect();
     (pass1, confirmed)
@@ -469,7 +457,24 @@ pub fn find_confirmed_quad_with_filters(
     filters: SearchFilters,
     threads: Option<usize>,
 ) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
-    let count = if filters.supports_target(recipe.target) {
+    find_confirmed_quad_with_conditions(
+        start_seed,
+        count,
+        recipe,
+        version,
+        &filters.conditions(target_biome),
+        threads,
+    )
+}
+pub fn find_confirmed_quad_with_conditions(
+    start_seed: i64,
+    count: i64,
+    recipe: HutSearchRecipe,
+    version: JavaVersion,
+    rows: &[crate::Condition],
+    threads: Option<usize>,
+) -> (Pass1Result<QuadHutMatch>, Vec<QuadHutMatch>) {
+    let count = if validate_conditions(rows, Some(recipe.target), false, version).is_ok() {
         count
     } else {
         0
@@ -488,32 +493,15 @@ pub fn find_confirmed_quad_with_filters(
         .matches
         .iter()
         .filter_map(|first| {
-            if let Some(village_filter) = filters.village_count {
-                if !village_filter.has_enough_candidates(first.seed, recipe.target) {
-                    return None;
-                }
-            }
-            if let Some(structure_filter) = filters.structure_count {
-                if !structure_filter.has_enough_candidates(first.seed, recipe.target) {
-                    return None;
-                }
-            }
-            if let Some(cluster_filter) = filters.structure_cluster {
-                if !cluster_filter.has_candidate_cluster(first.seed, recipe.target) {
-                    return None;
-                }
-            }
-            oracle.apply_seed(first.seed);
-            if !oracle.matches_biome_filter(recipe.target, target_biome) {
+            if !recipe::candidates(rows, first.seed, recipe.target) {
                 return None;
             }
+            oracle.apply_seed(first.seed);
             let hit = condition.find_at(first.seed, recipe.target, |m| {
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
             })?;
-            filters
-                .matches(&mut oracle, first.seed, recipe.target)
-                .then_some(hit)
+            recipe::matches(rows, &mut oracle, first.seed, recipe.target).then_some(hit)
         })
         .collect();
     (pass1, confirmed)

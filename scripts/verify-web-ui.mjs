@@ -131,21 +131,24 @@ window.__fillForm = (cfg) => {
   set("threads", cfg.threads ?? 4);
   set("spawn-radius", cfg.spawnRadius ?? 512);
   set("hut-radius", cfg.hutRadius ?? 128);
-  set("target-biome", cfg.targetBiome ?? "");
   set("center-biome", cfg.centerBiome ?? "");
-  set("nearby-biome", cfg.nearbyBiome ?? "");
-  set("nearby-biome-radius", cfg.nearbyRadius ?? "");
-  set("min-villages", cfg.minVillages ?? "");
-  set("village-radius", cfg.villageRadius ?? "");
-  set("structure-type", cfg.structure ?? "");
-  set("min-structures", cfg.minStructures ?? "");
-  set("structure-radius", cfg.structureRadius ?? "");
-  set("cluster-structure", cfg.clusterStructure ?? "");
-  set("cluster-count", cfg.clusterCount ?? "");
-  set("cluster-radius", cfg.clusterRadius ?? "");
-  set("cluster-search-radius", cfg.clusterSearchRadius ?? "");
-  set("min-biomes", cfg.minBiomes ?? "");
-  set("biome-diversity-radius", cfg.biomeDiversityRadius ?? "");
+  $("clear-conditions").click();
+  const add = (kind, fields) => {
+    set("row-kind", kind);
+    $("add-row").click();
+    const row = $("condition-rows").lastElementChild;
+    for (const [key, value] of Object.entries(fields)) {
+      if (key !== "kind") set(row.querySelector('[data-key="' + key + '"]').id, value);
+    }
+  };
+  if (cfg.targetBiome) add("target", { biomes: cfg.targetBiome });
+  if (cfg.nearbyBiome) add("nearby", { biomes: cfg.nearbyBiome, radius: cfg.nearbyRadius });
+  if (cfg.minVillages) add("count", { minimum: cfg.minVillages, radius: cfg.villageRadius });
+  if (cfg.structure) add("count", { structure: cfg.structure, minimum: cfg.minStructures, radius: cfg.structureRadius });
+  if (cfg.clusterStructure) add("cluster", { structure: cfg.clusterStructure, minimum: cfg.clusterCount,
+    cluster_radius: cfg.clusterRadius, radius: cfg.clusterSearchRadius });
+  if (cfg.minBiomes) add("diversity", { minimum: cfg.minBiomes, radius: cfg.biomeDiversityRadius });
+  for (const row of cfg.conditions ?? []) add(row.kind, row);
   set("max-results", cfg.maxResults ?? "");
   set("max-time", cfg.maxTime ?? "");
   set("start-seed", cfg.startSeed);
@@ -289,6 +292,15 @@ window.__drivePauseContinue = async (cfg, pauseCount = 2, pauseWaitMs = 150) => 
       break;
     }
     // Edit form while paused: Continue must still keep the original job settings.
+    $("clear-conditions").click();
+    if (cfg.mode === "general") {
+      $("start-search").click();
+      if (!$("engine-notice").textContent.includes("at least one")) throw new Error("Accepted invalid draft");
+    }
+    $("restore-run").click();
+    if ($("draft-status").textContent || parseNum($("scanned-label").textContent) !== pausedScanned ||
+        $("results-body").rows.length !== pausedRows || window.__isRunning()) throw new Error("Restore changed paused job");
+    $("clear-conditions").click();
     $("start-seed").value = "999999";
     $("toggle-search").click();
     pauses.push({
@@ -380,12 +392,12 @@ window.__testAbandonedInitIsolation = async () => {
     const job1 = {
       id: "abandoned3",
       scanned: 0,
-      config: { mode: "double", version: "1.21.4", startSeed: "0", count: 10, spawnRadius: 512, hutRadius: 128, threads: 3, targetKind: "origin", target: null, targetBiome: "", centerBiome: "", nearbyBiome: "", nearbyRadius: 0 },
+      config: { mode: "double", version: "1.21.4", startSeed: "0", count: 10, spawnRadius: 512, hutRadius: 128, threads: 3, targetKind: "origin", target: null, centerBiome: "", conditions: [] },
     };
     const job2 = {
       id: "replacement1",
       scanned: 0,
-      config: { mode: "double", version: "1.21.4", startSeed: "2120", count: 1, spawnRadius: 512, hutRadius: 128, threads: 1, targetKind: "origin", target: null, targetBiome: "", centerBiome: "", nearbyBiome: "", nearbyRadius: 0 },
+      config: { mode: "double", version: "1.21.4", startSeed: "2120", count: 1, spawnRadius: 512, hutRadius: 128, threads: 1, targetKind: "origin", target: null, centerBiome: "", conditions: [] },
     };
     const cancel1 = new AbortController();
     const start1 = runner.start(job1, { cancelSignal: cancel1.signal });
@@ -454,9 +466,9 @@ const scenarios = [
       assert.equal(out.mode, "Quad hut");
       assert.equal(out.inspections[0].targetHidden, false);
       assert.match(out.inspections[0].target, /^Evaluated target: Estimated spawn\./);
-      assert.match(out.inspections[0].recipe, /Quad witch huts .* Target biome forest .* Center biome swamp at Y=64 · forest within 1 /);
+      assert.match(out.inspections[0].recipe, /Quad witch huts .*Center biome swamp at Y=64 .*Target biome any forest .*any forest within 1 /);
       assert.equal(out.csv.filename, "quad-hut-results.csv");
-      assert.match(out.csv.text.split("\n")[1], /^54382,.*,"[^"]+(;[^"]+){3}"$/);
+      assert.match(out.csv.text.split("\n")[1], /^54382,.*,"[^"]+(;[^"]+){3}","Java .*any forest within 1 .*"$/);
     },
   },
   ...[84, 85].map((radius) => ({
@@ -515,7 +527,7 @@ const scenarios = [
     cfg: { target: "origin", mode: "double", version: "1.21.1", startSeed: "0", count: "100", targetBiome: "pale_garden" },
     expect(out) {
       assert.equal(out.rows.length, 0);
-      assert.match(out.notice, /^Invalid search job parameters/);
+      assert.match(out.notice, /^Row 1:/);
     },
   },
   ...[479, 480].map((radius) => ({
@@ -702,7 +714,10 @@ try {
     const paths = responses.map(({ response }) => new URL(response.url).pathname);
     const usedApi = paths.some((path) => path.startsWith("/api/jobs/"));
     const wasmResponse = responses.find(({ response }) => new URL(response.url).pathname.endsWith(".wasm"));
-    if (targetName === "wasm") {
+    if (label === "rejected-recipe") {
+      assert.equal(usedApi, false);
+      assert.equal(wasmResponse, undefined);
+    } else if (targetName === "wasm") {
       assert.equal(usedApi, false, `wasm/${label}: must not call /api/*`);
       assert.equal(wasmResponse?.response.status, 200, `wasm/${label}: .wasm not fetched`);
       assert.match(new Headers(wasmResponse.response.headers).get("content-type") ?? "", /^application\/wasm/);
@@ -722,6 +737,97 @@ try {
     return normalize(out);
   }
 
+  for (const width of [1280, 375]) {
+    await command("Emulation.setDeviceMetricsOverride", { width, height: 800, mobile: width < 500, deviceScaleFactor: 1 });
+    await openTarget("wasm");
+    await evalExpr("preset", `(() => {
+      const $ = id => document.getElementById(id);
+      $("preset").value = "villages";
+      $("preset").dispatchEvent(new Event("change"));
+      if ($("mode").value !== "general" || $("target-spawn").getAttribute("aria-pressed") !== "true" ||
+          document.querySelector('[data-key="minimum"]').value !== "3" || !$("restore-run").disabled) throw Error("Preset");
+      $("add-row").focus();
+    })()`);
+    for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", {type, key:" ", code:"Space", windowsVirtualKeyCode:32});
+    assert.deepEqual(await evalExpr("keyboard-row", `(() => {
+      const $ = id => document.getElementById(id);
+      const rows = $("condition-rows");
+      const focused = document.activeElement.dataset.key;
+      const step = rows.querySelector('[data-key="step"]');
+      step.value = "4";
+      step.dispatchEvent(new Event("input", { bubbles:true }));
+      const error = rows.lastElementChild.querySelector(".row-error").textContent;
+      const warning = rows.lastElementChild.querySelector(".sample-warning").textContent;
+      rows.firstElementChild.querySelector("button").click();
+      const kept = rows.firstElementChild.querySelector('[data-key="step"]').value;
+      const custom = $("preset").value;
+      $("preset").value = "villages";
+      $("preset").dispatchEvent(new Event("change"));
+      return [focused, custom, error.startsWith("Row 2:"), warning.includes("miss"), kept, rows.children.length,
+        rows.querySelector('[data-key="minimum"]').value, rows.scrollWidth <= rows.clientWidth + 1];
+    })()`), ["biomes", "custom", true, true, "4", 1, "3", true]);
+  }
+  await command("Emulation.clearDeviceMetricsOverride");
+  for (const targetName of ["wasm", "native"]) {
+    await openTarget(targetName);
+    const repeated = await evalExpr("share repeated", `(async () => {
+      window.__fillForm({ target: "custom", x: "500", z: "490", dimension: "nether", mode: "general",
+        startSeed: "257", count: 1, conditions: [
+          {kind:"nearby", biomes:"plains", radius:85},
+          {kind:"nearby", biomes:"ocean", rule:"none", radius:4, shape:"square", y:80, step:4},
+        ] });
+      document.getElementById("share-recipe").click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return window.__copied.at(-1);
+    })()`);
+    assert.equal(JSON.parse(new URL(repeated).searchParams.get("conditions_v1")).length, 2);
+    await navigateUrl(repeated);
+    const accepted = await evalExpr("run repeated", `(async () => {
+      const $ = id => document.getElementById(id);
+      $("start-search").click();
+      await window.__waitSettled();
+      $("clear-conditions").click();
+      const out = await window.__snapshot([0]);
+      $("favorite-selected").click();
+      $("restore-run").click();
+      return [out.rows[0][0], out.inspections[0].recipe, out.csv.text, $("condition-rows").children.length, $("draft-status").textContent];
+    })()`);
+    assert.equal(accepted[0], "257");
+    for (const value of accepted.slice(1,3)) assert.match(value, /any plains within 85 .*none ocean within 4 .*Y=80 .*square, step 4, sampled/);
+    assert.deepEqual(accepted.slice(3), [2, ""]);
+    await openTarget(targetName, {clearStorage:false});
+    assert.match(await evalExpr("saved repeated", `(() => {
+      document.querySelector(".inspect-favorite").click();
+      return document.getElementById("inspection-recipe").textContent;
+    })()`), /any plains .*none ocean/);
+    await openTarget(targetName);
+    assert.match(await evalExpr("invalid AFK share", `(() => {
+      const $ = id => document.getElementById(id);
+      $("mode").value = "double";
+      $("version").value = "1.21.1";
+      $("center-biome").value = "pale_garden";
+      $("share-recipe").click();
+      return $("engine-notice").textContent;
+    })()`), /supported AFK biome/);
+    for (const query of ["target_x=4", "target_x=4&target_z=5&target_dimension=end", "target=estimated_spawn&target_x=4&target_z=5"]) {
+      const invalid = new URL(targets[targetName]);
+      for (const [key,value] of new URLSearchParams(query)) invalid.searchParams.set(key,value);
+      await navigateUrl(invalid.href);
+      assert.ok(await evalExpr("invalid target", '!!document.getElementById("recipe-error").textContent'));
+    }
+    const legacy = new URL(targets[targetName]);
+    legacy.searchParams.set("nearby_biome", "plains");
+    legacy.searchParams.set("nearby_biome_radius", "85");
+    await navigateUrl(legacy.href);
+    assert.equal(await evalExpr("legacy", `document.querySelector('[data-key="step"]').value`), "1");
+    for (const [key, value] of [["conditions_v2","[]"],["conditions_v1","{"],["conditions_v1","[]"]]) {
+      const bad = new URL(key === "conditions_v1" && value === "[]" ? legacy.href : targets[targetName]);
+      bad.searchParams.set(key, value);
+      await navigateUrl(bad.href);
+      assert.ok(await evalExpr("malformed", `!!document.getElementById("recipe-error").textContent &&
+        document.getElementById("results-body").rows.length === 0`));
+    }
+  }
   const seen = new Map();
   for (const scenario of scenarios) {
     const outputs = {};
@@ -757,7 +863,7 @@ try {
   for (const row of restoredGeneral) assert.deepEqual(row, [generalCfg.startSeed, "-168", "152"]);
   await navigateUrl(generalLink);
   assert.equal(await evalExpr("general-hydrate", `document.getElementById("hut-fields").hidden &&
-    document.getElementById("village-radius").value === "64"`), true);
+    document.querySelector('[data-key="radius"]').value === "64"`), true);
 
   const denseCfg = { mode: "general", target: "origin", threads: 1, startSeed: "0", count: "500",
     minVillages: "1", villageRadius: "1024" };
@@ -954,21 +1060,11 @@ try {
     x: document.getElementById("target-x").value,
     z: document.getElementById("target-z").value,
     spawnRadius: document.getElementById("spawn-radius").value,
-    targetBiome: document.getElementById("target-biome").value,
     centerBiome: document.getElementById("center-biome").value,
-    nearbyBiome: document.getElementById("nearby-biome").value,
-    nearbyRadius: document.getElementById("nearby-biome-radius").value,
-    minVillages: document.getElementById("min-villages").value,
-    villageRadius: document.getElementById("village-radius").value,
-    structure: document.getElementById("structure-type").value,
-    minStructures: document.getElementById("min-structures").value,
-    structureRadius: document.getElementById("structure-radius").value,
-    clusterStructure: document.getElementById("cluster-structure").value,
-    clusterCount: document.getElementById("cluster-count").value,
-    clusterRadius: document.getElementById("cluster-radius").value,
-    clusterSearchRadius: document.getElementById("cluster-search-radius").value,
-    minBiomes: document.getElementById("min-biomes").value,
-    biomeDiversityRadius: document.getElementById("biome-diversity-radius").value,
+    rows: [...document.querySelectorAll("#condition-rows fieldset")].map(row => ({
+      kind: row.dataset.kind,
+      ...Object.fromEntries([...row.querySelectorAll("[data-key]")].map(el => [el.dataset.key, el.value]))
+    })),
     maxResults: document.getElementById("max-results").value,
     maxTime: document.getElementById("max-time").value,
     startSeed: document.getElementById("start-seed").value,
@@ -985,26 +1081,20 @@ try {
     x: "500",
     z: "490",
     spawnRadius: "16",
-    targetBiome: "swamp",
     centerBiome: "swamp",
-    nearbyBiome: "plains",
-    nearbyRadius: "85",
-    minVillages: "1",
-    villageRadius: "904",
-    structure: "pillager_outpost",
-    minStructures: "1",
-    structureRadius: "389",
-    clusterStructure: "village",
-    clusterCount: "2",
-    clusterRadius: "273",
-    clusterSearchRadius: "1601",
-    minBiomes: "2",
-    biomeDiversityRadius: "85",
+    rows: [
+      {kind:"target",biomes:"swamp",rule:"any",y:"64"},
+      {kind:"nearby",biomes:"plains",rule:"any",y:"64",step:"1",radius:"85",shape:"circle"},
+      {kind:"count",structure:"village",minimum:"1",radius:"904"},
+      {kind:"count",structure:"pillager_outpost",minimum:"1",radius:"389"},
+      {kind:"cluster",structure:"village",minimum:"2",cluster_radius:"273",radius:"1601"},
+      {kind:"diversity",minimum:"2",y:"64",step:"1",radius:"85",shape:"circle"},
+    ],
     maxResults: "5",
     maxTime: "30",
     startSeed: "-9007199254754573",
     count: "25",
-    conditionCount: "8 required conditions",
+    conditionCount: "6 conditions",
     activeRows: 0,
     savedSessionsCount: "1",
   });

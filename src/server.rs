@@ -42,31 +42,40 @@ pub fn run(port: u16) -> std::io::Result<()> {
     Ok(())
 }
 
-fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let mut buffer = [0_u8; 8192];
-    let mut size = 0;
-    loop {
-        let read = stream.read(&mut buffer[size..])?;
-        if read == 0 {
-            return Ok(());
+fn read_headers(mut input: impl Read, buffer: &mut [u8]) -> std::io::Result<Option<usize>> {
+    let mut n: usize = 0;
+    while n < buffer.len() {
+        let start = n.saturating_sub(3);
+        match input.read(&mut buffer[n..]) {
+            Ok(0) => break,
+            Ok(read) => n += read,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                break
+            }
+            Err(e) => return Err(e),
         }
-        size += read;
-        if buffer[..size]
-            .windows(4)
-            .any(|window| window == b"\r\n\r\n")
-        {
-            break;
-        }
-        if size == buffer.len() {
-            return respond(
-                &mut stream,
-                400,
-                "application/json",
-                r#"{"error":"Request headers are too large"}"#,
-            );
+        if buffer[start..n].windows(4).any(|w| w == b"\r\n\r\n") {
+            return Ok(Some(n));
         }
     }
+    Ok(None)
+}
+fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut buffer = [0u8; 16384];
+    let Some(size) = read_headers(&mut stream, &mut buffer)? else {
+        return respond(
+            &mut stream,
+            400,
+            "application/json",
+            r#"{"error":"Incomplete or oversized headers"}"#,
+        );
+    };
     let request = String::from_utf8_lossy(&buffer[..size]);
     let mut lines = request.lines();
     let mut request_line = lines.next().unwrap_or_default().split_whitespace();
@@ -133,6 +142,7 @@ fn bundled_asset(path: &str) -> Option<(&'static str, &'static str)> {
             include_str!("../web/index.html"),
         ),
         "/app/styles.css" => ("text/css; charset=utf-8", include_str!("../web/styles.css")),
+        "/app/wasm-abi.mjs" => (JAVASCRIPT, include_str!("../web/wasm-abi.mjs")),
         "/app/app.js" => (JAVASCRIPT, include_str!("../web/app.js")),
         "/app/coordinate-plot.mjs" => (JAVASCRIPT, include_str!("../web/coordinate-plot.mjs")),
         "/app/search-runner.mjs" => (JAVASCRIPT, include_str!("../web/search-runner.mjs")),
@@ -173,7 +183,11 @@ impl LoopbackJobs {
     }
 
     fn start(&mut self, query: &str) -> (u16, String) {
-        let (Some(id), Some(params)) = (parse_job_id(query), parse_search(query)) else {
+        let params = match parse_search(query) {
+            Ok(p) => p,
+            Err(e) => return invalid_conditions(e),
+        };
+        let Some(id) = parse_job_id(query) else {
             return invalid_job_request();
         };
         if let Some(job) = self.active.as_ref().filter(|job| job.id == id) {
@@ -191,12 +205,16 @@ impl LoopbackJobs {
             JobRecipe::Fixed { .. } => self.batch_size,
             JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
         };
-        let batch_size =
-            if params.filters.nearby_biome.is_some() || params.filters.biome_diversity.is_some() {
-                batch_size.min(NEARBY_BIOME_BATCH_SIZE)
-            } else {
-                batch_size
-            };
+        let batch_size = if params.rows.iter().any(|row| {
+            matches!(
+                row,
+                crate::Condition::Nearby { .. } | crate::Condition::Diversity { .. }
+            )
+        }) {
+            batch_size.min(NEARBY_BIOME_BATCH_SIZE)
+        } else {
+            batch_size
+        };
         let Ok(search) = params.job(batch_size) else {
             return invalid_job_request();
         };
@@ -421,8 +439,9 @@ fn parse_signed_i32_value(value: &str) -> Option<i32> {
 
 fn execute_search_query(query: &str) -> (u16, String) {
     let invalid = || (400, r#"{"error":"Invalid search parameters"}"#.into());
-    let Some(params) = parse_search(query) else {
-        return invalid();
+    let params = match parse_search(query) {
+        Ok(p) => p,
+        Err(e) => return invalid_conditions(e),
     };
     // General recipes can match every seed. Bound intermediate result vectors.
     let batch_size = if params.mode == JobMode::General {
@@ -457,7 +476,7 @@ struct SearchParameters {
     start_seed: i64,
     count: i64,
     recipe: JobRecipe,
-    filters: SearchFilters,
+    rows: Vec<crate::Condition>,
     projected_target: Option<(f64, f64)>,
     threads: usize,
     mode: JobMode,
@@ -466,19 +485,65 @@ struct SearchParameters {
 
 impl SearchParameters {
     fn job(&self, batch_size: i64) -> Result<SearchJob, crate::jobs::JobError> {
-        SearchJob::new_with_filters(
+        SearchJob::new_with_conditions(
             self.start_seed,
             self.count,
             batch_size,
             self.recipe,
-            self.filters,
+            self.rows.clone(),
             self.mode,
             self.version,
         )
     }
 }
 
-fn parse_search(query: &str) -> Option<SearchParameters> {
+fn invalid_conditions(error: String) -> (u16, String) {
+    (400, serde_json::json!({"error":error}).to_string())
+}
+
+fn decode_value(value: &str) -> Option<String> {
+    let mut bytes = value.bytes();
+    let mut decoded = Vec::new();
+    while let Some(b) = bytes.next() {
+        decoded.push(match b {
+            b'%' => {
+                let hi = (bytes.next()? as char).to_digit(16)?;
+                let lo = (bytes.next()? as char).to_digit(16)?;
+                (hi * 16 + lo) as u8
+            }
+            b'+' => b' ',
+            _ => b,
+        });
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn parse_search(query: &str) -> Result<SearchParameters, String> {
+    let mut keys = std::collections::HashSet::new();
+    for pair in query.split('&') {
+        let key = pair.split_once('=').map_or(pair, |(k, _)| k);
+        if !keys.insert(key) || (key.starts_with("conditions_") && key != "conditions_v1") {
+            return Err("Duplicate query key or unsupported conditions version".into());
+        }
+    }
+    let mut params = parse_parameters(query).ok_or("Invalid search parameters")?;
+    if let Some(value) = query_value(query, "conditions_v1") {
+        if !params.rows.is_empty() {
+            return Err("Cannot mix conditions_v1 with legacy filters".into());
+        }
+        let json = decode_value(value).ok_or("Invalid conditions_v1 encoding")?;
+        params.rows = crate::parse_conditions_v1(&json, params.version)?;
+    }
+    crate::validate_conditions(
+        &params.rows,
+        params.recipe.target(),
+        params.mode == JobMode::General,
+        params.version,
+    )?;
+    Ok(params)
+}
+
+fn parse_parameters(query: &str) -> Option<SearchParameters> {
     if query.split('&').any(|pair| {
         pair.split_once('=')
             .map_or(pair, |(key, _)| key)
@@ -497,7 +562,7 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         Some("quad") | None => JobMode::Quad,
         _ => return None,
     };
-    let (recipe, projected_target) = parse_recipe(query, version, mode)?;
+    let (mut recipe, projected_target) = parse_recipe(query, version, mode)?;
     let nearby_biome = match (
         single_query_value(query, "nearby_biome")?,
         single_query_value(query, "nearby_biome_radius")?,
@@ -575,16 +640,12 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         structure_cluster,
         biome_diversity,
     };
-    match recipe {
-        JobRecipe::Fixed { recipe, .. } if !filters.supports_target(recipe.target) => return None,
-        JobRecipe::General(recipe) if !recipe.is_supported(filters) => return None,
-        _ => {}
-    }
+    let rows = filters.conditions(recipe.take_target_biome());
     (threads > 0).then_some(SearchParameters {
         start_seed,
         count,
         recipe,
-        filters,
+        rows,
         projected_target,
         threads,
         mode,
@@ -823,6 +884,48 @@ mod tests {
     const JOB: &str = "0123456789abcdef0123456789abcdef";
 
     #[test]
+    fn fragmented_and_incomplete_headers() {
+        use std::io::Read;
+        let mut buf = [0; 16384];
+        let first = "a".repeat(9000) + "\r\n\r";
+        assert_eq!(
+            super::read_headers(first.as_bytes().chain(&b"\n"[..]), &mut buf).unwrap(),
+            Some(9004)
+        );
+        assert!(super::read_headers(first.as_bytes(), &mut buf)
+            .unwrap()
+            .is_none());
+        assert!(super::read_headers(&[1u8; 16385][..], &mut buf)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn composed_search_and_jobs_reject_partial_or_mixed_recipes() {
+        let row = r#"{"kind":"target","biomes":["plains"]}"#;
+        let mut jobs = LoopbackJobs::new(1);
+        for extra in [
+            format!("[{row}]&target_biome=plains"),
+            format!("[{row}]&conditions_v1=[]"),
+            format!("[{row}]&min_villages=1&village_radius=100"),
+            format!("[{row}]&hut_radius=128"),
+            "[]".into(),
+            "%GG".into(),
+            format!("[{row},{}]", row.replace("plains", "unknown")),
+        ] {
+            let query = format!("mode=general&count=1&conditions_v1={extra}");
+            for (status, body) in [
+                execute_search_query(&query),
+                jobs.start(&format!("job={JOB}&{query}")),
+            ] {
+                assert_eq!(status, 400, "{query}");
+                if extra.contains("unknown") {
+                    assert!(body.contains("row 2"));
+                }
+            }
+        }
+    }
+    #[test]
     fn general_rejects_empty_incomplete_and_hut_only_requests() {
         for extra in [
             "",
@@ -859,8 +962,7 @@ mod tests {
 
     #[test]
     fn general_jobs_retry_and_continue_dense_batches_in_order() {
-        let query =
-            "mode=general&count=5&target=estimated_spawn&min_villages=1&village_radius=1024";
+        let query = r#"mode=general&count=5&target=estimated_spawn&conditions_v1=%5B{"kind":"count","structure":"village","minimum":1,"radius":1024},{"kind":"count","structure":"village","minimum":1,"radius":2048}%5D"#;
         let mut jobs = LoopbackJobs::new(2);
         assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
         let mut rows = Vec::new();
