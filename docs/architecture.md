@@ -14,11 +14,33 @@ The Rust library in `src/lib.rs` connects the native search passes. The CLI and 
 
 ## Search pipeline
 
+### Ordered conditions
+
+A job owns one ordered list of conditions. Each batch borrows it. Every row must pass at the same resolved Overworld target. Hut geometry and the AFK biome stay separate because they depend on the selected huts.
+
+Legacy inputs map to rows in this order. The target biome becomes a singleton `any` at Y=64. The village alias becomes a village count, followed by any explicit structure count and cluster. Both counts survive even when both refer to villages. A nearby biome becomes a singleton `any` and diversity keeps its minimum. Both use exact circles at Y=64. Project Nether coordinates before flooring the biome center. Structure distances use the fractional target.
+
+Use `--conditions-v1` on the CLI or one `conditions_v1` query parameter on search and job start. Supply a JSON array with at most 4,096 bytes after `encodeURIComponent`. Keep global options separate. Duplicate fields, unknown row fields and mixing list and legacy conditions are errors.
+
+| Kind | Required fields besides `kind` | Optional fields |
+| --- | --- | --- |
+| `target` | `biomes` | `rule`, `y` |
+| `nearby` | `biomes`, `radius` | `rule`, `y`, `shape`, `step` |
+| `diversity` | `minimum`, `radius` | `y`, `shape`, `step` |
+| `count` | `structure`, `minimum`, `radius` | None |
+| `cluster` | `structure`, `minimum`, `radius`, `cluster_radius` | None |
+
+`biomes` is a nonempty array of names. The default `any` needs one selected biome, `all` needs every selected biome, `only` forbids unselected biomes and `none` forbids selected ones. Area grids use a circle or square of radius 1-128, Y from -64 through 319 and step 1, 4 or 16. Each axis starts at the center and extends in both directions by whole steps. Sparse grids can miss biomes.
+
+```sh
+cargo run --locked -- search 1 --mode general --start-seed 257 --target-x 500 --target-z 490 --target-dimension nether --conditions-v1 '[{"kind":"target","biomes":["swamp"]},{"kind":"nearby","biomes":["plains"],"radius":85}]'
+```
+
 ### General mode
 
 `src/general.rs` scans each signed seed once per batch. It applies the seed to a worker-local oracle, resolves fixed coordinates or estimates spawn, checks the target biome and tests shared area conditions. Hut placement cannot safely eliminate a seed here. Rayon collects ordered matches on native builds. Browser workers scan contiguous subranges and the runner merges them in order.
 
-At least one target biome, nearby biome, diversity, village count, structure count or cluster condition is required. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI 8 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
+At least one target biome, nearby biome, diversity, village count, structure count or cluster condition is required. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI 9 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
 
 ### Witch-hut modes
 
@@ -98,11 +120,31 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-The browser WASM binary interface is ABI v8, with a 112-byte search request header
-carrying the structure kind, count/radius, and structure-cluster values, a 28-byte biome-grid request
-(`wasm_biomes`), and a 32-byte structure-pin request (`wasm_structures`) for
-interactive result maps. `web/search-runner.mjs` passes these fields to the WASM
-adapter or serializes the same HTTP query parameters.
+### WASM ABI v9
+
+The worker verifies the module version before dispatch. Search requests use a
+116-byte little-endian header. Bytes 0–111 retain the v8 field layout with the
+version set to 9. The u32 at offset 112 gives the row section size in bytes.
+The section follows the UTF-8 target, AFK and nearby strings. A zero length
+selects flat filters. Otherwise the section starts with a u16 row count, then
+a u16 payload length and payload per row. Flat filters cannot accompany rows.
+An empty list has a two-byte section and is invalid for General.
+
+| Tag (u8) | Payload after tag |
+| --- | --- |
+| 0 target | Y (i16), selection |
+| 1 nearby | Y (i16), grid, selection |
+| 2 diversity | Y (i16), grid, minimum (u8) |
+| 3 count | structure (u8), minimum (u16), search radius (u16) |
+| 4 cluster | count fields followed by cluster radius (u16) |
+
+A grid stores radius, step and shape (circle 0, square 1) as three bytes.
+A selection stores a one-byte rule (any 0, all 1, only 2, none 3), one-byte
+count and that many one-byte Cubiomes IDs, checked against the Java profile.
+Structures use village 0, igloo 1 and pillager outpost 2. Each section must
+consume exactly the advertised bytes. The worker encodes a job once and updates
+only the signed start and count fields for each chunk. Map requests retain the
+28-byte biome and 32-byte structure layouts with the new version.
 
 ### Overworld structure clusters
 

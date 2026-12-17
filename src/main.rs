@@ -3,9 +3,10 @@ mod cli;
 use clap::Parser;
 use cli::{Cli, Command, Mode, SearchRecipe};
 use mc_seed_finder::{
-    find_confirmed_double_with_filters, find_confirmed_quad_with_filters, search,
+    find_confirmed_double_with_conditions, find_confirmed_quad_with_conditions, search,
     spawn::{
-        find_confirmed_double_near_spawn_with_filters, find_confirmed_quad_near_spawn_with_filters,
+        find_confirmed_double_near_spawn_with_conditions,
+        find_confirmed_quad_near_spawn_with_conditions,
     },
     DOUBLE_HUT_CONDITION, QUAD_HUT_CONDITION,
 };
@@ -62,10 +63,47 @@ fn main() {
             area,
         } => {
             let last_seed = validate_interval(start_seed, count);
-            let (recipe, filters) = area.recipe(java_version, mode).unwrap_or_else(|error| {
+            let conditions = area.conditions_v1.clone();
+            let (mut recipe, filters) = area.recipe(java_version, mode).unwrap_or_else(|error| {
                 eprintln!("error: {error}");
                 std::process::exit(2);
             });
+            let (target, legacy) = match &mut recipe {
+                SearchRecipe::General(r) => (r.target, r.target_biome.take()),
+                SearchRecipe::Fixed {
+                    recipe,
+                    target_biome,
+                    ..
+                } => (Some(recipe.target), *target_biome),
+                SearchRecipe::EstimatedSpawn(r) => (None, r.target_biome.take()),
+            };
+            let rows = conditions
+                .as_deref()
+                .map_or_else(
+                    || Ok(filters.conditions(legacy)),
+                    |json| {
+                        if filters != Default::default() || legacy.is_some() {
+                            return Err("cannot mix --conditions-v1 and legacy filters".to_string());
+                        }
+                        mc_seed_finder::parse_conditions_v1(json, java_version)
+                    },
+                )
+                .and_then(|rows| {
+                    mc_seed_finder::validate_conditions(
+                        &rows,
+                        target,
+                        mode == Mode::General,
+                        java_version,
+                    )?;
+                    Ok(rows)
+                })
+                .unwrap_or_else(|error| {
+                    eprintln!("error: {error}");
+                    std::process::exit(2)
+                });
+            if let Some(json) = conditions {
+                println!("Conditions: {json}");
+            }
             if let SearchRecipe::General(recipe) = recipe {
                 configure_threads(threads);
                 println!("Minecraft Java Edition {java_version} Overworld general search over seeds {start_seed}..={last_seed}");
@@ -77,12 +115,12 @@ fn main() {
                 let mut scanned = 0;
                 while scanned < count {
                     let batch = (count - scanned).min(10_000);
-                    let hits = mc_seed_finder::find_general(
+                    let hits = mc_seed_finder::find_general_with_conditions(
                         start_seed + scanned,
                         batch,
                         recipe,
                         java_version,
-                        filters,
+                        &rows,
                         None,
                     );
                     for hit in hits {
@@ -103,16 +141,12 @@ fn main() {
                 return;
             }
             let estimated_spawn = matches!(recipe, SearchRecipe::EstimatedSpawn(_));
-            let (center_biome, target_biome) = match &recipe {
+            let center_biome = match &recipe {
                 SearchRecipe::General(_) => unreachable!("handled above"),
-                SearchRecipe::Fixed {
-                    recipe,
-                    target_biome,
-                    ..
-                } => (recipe.center_biome, *target_biome),
-                SearchRecipe::EstimatedSpawn(recipe) => (recipe.center_biome, recipe.target_biome),
+                SearchRecipe::Fixed { recipe, .. } => recipe.center_biome,
+                SearchRecipe::EstimatedSpawn(recipe) => recipe.center_biome,
             };
-            let biome_requirements = match (center_biome.is_some(), target_biome.is_some()) {
+            let biome_requirements = match (center_biome.is_some(), legacy.is_some()) {
                 (true, true) => " and match the required Overworld target and AFK center biomes",
                 (true, false) => " and match the required AFK center biome",
                 (false, true) => " and match the required Overworld target biome",
@@ -183,13 +217,12 @@ fn main() {
                     unreachable!("validated hut search")
                 }
                 (Mode::Double, SearchRecipe::Fixed { recipe, .. }) => {
-                    let (pass1, confirmed) = find_confirmed_double_with_filters(
+                    let (pass1, confirmed) = find_confirmed_double_with_conditions(
                         start_seed,
                         count,
                         recipe,
                         java_version,
-                        target_biome,
-                        filters,
+                        &rows,
                         None,
                     );
                     print_summary(
@@ -203,13 +236,12 @@ fn main() {
                     }
                 }
                 (Mode::Quad, SearchRecipe::Fixed { recipe, .. }) => {
-                    let (pass1, confirmed) = find_confirmed_quad_with_filters(
+                    let (pass1, confirmed) = find_confirmed_quad_with_conditions(
                         start_seed,
                         count,
                         recipe,
                         java_version,
-                        target_biome,
-                        filters,
+                        &rows,
                         None,
                     );
                     print_summary(
@@ -223,12 +255,12 @@ fn main() {
                     }
                 }
                 (Mode::Double, SearchRecipe::EstimatedSpawn(recipe)) => {
-                    let (pass1, confirmed) = find_confirmed_double_near_spawn_with_filters(
+                    let (pass1, confirmed) = find_confirmed_double_near_spawn_with_conditions(
                         start_seed,
                         count,
                         recipe,
                         java_version,
-                        filters,
+                        &rows,
                         None,
                     );
                     print_summary(
@@ -249,12 +281,12 @@ fn main() {
                     }
                 }
                 (Mode::Quad, SearchRecipe::EstimatedSpawn(recipe)) => {
-                    let (pass1, confirmed) = find_confirmed_quad_near_spawn_with_filters(
+                    let (pass1, confirmed) = find_confirmed_quad_near_spawn_with_conditions(
                         start_seed,
                         count,
                         recipe,
                         java_version,
-                        filters,
+                        &rows,
                         None,
                     );
                     print_summary(

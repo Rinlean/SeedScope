@@ -6,29 +6,29 @@
 
 As of 17 December 2026, the [public app](https://seedscope-ahc.pages.dev/) searches Java 1.21.1 and 1.21.4 Overworld seeds in browser workers. The Rust CLI and loopback server provide the native reference. The static release was checked on desktop Chrome, mobile emulation and a Poco F5 running Fennec.
 
-The [audited deployment](seed-finder-parity.md) requires huts. Local builds now offer [General mode](usage.md#general-searches) for target biomes, nearby biomes, diversity, village counts, structure counts and clusters. Publish the rebuilt ABI 8 bundle together and recheck the public app before marking it live.
+The [audited deployment](seed-finder-parity.md) requires huts. Local builds now offer [General mode](usage.md#general-searches) for target biomes, nearby biomes, diversity, village counts, structure counts and clusters. Publish the rebuilt ABI 9 bundle together and recheck the public app before marking it live.
+
+### Composable conditions verified locally
+
+The CLI, loopback server and browser workers accept ordered [condition rows](architecture.md#ordered-conditions). The editor includes a villages-near-spawn preset and restores the last accepted settings. Local Chrome checks covered 22 parity scenarios, repeated rows through sharing and storage, and keyboard editing at desktop and mobile widths. The Rust tests compared all biome rules, shapes and spacings with scalar samples on both profiles. See [local verification](seed-finder-parity.md#local-verification).
+
+The production biome radius stays at 128 blocks. One full 2,048-block square took 8.2 seconds [natively](../spikes/nearby-biome/README.md) and 10.6 seconds [in WASM](../spikes/nearby-biome/wasm.md). Both measurements used step 1 and include all 16,785,409 samples.
 
 ## Next work in order
 
-### 1. Make conditions composable
-
-Allow repeated conditions with independent areas, editable presets and a clear way to restore the last run. Start with a villages-near-spawn preset. Add biome selection sets, all/any/only/none rules, scan height, circle and square areas and explicit sample spacing. Measure the cost of a 2,048-block radius before promising support. Preserve existing exact scans and the larger structure radius where supported.
-
-**Acceptance** — Combine two independently configured nearby conditions, round-trip the recipe through a shared link, and test every selection rule, shape boundary and supported sampling step against a reference grid. Editing a preset marks it custom.
-
-### 2. Measure connected biomes and islands
+### 1. Measure connected biomes and islands
 
 Revise the earlier connected-area draft before implementation. The [reference guide](https://www.chunkbase.com/apps/seed-finder) distinguishes the component containing the target from any component intersecting a nearby area. Measure selected biome sets in chunk-area units. Use the search boundary to select patches and continue measuring beyond it. Specify connectivity, conversion, sampling and an explicit outcome for incomplete measurements.
 
 **Acceptance** — Test a patch with only one in-range block, a mixed-biome component, diagonal contact and an incomplete island. Label a biome-based island estimate and document treatment of rivers, oceans and limits. Keep surface terrain claims separate.
 
-### 3. Expand feature and generation coverage
+### 2. Expand feature and generation coverage
 
 Add feature-specific biome constraints and more verified starts. Establish a version capability table with vanilla fixtures before enabling newer Java profiles. Add actual Nether generation, then joint Overworld and Nether conditions with distances in each dimension's blocks. Investigate Bedrock providers independently, tracking biome, feature, spawn and terrain support separately.
 
 **Acceptance** — For every enabled combination, publish positive and rejected fixtures. Exercise a cross-dimension recipe where only one dimension passes. Keep unsupported controls unavailable and explain why.
 
-### 4. Verify terrain measurements
+### 3. Verify terrain measurements
 
 Validate a surface-height provider per profile before adding point height, nearby median elevation or flatness. Publish the height convention, sampling grid and flatness formula.
 
@@ -46,7 +46,7 @@ These workflow improvements can ship alongside the engine milestones.
 
 - **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset. The native library, CLI, loopback API, and local web app now support custom X/Z and optional center biome sampling.
 - **Village count.** `VillageCountFilter` in `SearchFilters` requires `min_villages` (1–256) and `village_radius` (1–4096 whole Overworld blocks). It counts biome-confirmed villages whose chunk centers fall in the inclusive horizontal circle around the target, confirmed with Cubiomes `isViableStructurePos(Village, ...)`. Java 1.21.1 and 1.21.4 behavior is checked against vanilla fixtures; the loopback API accepts both values as query parameters.
-- **Overworld structure count & clusters.** `StructureCountFilter` generalizes the compatible village filter for `OverworldStructure` values `village`, `igloo`, and `pillager_outpost`, using `structure`, `min_structures` (1–256), and `structure_radius` (1–4096). `StructureClusterFilter` adds confirmed structure clusters (`cluster_structure`, `cluster_count` 2–32, `cluster_radius` 1–4096, and `cluster_search_radius` 1–4096) with a lower-48-bit geometry prefilter and enclosing cluster highlights on the inspection map. Local browser WASM uses ABI v8 with a 112-byte request header. `desert_pyramid` and `jungle_pyramid` remain excluded: vanilla's `SinglePieceStructure.findGenerationPoint` rejects starts whose lowest terrain is below sea level, while Cubiomes' `NP_DEPTH >= 0.48` terrain approximation can produce false positives (seed `28`, region `(1, -1)`, chunk `(49, -15)`). See the verified [Java 1.21.4](../tests/known_seeds/java-1.21.4.md#overworld-igloo-starts) and [Java 1.21.1](../tests/known_seeds/java-1.21.1.md#overworld-igloo-starts) fixtures.
+- **Overworld structure count & clusters.** `StructureCountFilter` generalizes the compatible village filter for `OverworldStructure` values `village`, `igloo`, and `pillager_outpost`, using `structure`, `min_structures` (1–256), and `structure_radius` (1–4096). `StructureClusterFilter` adds confirmed structure clusters (`cluster_structure`, `cluster_count` 2–32, `cluster_radius` 1–4096, and `cluster_search_radius` 1–4096) with a lower-48-bit geometry prefilter and enclosing cluster highlights on the inspection map. Local browser WASM uses ABI v9 with a 116-byte request header. `desert_pyramid` and `jungle_pyramid` remain excluded: vanilla's `SinglePieceStructure.findGenerationPoint` rejects starts whose lowest terrain is below sea level, while Cubiomes' `NP_DEPTH >= 0.48` terrain approximation can produce false positives (seed `28`, region `(1, -1)`, chunk `(49, -15)`). See the verified [Java 1.21.4](../tests/known_seeds/java-1.21.4.md#overworld-igloo-starts) and [Java 1.21.1](../tests/known_seeds/java-1.21.1.md#overworld-igloo-starts) fixtures.
 - **Biome diversity.** `BiomeDiversityFilter` requires `min_biomes` (2–32) and `biome_diversity_radius` (1–128 whole Overworld blocks). It counts distinct biomes at Y=64 inside the closed horizontal circle around the floored resolved target. The loopback API accepts both values as query parameters and batches up to 100 seeds for these searches.
 - **Job.** The loopback app processes bounded seed batches in Rust and shows progress and confirmed results as batches finish. Stop pauses at a completed batch boundary. Continue keeps the recipe and resumes at the next unchecked seed. Search starts a new job with the current settings.
 - **Result inspection.** The selected-result view plots the target, hut centers, and candidate AFK point at a shared block scale. It shows the evaluated edition, version, and recipe. Seed copy and CSV preserve exact signed digits.

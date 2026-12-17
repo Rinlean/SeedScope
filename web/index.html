@@ -28,7 +28,7 @@
       <form class="finder card" id="search-form" novalidate>
         <div class="finder-top">
           <label class="field"><span>Version</span><select id="version"><option value="1.21.4">Java 1.21.4</option><option value="1.21.1">Java 1.21.1</option></select></label>
-          <label class="field"><span>Preset <small>Unavailable</small></span><select id="preset" disabled><option value="custom">Presets unavailable</option></select></label>
+          <label class="field"><span>Preset</span><select id="preset"><option value="custom">Custom</option><option value="villages">Villages near estimated spawn</option></select></label>
           <label class="field thread-field"><span>Threads</span><select id="threads"><option value="1">1 thread</option><option value="2">2 threads</option><option value="4">4 threads</option><option value="8" selected>8 threads</option><option value="16">16 threads</option></select></label>
         </div>
         <div class="target-row" role="group" aria-labelledby="target-choice-label">
@@ -46,15 +46,7 @@
         </div>
         <div class="dimension-tabs"><button type="button" class="dimension active" aria-current="true">♧ <span>Overworld<small id="overworld-count">1 required condition</small></span></button><button type="button" class="dimension" disabled title="Nether condition searches are unavailable">♨ <span>The Nether<small>Unavailable</small></span></button></div>
         <div class="condition-section">
-          <div class="condition-heading"><strong>Target</strong><span>Conditions at the target</span></div>
-          <div id="target-conditions" class="condition-list">
-            <label class="field biome-condition"><span>Target biome <small>Optional</small></span><input id="target-biome" type="text" placeholder="ocean" autocapitalize="none" spellcheck="false" aria-describedby="target-biome-hint" /></label>
-            <p class="condition-hint" id="target-biome-hint">Use a lowercase biome name. The engine samples the evaluated Overworld target at Y=64, including projected Nether coordinates or each seed’s estimated spawn.</p>
-          </div>
-          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Island" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Island</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="target-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button></div>
-        </div>
-        <div class="condition-section">
-          <div class="condition-heading"><strong>Nearby</strong><span>Conditions around the target</span></div>
+          <div class="condition-heading"><strong>Search conditions</strong><span>All must match</span></div>
           <div id="nearby-conditions" class="condition-list">
             <label class="field"><span>Search mode</span><select id="mode" aria-label="Search mode"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option><option value="general">General (no huts required)</option></select></label>
             <div id="hut-fields">
@@ -62,36 +54,23 @@
               <label class="field biome-condition"><span>AFK center biome <small>Optional</small></span><input id="center-biome" type="text" placeholder="swamp" autocapitalize="none" spellcheck="false" aria-describedby="center-biome-hint" /></label>
               <p class="condition-hint" id="center-biome-hint">Use a lowercase biome name. The engine checks the AFK point at Y=64.</p>
             </div>
-            <div class="nearby-biome-fields">
-              <label class="field"><span>Nearby biome <small>Optional</small></span><input id="nearby-biome" type="text" placeholder="plains" autocapitalize="none" spellcheck="false" aria-describedby="nearby-biome-hint" /></label>
-              <label class="field"><span>Nearby radius (Overworld blocks)</span><input id="nearby-biome-radius" type="number" min="1" max="128" step="1" inputmode="numeric" aria-describedby="nearby-biome-hint" /></label>
+            <div id="condition-rows"></div>
+            <p id="condition-prompt" class="condition-hint" hidden>Add a condition to search in General mode.</p>
+            <div class="row-toolbar">
+              <label class="field"><span>Condition type</span><select id="row-kind">
+                <option value="nearby">Nearby biomes</option><option value="target">Target biome</option>
+                <option value="diversity">Biome diversity</option><option value="count">Structure count</option>
+                <option value="cluster">Structure cluster</option>
+              </select></label>
+              <button class="button" id="add-row" type="button">Add condition</button>
             </div>
-            <p class="condition-hint" id="nearby-biome-hint">Fill in both fields to find a biome within 1–128 blocks of the target at Y=64.</p>
-            <div class="nearby-biome-fields">
-              <label class="field"><span>Min villages <small>Optional</small></span><input id="min-villages" type="number" min="1" max="256" step="1" inputmode="numeric" placeholder="1" aria-describedby="village-count-hint" /></label>
-              <label class="field"><span>Village radius (Overworld blocks)</span><input id="village-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1024" aria-describedby="village-count-hint" /></label>
+            <div class="row-toolbar">
+              <button class="button small" id="clear-conditions" type="button">Clear conditions</button>
+              <button class="button small" id="restore-run" type="button" disabled>Restore last run</button>
+              <span class="condition-hint" id="draft-status" role="status"></span>
             </div>
-            <p class="condition-hint" id="village-count-hint">Fill in both fields to require 1–256 biome-confirmed Overworld villages within 1–4096 blocks of the target.</p>
-            <div class="nearby-biome-fields">
-              <label class="field"><span>Overworld structure <small>Optional</small></span><select id="structure-type" aria-describedby="structure-count-hint"><option value="">None</option><option value="village">Village</option><option value="igloo">Igloo</option><option value="pillager_outpost">Pillager Outpost</option></select></label>
-              <label class="field"><span>Min structures</span><input id="min-structures" type="number" min="1" max="256" step="1" inputmode="numeric" placeholder="1" aria-describedby="structure-count-hint" /></label>
-              <label class="field"><span>Structure radius (Overworld blocks)</span><input id="structure-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1500" aria-describedby="structure-count-hint" /></label>
-            </div>
-            <p class="condition-hint" id="structure-count-hint">Select a structure and fill in both numbers to require 1–256 verified Overworld structures within 1–4096 blocks of the target.</p>
-            <div class="nearby-biome-fields structure-cluster-fields">
-              <label class="field"><span>Structure cluster <small>Optional</small></span><select id="cluster-structure" aria-describedby="structure-cluster-hint"><option value="">None</option><option value="village">Village</option><option value="igloo">Igloo</option><option value="pillager_outpost">Pillager Outpost</option></select></label>
-              <label class="field"><span>Cluster count</span><input id="cluster-count" type="number" min="2" max="32" step="1" inputmode="numeric" placeholder="2" aria-describedby="structure-cluster-hint" /></label>
-              <label class="field"><span>Cluster radius</span><input id="cluster-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="320" aria-describedby="structure-cluster-hint" /></label>
-              <label class="field"><span>Search radius</span><input id="cluster-search-radius" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="1500" aria-describedby="structure-cluster-hint" /></label>
-            </div>
-            <p class="condition-hint" id="structure-cluster-hint">Select a structure and fill in all three numbers to require 2–32 confirmed starts within 1–4096 blocks of the target that fit inside a 1–4096 block cluster radius.</p>
-            <div class="nearby-biome-fields">
-              <label class="field"><span>Min distinct biomes <small>Optional</small></span><input id="min-biomes" type="number" min="2" max="32" step="1" inputmode="numeric" placeholder="3" aria-describedby="biome-diversity-hint" /></label>
-              <label class="field"><span>Diversity radius (Overworld blocks)</span><input id="biome-diversity-radius" type="number" min="1" max="128" step="1" inputmode="numeric" placeholder="64" aria-describedby="biome-diversity-hint" /></label>
-            </div>
-            <p class="condition-hint" id="biome-diversity-hint">Fill in both fields to require 2–32 distinct Overworld biomes within 1–128 blocks of the target at Y=64.</p>
+            <p class="row-error" id="recipe-error" role="alert"></p>
           </div>
-          <div class="condition-actions"><button type="button" class="add-condition" data-kind="Biome Variance" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Biome Variance</button><button type="button" class="add-condition" data-kind="Feature" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Feature</button><button type="button" class="add-condition" data-kind="Terrain Height" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Terrain Height</button><button type="button" class="add-condition" data-kind="Flatness" data-target="nearby-conditions" disabled title="Unavailable in the current engine">＋ Flatness</button></div>
         </div>
         <div class="finder-footer">
           <button type="button" class="button secondary" id="reset-search">↶ Clear</button>
@@ -105,6 +84,7 @@
             <button type="submit" class="button primary search-button" id="start-search"><span aria-hidden="true">⌕</span> Search</button>
           </div>
         </div>
+        <p class="row-error" id="storage-warning" role="alert"></p>
         <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
       </form>
 

@@ -6,20 +6,20 @@
 
 use crate::{
     biome::{
-        BiomeDiversityFilter, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
-        NearbyBiomeFilter, StructureClusterFilter, StructureCountFilter, StructureMapRequest,
-        StructurePin, VillageCountFilter,
+        BiomeDiversityFilter, BiomeGrid, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
+        NearbyBiomeFilter, Rule, Selection, Shape, StructureClusterFilter, StructureCountFilter,
+        StructureMapRequest, StructurePin, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
     structures::OverworldStructure,
-    GeneralRecipe, HutSearchRecipe, SearchFilters,
+    Condition, GeneralRecipe, HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 8;
-pub const REQUEST_HEADER_BYTES: usize = 112;
+pub const ABI_VERSION: u32 = 9;
+pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 28;
 pub const BIOME_RESPONSE_HEADER_BYTES: usize = 16;
@@ -252,7 +252,7 @@ struct ValidatedRequest {
     start_seed: i64,
     count: i64,
     recipe: JobRecipe,
-    filters: SearchFilters,
+    rows: Vec<Condition>,
     fixed_target: (f64, f64),
     has_explicit_target: bool,
 }
@@ -391,6 +391,7 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     out.extend_from_slice(&cluster_count.to_le_bytes());
     out.extend_from_slice(&cluster_radius.to_le_bytes());
     out.extend_from_slice(&cluster_search_radius.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // legacy filters, no row section
     out.extend_from_slice(target_biome);
     out.extend_from_slice(center_biome);
     out.extend_from_slice(nearby_biome);
@@ -404,21 +405,21 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
 pub fn handle_validate(raw: &[u8]) -> Vec<u8> {
     match decode_and_validate(raw) {
         Ok(valid) => encode_ok_header_only(valid.mode, valid.has_explicit_target),
-        Err((code, message)) => encode_error(code, message),
+        Err((code, message)) => encode_error(code, &message),
     }
 }
 
 pub fn handle_scan(raw: &[u8]) -> Vec<u8> {
     let valid = match decode_and_validate(raw) {
         Ok(valid) => valid,
-        Err((code, message)) => return encode_error(code, message),
+        Err((code, message)) => return encode_error(code, &message),
     };
-    let Ok(mut job) = SearchJob::new_with_filters(
+    let Ok(mut job) = SearchJob::new_with_conditions(
         valid.start_seed,
         valid.count,
         valid.count,
         valid.recipe,
-        valid.filters,
+        valid.rows,
         valid.mode,
         valid.version,
     ) else {
@@ -513,17 +514,106 @@ pub fn decode_response(raw: &[u8]) -> Result<AbiResponse, &'static str> {
     })
 }
 
-fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'static str)> {
-    if raw.len() < REQUEST_HEADER_BYTES {
-        return Err((
-            AbiErrorCode::MalformedRequest,
-            "request buffer is shorter than the 112-byte header",
-        ));
+fn decode_selection(bytes: &[u8], version: JavaVersion) -> Option<Selection> {
+    let &[rule, count, ref ids @ ..] = bytes else {
+        return None;
+    };
+    if count == 0 || ids.len() != usize::from(count) {
+        return None;
     }
-    if read_u32(raw, 0) != ABI_VERSION {
+    let rule = *[Rule::Any, Rule::All, Rule::Only, Rule::None].get(usize::from(rule))?;
+    let biomes = ids
+        .iter()
+        .map(|&id| CenterBiome::from_id(id, version))
+        .collect::<Option<Vec<_>>>()?;
+    Some(Selection { rule, biomes })
+}
+
+fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
+    match *bytes {
+        [0, lo, hi, ref selection @ ..] => Some(Condition::Target {
+            y: i16::from_le_bytes([lo, hi]).into(),
+            selection: decode_selection(selection, version)?,
+        }),
+        [kind @ (1 | 2), lo, hi, radius, step, shape, ref rest @ ..] => {
+            let grid = BiomeGrid {
+                y: i16::from_le_bytes([lo, hi]).into(),
+                step: step.into(),
+                shape: *[Shape::Circle, Shape::Square].get(usize::from(shape))?,
+                radius: radius.into(),
+            };
+            match (kind, rest) {
+                (1, selection) => Some(Condition::Nearby {
+                    grid,
+                    selection: decode_selection(selection, version)?,
+                }),
+                (2, [minimum]) => Some(Condition::Diversity {
+                    grid,
+                    minimum: u16::from(*minimum),
+                }),
+                _ => None,
+            }
+        }
+        [3, id, a, b, c, d] => StructureCountFilter::new(
+            OverworldStructure::from_abi_code(id.into())?,
+            u16::from_le_bytes([a, b]),
+            u16::from_le_bytes([c, d]),
+        )
+        .map(Condition::Count),
+        [4, id, a, b, c, d, e, f] => StructureClusterFilter::new(
+            OverworldStructure::from_abi_code(id.into())?,
+            u16::from_le_bytes([a, b]),
+            u16::from_le_bytes([e, f]),
+            u16::from_le_bytes([c, d]),
+        )
+        .map(Condition::Cluster),
+        _ => None,
+    }
+}
+
+fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, String)> {
+    let (mut request, mut section) =
+        decode_header(raw).map_err(|(code, msg)| (code, msg.to_owned()))?;
+    if !section.is_empty() {
+        let malformed = AbiErrorCode::MalformedRequest;
+        let count = section
+            .split_off(..2)
+            .map(|b| read_u16(b, 0))
+            .ok_or((malformed, "missing row count".to_owned()))?;
+        for index in 1..=count {
+            let row = section
+                .split_off(..2)
+                .map(|b| read_u16(b, 0))
+                .and_then(|len| section.split_off(..usize::from(len)))
+                .and_then(|bytes| decode_row(bytes, request.version))
+                .ok_or_else(|| (malformed, format!("invalid condition at row {index}")))?;
+            request.rows.push(row);
+        }
+        if !section.is_empty() {
+            return Err((malformed, "extra bytes after conditions".to_owned()));
+        }
+    }
+    crate::validate_conditions(
+        &request.rows,
+        request.recipe.target(),
+        request.mode == JobMode::General,
+        request.version,
+    )
+    .map_err(|msg| (AbiErrorCode::InvalidSearchArea, msg))?;
+    Ok(request)
+}
+
+fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode, &'static str)> {
+    if raw.len() >= 112 && read_u32(raw, 0) != ABI_VERSION {
         return Err((
             AbiErrorCode::UnsupportedAbiVersion,
             "unsupported WASM ABI version",
+        ));
+    }
+    if raw.len() < REQUEST_HEADER_BYTES {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "request buffer is shorter than the 116-byte header",
         ));
     }
     let mode = match raw[4] {
@@ -602,10 +692,19 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
 
     let expected_len =
         REQUEST_HEADER_BYTES + target_biome_len + center_biome_len + nearby_biome_len;
-    if raw.len() != expected_len {
+    let section_len = read_u32(raw, 112) as usize;
+    if section_len > 4096 || raw.len().checked_sub(expected_len) != Some(section_len) {
         return Err((
             AbiErrorCode::MalformedRequest,
-            "request byte length does not match biome string lengths",
+            "request byte length does not match string and condition lengths",
+        ));
+    }
+    if section_len != 0
+        && (flags != 0 || flags2 != 0 || target_biome_len != 0 || nearby_biome_len != 0)
+    {
+        return Err((
+            AbiErrorCode::MalformedRequest,
+            "cannot mix legacy filters and conditions",
         ));
     }
     let mut cursor = REQUEST_HEADER_BYTES;
@@ -938,13 +1037,13 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         structure_cluster,
         biome_diversity,
     };
-    let recipe = match target_kind {
+    let mut recipe = match target_kind {
         _ if matches!(mode, JobMode::General) => {
             let recipe = GeneralRecipe {
                 target: (target_kind != AbiTargetKind::EstimatedSpawn).then_some(fixed_target),
                 target_biome,
             };
-            if !recipe.is_supported(filters) {
+            if section_len == 0 && !recipe.is_supported(filters) {
                 return Err((
                     AbiErrorCode::InvalidSearchArea,
                     "general mode requires a valid target and at least one condition",
@@ -971,16 +1070,20 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         }
     };
 
-    Ok(ValidatedRequest {
-        mode,
-        version,
-        start_seed,
-        count,
-        recipe,
-        filters,
-        fixed_target,
-        has_explicit_target: has_explicit_target || matches!(mode, JobMode::General),
-    })
+    let rows = filters.conditions(recipe.take_target_biome());
+    Ok((
+        ValidatedRequest {
+            mode,
+            version,
+            start_seed,
+            count,
+            recipe,
+            rows,
+            fixed_target,
+            has_explicit_target: has_explicit_target || matches!(mode, JobMode::General),
+        },
+        &raw[cursor..],
+    ))
 }
 
 fn parse_optional_biome(

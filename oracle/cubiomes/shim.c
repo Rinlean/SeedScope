@@ -99,6 +99,12 @@ void oracle_estimate_spawn(const void *handle, int *x, int *z) {
     *z = spawn.z;
 }
 
+int oracle_valid_biome_id(int id, int patch) {
+    int mc = java_profile(patch);
+    return mc && id >= ocean && id <= pale_garden &&
+        isOverworld(mc, id) && biome2str(mc, id) != NULL;
+}
+
 int oracle_java_overworld_biome(const char *name, int patch) {
     int mc = java_profile(patch);
     if (!mc) return none;

@@ -92,6 +92,10 @@ fn region_at(block: f64) -> i32 {
     (block / region_width).floor() as i32
 }
 
+pub(crate) fn fits_geometry(target: Point, target_radius: f64, hut_radius: f64) -> bool {
+    SearchArea::new(target, target_radius, hut_radius).is_some()
+}
+
 /// Checks whether a search area with positive radii fits within signed block coordinates.
 pub fn supports_search_area(target: Point, target_radius: f64, hut_radius: f64) -> bool {
     target_radius > 0.0

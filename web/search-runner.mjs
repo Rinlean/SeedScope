@@ -79,31 +79,8 @@ export function createHttpRunner(apiBase) {
         params.set("target_z", config.target.z);
         if (config.target.dimension === "nether") params.set("target_dimension", "nether");
       }
-      if (config.targetBiome) params.set("target_biome", config.targetBiome);
       if (config.centerBiome) params.set("center_biome", config.centerBiome);
-      if (config.nearbyBiome) {
-        params.set("nearby_biome", config.nearbyBiome);
-        params.set("nearby_biome_radius", config.nearbyRadius);
-      }
-      if (config.minVillages) {
-        params.set("min_villages", config.minVillages);
-        params.set("village_radius", config.villageRadius);
-      }
-      if (config.structure) {
-        params.set("structure", config.structure);
-        params.set("min_structures", config.minStructures);
-        params.set("structure_radius", config.structureRadius);
-      }
-      if (config.clusterStructure) {
-        params.set("cluster_structure", config.clusterStructure);
-        params.set("cluster_count", config.clusterCount);
-        params.set("cluster_radius", config.clusterRadius);
-        params.set("cluster_search_radius", config.clusterSearchRadius);
-      }
-      if (config.minBiomes) {
-        params.set("min_biomes", config.minBiomes);
-        params.set("biome_diversity_radius", config.biomeDiversityRadius);
-      }
+      params.set("conditions_v1", JSON.stringify(config.conditions));
       try {
         await post("start", params, signal);
         return { aborted: false };
@@ -209,26 +186,13 @@ function wasmParams(config) {
     targetZ: target?.z,
     targetRadius: config.spawnRadius,
     hutRadius: config.hutRadius,
-    targetBiome: config.targetBiome,
     centerBiome: config.centerBiome,
-    nearbyBiome: config.nearbyBiome,
-    nearbyBiomeRadius: config.nearbyBiome ? config.nearbyRadius : undefined,
-    minVillages: config.minVillages ? config.minVillages : undefined,
-    villageRadius: config.minVillages ? config.villageRadius : undefined,
-    structure: config.structure || undefined,
-    minStructures: config.structure ? config.minStructures : undefined,
-    structureRadius: config.structure ? config.structureRadius : undefined,
-    clusterStructure: config.clusterStructure || undefined,
-    clusterCount: config.clusterStructure ? config.clusterCount : undefined,
-    clusterRadius: config.clusterStructure ? config.clusterRadius : undefined,
-    clusterSearchRadius: config.clusterStructure ? config.clusterSearchRadius : undefined,
-    minBiomes: config.minBiomes ? config.minBiomes : undefined,
-    biomeDiversityRadius: config.minBiomes ? config.biomeDiversityRadius : undefined,
+    conditions_v1: JSON.stringify(config.conditions),
   };
 }
 
 function chunkLimits(config) {
-  if (config.mode === "general" || config.nearbyBiome || config.minBiomes) {
+  if (config.mode === "general" || config.conditions.some(row => row.kind === "nearby" || row.kind === "diversity")) {
     return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
   }
   if (config.targetKind === "spawn") return { chunk: SPAWN_CHUNK, subChunk: SPAWN_SUBCHUNK };

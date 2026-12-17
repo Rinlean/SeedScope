@@ -2,7 +2,7 @@
 // and Cubiomes generator, scans bounded seed subranges, and posts incremental
 // progress and confirmed matches without SharedArrayBuffer or COOP/COEP headers.
 
-import { instantiateWasmEngine, parseSignedI64 } from "./wasm-abi.mjs";
+import { encodeRequest, instantiateWasmEngine, parseSignedI64 } from "./wasm-abi.mjs";
 
 const DEFAULT_WASM_URL = new URL("./mc_seed_finder.wasm", import.meta.url).href;
 const DEFAULT_CHUNK_SIZE = 4096n;
@@ -149,7 +149,10 @@ async function handleScan({ jobId, taskId, params, chunkSize }) {
       throw new RangeError("chunkSize must be a positive integer");
     }
 
-    const validated = engine.validate(params);
+    // Snapshot the full request once. Only the signed interval changes across chunks.
+    const request = encodeRequest(params);
+    const header = new DataView(request.buffer);
+    const validated = engine.validate(request);
     if (!validated.ok) {
       postError({ jobId, taskId }, validated);
       return;
@@ -177,7 +180,9 @@ async function handleScan({ jobId, taskId, params, chunkSize }) {
       const remaining = total - scanned;
       const chunkCount = remaining < step ? remaining : step;
       const chunkStart = startSeed + scanned;
-      const res = engine.scan({ ...params, startSeed: chunkStart, count: chunkCount });
+      header.setBigInt64(8, chunkStart, true);
+      header.setBigInt64(16, chunkCount, true);
+      const res = engine.scan(request);
       if (!res.ok) {
         postError({ jobId, taskId }, res);
         return;

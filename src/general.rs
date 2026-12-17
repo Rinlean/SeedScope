@@ -16,19 +16,13 @@ pub struct GeneralRecipe {
 
 impl GeneralRecipe {
     pub fn is_supported(self, filters: SearchFilters) -> bool {
-        let has_condition = self.target_biome.is_some()
-            || filters.nearby_biome.is_some()
-            || filters.biome_diversity.is_some()
-            || filters.village_count.is_some()
-            || filters.structure_count.is_some()
-            || filters.structure_cluster.is_some();
-        has_condition
-            && self.target.is_none_or(|(x, z)| {
-                let bounds = f64::from(i32::MIN)..=f64::from(i32::MAX);
-                bounds.contains(&x.floor())
-                    && bounds.contains(&z.floor())
-                    && filters.supports_target((x, z))
-            })
+        crate::validate_conditions(
+            &filters.conditions(self.target_biome),
+            self.target,
+            true,
+            JavaVersion::default(),
+        )
+        .is_ok()
     }
 }
 
@@ -47,7 +41,30 @@ pub fn find_general(
     filters: SearchFilters,
     threads: Option<usize>,
 ) -> Vec<GeneralMatch> {
-    if !recipe.is_supported(filters) || last_seed(start_seed, count).is_none() {
+    find_general_with_conditions(
+        start_seed,
+        count,
+        GeneralRecipe {
+            target_biome: None,
+            ..recipe
+        },
+        version,
+        &filters.conditions(recipe.target_biome),
+        threads,
+    )
+}
+pub fn find_general_with_conditions(
+    start_seed: i64,
+    count: i64,
+    recipe: GeneralRecipe,
+    version: JavaVersion,
+    rows: &[crate::Condition],
+    threads: Option<usize>,
+) -> Vec<GeneralMatch> {
+    if recipe.target_biome.is_some()
+        || crate::validate_conditions(rows, recipe.target, true, version).is_err()
+        || last_seed(start_seed, count).is_none()
+    {
         return Vec::new();
     }
     let evaluate = |oracle: &mut BiomeOracle, offset: i64| {
@@ -57,9 +74,7 @@ pub fn find_general(
             let (x, z) = oracle.estimate_spawn();
             (f64::from(x), f64::from(z))
         });
-        (oracle.matches_biome_filter(target, recipe.target_biome)
-            && filters.matches(oracle, seed, target))
-        .then_some(GeneralMatch { seed, target })
+        crate::recipe::matches(rows, oracle, seed, target).then_some(GeneralMatch { seed, target })
     };
     with_search_threads(threads, || {
         #[cfg(all(feature = "native", not(target_arch = "wasm32")))]

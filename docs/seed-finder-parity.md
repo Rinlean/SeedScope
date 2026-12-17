@@ -6,6 +6,12 @@ Reviewed 17 December 2026 against SeedScope `c09881c` and the [Chunk Base Seed F
 
 **Update for local builds** - [General mode](usage.md#general-searches) runs target filters independently of huts. The tables below describe the audited deployment at `c09881c`. Recheck the public bundle after deployment.
 
+## Local verification
+
+On 17 December 2026 the local ABI v9 build passed the locked Rust suites in debug and release. The WASM parity script matched 53 API cases, 6 CLI cases, 5 biome grids, 5 sets of structure pins and 36 validation failures. Positive and negative composed recipes covered General, double and quad on Java 1.21.1 and 1.21.4.
+
+Chrome checked the static bundle under root and subpath hosting. The UI suite exercised browser workers, native loopback and static pages using loopback. It covered repeated nearby rows, exact signed seeds, pause and resume, replacement searches, result caps, CSV and inspection after edits. These checks apply to the local build. The public deployment still needs a separate check.
+
 ## What a player can search for
 
 | Example | Audited deployment | Missing step |

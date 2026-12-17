@@ -2,8 +2,10 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 8;
-export const REQUEST_HEADER_BYTES = 112;
+import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
+
+export const ABI_VERSION = 9;
+export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 28;
 export const BIOME_RESPONSE_HEADER_BYTES = 16;
@@ -113,6 +115,110 @@ export function parseSignedI64(value, label = "value") {
   return parsed;
 }
 
+const biomeIds = new Map(Object.entries(OVERWORLD_BIOMES)
+  .filter(([, [name]]) => name !== "deep_warm_ocean")
+  .map(([id, [name]]) => [name, Number(id)]));
+const rules = ["any", "all", "only", "none"];
+const shapes = ["circle", "square"];
+const kinds = ["target", "nearby", "diversity", "count", "cluster"];
+
+export function supportsBiome(name, version) {
+  return biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
+}
+
+export function parseConditionsV1(json, version = "1.21.4") {
+  if (typeof json !== "string" || json.length > 4096 || encodeURIComponent(json).length > 4096) {
+    throw new RangeError("conditions_v1 must fit in 4096 encoded bytes.");
+  }
+  const rows = JSON.parse(json);
+  if (!Array.isArray(rows)) throw new TypeError("conditions_v1 must be an array.");
+  // Valid rows are flat objects. Count key tokens before JSON.parse's last-key-wins
+  // behavior can hide duplicates, including escaped spellings of the same key.
+  const keys = json.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? [];
+  const normalized = rows.map((row, index) => {
+    const fail = message => { throw new RangeError(`Row ${index + 1}: ${message}`); };
+    if (!row || !kinds.includes(row.kind)) fail("Unknown condition kind.");
+    const {kind, y = 64, step = 1, shape = "circle", radius, rule = "any", minimum,
+      structure, cluster_radius} = row;
+    const check = (name, value, min, max) => {
+      if (!Number.isInteger(value) || value < min || value > max) {
+        fail(`${name} must be an integer from ${min} to ${max}.`);
+      }
+    };
+    const out = {kind};
+    if (kind === "count" || kind === "cluster") {
+      if (typeof structure !== "string" || !Object.hasOwn(STRUCTURE_CODES, structure)) {
+        fail("Unsupported structure.");
+      }
+      check("radius", radius, 1, 4096);
+      check("minimum", minimum, kind === "count" ? 1 : 2, kind === "count" ? 256 : 32);
+      Object.assign(out, {structure, minimum, radius});
+      if (kind === "cluster") {
+        check("cluster_radius", cluster_radius, 1, 4096);
+        out.cluster_radius = cluster_radius;
+      }
+    } else {
+      check("Y", y, -64, 319);
+      out.y = y;
+      if (kind !== "target") {
+        check("radius", radius, 1, 128);
+        if (![1, 4, 16].includes(step)) fail("Step must be 1, 4 or 16.");
+        if (!shapes.includes(shape)) fail("Unknown grid shape.");
+        Object.assign(out, {radius, step, shape});
+      }
+      if (kind === "diversity") {
+        check("minimum", minimum, 2, 32);
+        out.minimum = minimum;
+      } else {
+        if (!rules.includes(rule)) fail("Unknown biome rule.");
+        if (!Array.isArray(row.biomes) || !row.biomes.length) fail("Select at least one biome.");
+        for (const name of row.biomes) {
+          if (!supportsBiome(name, version)) {
+            fail(`Unsupported biome for Java ${version}.`);
+          }
+        }
+        Object.assign(out, {rule, biomes: [...new Set(row.biomes)].sort()});
+      }
+    }
+    for (const key of Object.keys(row)) {
+      if (!Object.hasOwn(out, key)) fail(`Unknown field ${key}.`);
+    }
+    return out;
+  });
+  if (keys.length !== rows.reduce((n, row) => n + Object.keys(row).length, 0)) {
+    throw new TypeError("Duplicate conditions_v1 field.");
+  }
+  return normalized;
+}
+
+function encodeConditions(json, version) {
+  const rows = parseConditionsV1(json, version);
+  const bytes = [];
+  const word = n => bytes.push(n & 255, (n >> 8) & 255);
+  word(rows.length);
+  for (const row of rows) {
+    const offset = bytes.length;
+    word(0);
+    bytes.push(kinds.indexOf(row.kind));
+    if (row.structure) {
+      bytes.push(STRUCTURE_CODES[row.structure]);
+      word(row.minimum);
+      word(row.radius);
+      if (row.kind === "cluster") word(row.cluster_radius);
+    } else {
+      word(row.y);
+      if (row.kind !== "target") bytes.push(row.radius, row.step, shapes.indexOf(row.shape));
+      if (row.kind === "diversity") bytes.push(row.minimum);
+      else bytes.push(rules.indexOf(row.rule), row.biomes.length, ...row.biomes.map(n => biomeIds.get(n)));
+    }
+    // At most 256 distinct byte IDs, with the supported profiles using fewer than 64.
+    const length = bytes.length - offset - 2;
+    bytes[offset] = length & 255;
+    bytes[offset + 1] = length >> 8;
+  }
+  return bytes;
+}
+
 export function encodeRequest(params) {
   const modeCode = MODE_CODES[params.mode] ?? 255;
   const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
@@ -127,7 +233,7 @@ export function encodeRequest(params) {
                   params.hutRadius != null || params.centerBiome != null)) {
     throw new RangeError("General searches cannot include hut radii or a center biome.");
   }
-  // ABI 8 reserves the two unused radius slots as zero for general requests.
+  // ABI 9 reserves the two unused radius slots as zero for general requests.
   const targetRadius = general ? 0 : Number(params.targetRadius ?? params.spawnRadius ?? 512);
   const hutRadius = general ? 0 : Number(params.hutRadius ?? 128);
 
@@ -326,8 +432,13 @@ export function encodeRequest(params) {
         : 0xffffffff;
   }
 
+  const rows = params.conditions_v1 === undefined ? [] :
+    encodeConditions(params.conditions_v1, params.version);
+  if (rows.length && (flags || flags2 || params.targetBiome != null || params.nearbyBiome != null)) {
+    throw new RangeError("Cannot mix conditions_v1 with legacy filters.");
+  }
   const totalBytes =
-    REQUEST_HEADER_BYTES +
+    REQUEST_HEADER_BYTES + rows.length +
     targetBiome.byteLength +
     centerBiome.byteLength +
     nearbyBiome.byteLength;
@@ -363,12 +474,14 @@ export function encodeRequest(params) {
   view.setUint32(104, clusterRadius, true);
   view.setUint32(108, clusterSearchRadius, true);
 
+  view.setUint32(112, rows.length, true);
   let cursor = REQUEST_HEADER_BYTES;
   bytes.set(targetBiome, cursor);
   cursor += targetBiome.byteLength;
   bytes.set(centerBiome, cursor);
   cursor += centerBiome.byteLength;
   bytes.set(nearbyBiome, cursor);
+  bytes.set(rows, cursor + nearbyBiome.byteLength);
   return bytes;
 }
 

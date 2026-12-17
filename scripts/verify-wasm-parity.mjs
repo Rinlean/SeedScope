@@ -8,6 +8,7 @@ import {
   encodeRequest,
   instantiateWasmEngine,
   parseSignedI64,
+  parseConditionsV1,
 } from "../web/wasm-abi.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -88,6 +89,7 @@ function buildApiQuery(req) {
     params.set("target_z", String(req.targetZ));
     params.set("target_dimension", "nether");
   }
+  if (req.conditions_v1) params.set("conditions_v1", req.conditions_v1);
   if (req.targetBiome) params.set("target_biome", req.targetBiome);
   if (req.centerBiome) params.set("center_biome", req.centerBiome);
   if (req.nearbyBiome) params.set("nearby_biome", req.nearbyBiome);
@@ -851,6 +853,31 @@ async function main() {
 
     for (const version of ["1.21.1", "1.21.4"]) {
       const general = { mode: "general", version, startSeed: "257", count: "1" };
+      for (const [mode, startSeed] of [["general", "257"], ["double", "2120"], ["quad", "26298249187672994"]]) {
+        for (const reject of [false, true]) {
+          const rows = [
+            { kind: "nearby", radius: 16, step: 4, biomes: ["mushroom_fields"], rule: "none" },
+            { kind: "nearby", radius: 5, step: 16, shape: "square", y: 319, biomes: ["mushroom_fields"], rule: reject ? "any" : "none" },
+            { kind: "target", biomes: ["mushroom_fields", "badlands"], rule: "none", y: -64 },
+          ];
+          cases.push({
+            label: `composed ${mode} ${version} reject=${reject}`,
+            req: { mode, startSeed, count: "1", version, targetKind: "origin",
+              ...(mode === "general" ? {} : { targetRadius: 512, hutRadius: 128 }),
+              conditions_v1: JSON.stringify(rows) },
+            check(res) { assert.equal(res.results.length, reject ? 0 : 1); },
+          });
+        }
+      }
+      cases.push({
+        label: "estimated spawn with count, cluster and diversity " + version,
+        req: { ...general, targetKind: "estimated_spawn", count: "3", conditions_v1: JSON.stringify([
+          { kind: "count", structure: "village", minimum: 1, radius: 2048 },
+          { kind: "cluster", structure: "village", minimum: 2, radius: 4096, cluster_radius: 1024 },
+          { kind: "diversity", minimum: 2, radius: 128, shape: "square", step: 16 },
+        ]) },
+        check(res) { assert.ok(res.results.length > 0); },
+      });
       cases.push({
         label: "general projected target " + version,
         req: { ...general, targetKind: "nether", targetX: 500, targetZ: 490, targetBiome: "swamp" },
@@ -1566,10 +1593,35 @@ async function main() {
     assert.equal(truncated.ok, false);
     assert.equal(truncated.errorName, "MalformedRequest");
 
+    const row = { kind: "target", biomes: ["swamp"] };
+    const params = { mode: "general", count: 1, conditions_v1: JSON.stringify([row, row]) };
+    assert.throws(() => parseConditionsV1('[{"kind":"target","ki\\u006ed":"target","biomes":["swamp"]}]'), /Duplicate/);
+    assert.throws(() => parseConditionsV1(JSON.stringify([row, { ...row, extra: 1 }])), /Row 2/);
+    assert.throws(() => parseConditionsV1(JSON.stringify([{ ...row, biomes: ["pale_garden"] }]), "1.21.1"), /Row 1/);
+    assert.throws(() => encodeRequest({ ...params, targetBiome: "swamp" }), /mix/);
+    const wire = encodeRequest(params);
+    assert.equal(wire.length, 134);
+    for (const [offset, value] of [
+      [112, 255], [115, 255], [116, 255], [118, 255], [119, 255],
+      [126, 0], [128, 255], [131, 255], [132, 255], [133, 255],
+    ]) {
+      const invalid = wire.slice();
+      invalid[offset] = value;
+      for (const result of [engine.validate(invalid), engine.scan(invalid)]) {
+        assert.equal(result.ok, false, `bad condition wire at ${offset}`);
+        if (offset >= 126) assert.match(result.error, /row 2/);
+      }
+    }
+    for (let end = 117; end < wire.length; end++) {
+      const cut = wire.slice(0, end);
+      cut[112] = end - 116;
+      assert.equal(engine.scan(cut).ok, false, `truncated row at ${end}`);
+    }
+
     const wrongVersion = encodeRequest(cases[0].req);
     new DataView(wrongVersion.buffer, wrongVersion.byteOffset, wrongVersion.byteLength).setUint32(
       0,
-      ABI_VERSION + 99,
+      8,
       true,
     );
     const badVer = engine.scan(wrongVersion);
