@@ -2,7 +2,7 @@
 // and Cubiomes generator, scans bounded seed subranges, and posts incremental
 // progress and confirmed matches without SharedArrayBuffer or COOP/COEP headers.
 
-import { instantiateWasmEngine, parseSignedI64 } from "./wasm-abi.mjs";
+import { encodeRequest, instantiateWasmEngine, parseSignedI64 } from "./wasm-abi.mjs";
 
 const DEFAULT_WASM_URL = new URL("./mc_seed_finder.wasm", import.meta.url).href;
 const DEFAULT_CHUNK_SIZE = 4096n;
@@ -48,9 +48,7 @@ function serializeMatch(match) {
     seed: match.seed,
     targetX: match.targetX,
     targetZ: match.targetZ,
-    afkX: match.afkX,
-    afkZ: match.afkZ,
-    huts: match.huts,
+    ...(match.huts ? { afkX: match.afkX, afkZ: match.afkZ, huts: match.huts } : {}),
   };
 }
 
@@ -89,6 +87,50 @@ async function handleValidate({ requestId, params }) {
   }
 }
 
+async function handleBiomes({ requestId, params }) {
+  try {
+    const engine = await ensureEngine();
+    const res = engine.biomes(params);
+    if (!res.ok) {
+      postError({ requestId }, res);
+      return;
+    }
+    self.postMessage(
+      {
+        type: "biomes",
+        requestId,
+        ok: true,
+        width: res.width,
+        height: res.height,
+        scale: res.scale,
+        biomes: res.biomes,
+      },
+      [res.biomes.buffer],
+    );
+  } catch (error) {
+    postError({ requestId }, error);
+  }
+}
+
+async function handleStructures({ requestId, params }) {
+  try {
+    const engine = await ensureEngine();
+    const res = engine.structures(params);
+    if (!res.ok) {
+      postError({ requestId }, res);
+      return;
+    }
+    self.postMessage({
+      type: "structures",
+      requestId,
+      ok: true,
+      structures: res.structures,
+    });
+  } catch (error) {
+    postError({ requestId }, error);
+  }
+}
+
 async function handleScan({ jobId, taskId, params, chunkSize }) {
   if (activeScan) activeScan.cancelled = true;
   const scan = { jobId, taskId, cancelled: false };
@@ -107,7 +149,10 @@ async function handleScan({ jobId, taskId, params, chunkSize }) {
       throw new RangeError("chunkSize must be a positive integer");
     }
 
-    const validated = engine.validate(params);
+    // Snapshot the full request once. Only the signed interval changes across chunks.
+    const request = encodeRequest(params);
+    const header = new DataView(request.buffer);
+    const validated = engine.validate(request);
     if (!validated.ok) {
       postError({ jobId, taskId }, validated);
       return;
@@ -135,7 +180,9 @@ async function handleScan({ jobId, taskId, params, chunkSize }) {
       const remaining = total - scanned;
       const chunkCount = remaining < step ? remaining : step;
       const chunkStart = startSeed + scanned;
-      const res = engine.scan({ ...params, startSeed: chunkStart, count: chunkCount });
+      header.setBigInt64(8, chunkStart, true);
+      header.setBigInt64(16, chunkCount, true);
+      const res = engine.scan(request);
       if (!res.ok) {
         postError({ jobId, taskId }, res);
         return;
@@ -193,6 +240,12 @@ self.onmessage = ({ data }) => {
       break;
     case "validate":
       handleValidate(data);
+      break;
+    case "biomes":
+      handleBiomes(data);
+      break;
+    case "structures":
+      handleStructures(data);
       break;
     case "scan":
       handleScan(data);

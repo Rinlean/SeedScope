@@ -39,9 +39,9 @@ fn tighter_radius_rejects_seed_2120() {
     assert!(tight.evaluate(2120).is_none());
 }
 use mc_seed_finder::{
-    biome::{BiomeOracle, JavaVersion, VillageCountFilter},
+    biome::{BiomeOracle, JavaVersion, StructureCountFilter, VillageCountFilter},
     placement::{chunk_to_block_center, get_structure_chunk},
-    structures::{SWAMP_HUT, VILLAGE},
+    structures::{OverworldStructure, IGLOO, PILLAGER_OUTPOST, SWAMP_HUT, VILLAGE},
     HutSearchRecipe, SearchFilters,
 };
 
@@ -197,6 +197,163 @@ fn village_count_filters_double_quad_and_spawn_without_changing_cluster_order() 
                 Some(1),
             );
             assert_eq!(hits.len(), expected, "Java {version} quad min {min_count}");
+        }
+    }
+}
+
+#[test]
+fn native_igloo_and_outpost_placement_and_viability_match_both_vanilla_profiles() {
+    // Verified against Mojang Java 1.21.1 and 1.21.4 server jars (--structure-set igloos).
+    let igloo_fixtures = [
+        (71, (-1, 0), (-9, 5), true),
+        (71, (0, -2), (13, -49), true),
+        (71, (0, -1), (13, -9), true), // y=62 below sea level; IglooStructure has no terrain gate
+        (71, (0, 0), (14, 6), true),
+        (71, (1, -1), (38, -24), true),
+        (71, (-1, -1), (-29, -10), false),
+        (1, (-2, -2), (-55, -64), true),
+        (2, (0, -1), (18, -23), true),
+        (30, (1, 2), (48, 69), true),     // snowy_slopes
+        (56, (-1, -1), (-11, -11), true), // snowy_slopes
+        (2120, (1, 3), (40, 112), true),
+        (2120, (0, 0), (11, 8), false),
+    ];
+
+    // Verified against Mojang Java 1.21.1 and 1.21.4 server jars (--structure-set pillager_outposts).
+    // Covers standard biomes, mountain biomes, 1/5 legacy_type_1 frequency rejections,
+    // 10-chunk village exclusion zones (both viable and non-viable village chunks), and 64-bit seeds.
+    let outpost_fixtures = [
+        (0, (1, 3), (36, 103), true),
+        (0, (-2, 1), (-59, 49), false), // frequency rejected (plains)
+        (0, (-2, 2), (-51, 70), false), // frequency rejected (savanna)
+        (0, (0, 3), (4, 116), false),   // excluded by non-viable village candidate
+        (0, (1, 2), (52, 64), false),   // excluded by non-viable village candidate
+        (0, (0, 0), (20, 12), false),
+        (2, (-3, -3), (-75, -96), false),
+        (2, (-2, 3), (-61, 117), false), // excluded by viable village candidate
+        (2, (2, -1), (69, -25), false),  // excluded by viable village candidate
+        (2120, (-3, 1), (-77, 46), true),
+        (2120, (-2, 2), (-51, 78), true), // meadow
+        (2120, (2, 2), (82, 75), true),
+        (2120, (0, 0), (13, 20), false),
+        (257, (1, 1), (33, 54), true),
+        (257, (8, 8), (264, 264), true),
+        (257, (9, 5), (297, 173), true),
+        (257, (0, 0), (9, 17), false),
+        (71, (-1, -3), (-13, -88), true),
+        (71, (2, 0), (65, 5), true),
+        (71, (-1, -1), (-31, -13), false),
+        (54382, (1, -3), (35, -91), true),
+        (54382, (-4, 1), (-110, 45), true),
+        (54382, (0, 0), (8, 4), false),
+        (-9_007_199_254_754_573, (-1, 2), (-30, 72), true),
+        (-9_007_199_254_754_573, (0, -3), (9, -86), true),
+        (-9_007_199_254_754_573, (1, -2), (53, -54), true),
+        (-9_007_199_254_754_573, (-1, -1), (-9, -24), false),
+        (16, (-1, 3), (-20, 107), true),  // cherry_grove
+        (29, (-3, 2), (-74, 65), true),   // grove / snowy_slopes
+        (33, (3, -3), (108, -86), true),  // snowy_slopes
+        (45, (-3, -2), (-80, -64), true), // stony_peaks
+    ];
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        for (seed, (rx, rz), chunk, present) in igloo_fixtures {
+            assert_eq!(
+                get_structure_chunk(seed, rx, rz, &IGLOO),
+                chunk,
+                "igloo seed {seed}, region ({rx}, {rz})"
+            );
+            assert_eq!(
+                oracle.is_structure_viable(OverworldStructure::Igloo, seed, chunk.0, chunk.1),
+                present,
+                "Java {version}, igloo seed {seed}, chunk {chunk:?}"
+            );
+        }
+        for (seed, (rx, rz), chunk, present) in outpost_fixtures {
+            assert_eq!(
+                get_structure_chunk(seed, rx, rz, &PILLAGER_OUTPOST),
+                chunk,
+                "outpost seed {seed}, region ({rx}, {rz})"
+            );
+            assert_eq!(
+                oracle.is_structure_viable(
+                    OverworldStructure::PillagerOutpost,
+                    seed,
+                    chunk.0,
+                    chunk.1
+                ),
+                present,
+                "Java {version}, outpost seed {seed}, chunk {chunk:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn structure_count_filters_double_and_quad_without_changing_cluster_order() {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // Seed 2120 origin double + igloo boundary (1913 vs 1914) + outpost boundary (1432 vs 1433)
+        let origin_double = HutSearchRecipe::default();
+        for (structure, r_miss, r_hit) in [
+            (OverworldStructure::Igloo, 1913, 1914),
+            (OverworldStructure::PillagerOutpost, 1432, 1433),
+        ] {
+            for (radius, expected) in [(r_miss, 0), (r_hit, 1)] {
+                let filters = SearchFilters {
+                    structure_count: StructureCountFilter::new(structure, 1, radius),
+                    ..SearchFilters::default()
+                };
+                let (_, hits) = mc_seed_finder::find_confirmed_double_with_filters(
+                    2120,
+                    1,
+                    origin_double,
+                    version,
+                    None,
+                    filters,
+                    Some(1),
+                );
+                assert_eq!(
+                    hits.len(),
+                    expected,
+                    "Java {version} {structure} r={radius}"
+                );
+                if let Some(hit) = hits.first() {
+                    assert_eq!(hit.hut_coords(), [(-200.0, -392.0), (8.0, -328.0)]);
+                }
+            }
+        }
+
+        // Seed 54382 quad at origin: 2 confirmed pillager outposts in r=1900 (d=1555.4 and d=1897.2).
+        let quad = HutSearchRecipe {
+            target: (0.0, 0.0),
+            target_radius: 512.0,
+            hut_radius: 256.0,
+            center_biome: None,
+        };
+        for (min_count, expected) in [(2, 1), (3, 0)] {
+            let filters = SearchFilters {
+                structure_count: StructureCountFilter::new(
+                    OverworldStructure::PillagerOutpost,
+                    min_count,
+                    1900,
+                ),
+                ..SearchFilters::default()
+            };
+            let (_, hits) = mc_seed_finder::find_confirmed_quad_with_filters(
+                54382,
+                1,
+                quad,
+                version,
+                None,
+                filters,
+                Some(1),
+            );
+            assert_eq!(
+                hits.len(),
+                expected,
+                "Java {version} quad outpost min {min_count}"
+            );
         }
     }
 }

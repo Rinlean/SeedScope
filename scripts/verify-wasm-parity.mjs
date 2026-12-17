@@ -8,6 +8,7 @@ import {
   encodeRequest,
   instantiateWasmEngine,
   parseSignedI64,
+  parseConditionsV1,
 } from "../web/wasm-abi.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -72,8 +73,10 @@ function buildApiQuery(req) {
     version: req.version,
     start_seed: String(req.startSeed),
     count: String(req.count),
-    spawn_radius: String(req.targetRadius),
-    hut_radius: String(req.hutRadius),
+    ...(req.mode === "general" ? {} : {
+      spawn_radius: String(req.targetRadius),
+      hut_radius: String(req.hutRadius),
+    }),
     threads: "2",
   });
   if (req.targetKind === "estimated_spawn") {
@@ -86,6 +89,7 @@ function buildApiQuery(req) {
     params.set("target_z", String(req.targetZ));
     params.set("target_dimension", "nether");
   }
+  if (req.conditions_v1) params.set("conditions_v1", req.conditions_v1);
   if (req.targetBiome) params.set("target_biome", req.targetBiome);
   if (req.centerBiome) params.set("center_biome", req.centerBiome);
   if (req.nearbyBiome) params.set("nearby_biome", req.nearbyBiome);
@@ -97,6 +101,27 @@ function buildApiQuery(req) {
   }
   if (req.villageRadius !== undefined && req.villageRadius !== null) {
     params.set("village_radius", String(req.villageRadius));
+  }
+  if (req.structure !== undefined && req.structure !== null) {
+    params.set("structure", String(req.structure));
+  }
+  if (req.minStructures !== undefined && req.minStructures !== null) {
+    params.set("min_structures", String(req.minStructures));
+  }
+  if (req.structureRadius !== undefined && req.structureRadius !== null) {
+    params.set("structure_radius", String(req.structureRadius));
+  }
+  if (req.clusterStructure !== undefined && req.clusterStructure !== null) {
+    params.set("cluster_structure", String(req.clusterStructure));
+  }
+  if (req.clusterCount !== undefined && req.clusterCount !== null) {
+    params.set("cluster_count", String(req.clusterCount));
+  }
+  if (req.clusterRadius !== undefined && req.clusterRadius !== null) {
+    params.set("cluster_radius", String(req.clusterRadius));
+  }
+  if (req.clusterSearchRadius !== undefined && req.clusterSearchRadius !== null) {
+    params.set("cluster_search_radius", String(req.clusterSearchRadius));
   }
   if (req.minBiomes !== undefined && req.minBiomes !== null) {
     params.set("min_biomes", String(req.minBiomes));
@@ -167,7 +192,7 @@ function assertMatchesApi(label, wasmRes, apiJson, req) {
     assert.equal(w.afkX, a.afkX, `${label}[${i}]: afkX mismatch`);
     assert.equal(w.afkZ, a.afkZ, `${label}[${i}]: afkZ mismatch`);
     assert.deepEqual(w.huts, a.huts, `${label}[${i}]: huts mismatch`);
-    if (req.targetKind === "nether" || req.targetKind === "estimated_spawn") {
+    if (req.mode === "general" || req.targetKind === "nether" || req.targetKind === "estimated_spawn") {
       assert.equal(wasmRes.hasExplicitTarget, true, `${label}: hasExplicitTarget`);
       assert.equal(w.targetX, a.targetX, `${label}[${i}]: targetX mismatch`);
       assert.equal(w.targetZ, a.targetZ, `${label}[${i}]: targetZ mismatch`);
@@ -585,7 +610,296 @@ async function main() {
           assert.equal(res.results[0].seed, "257");
         },
       },
+      {
+        label: "structure-igloo-boundary-1913 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1913,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-igloo-boundary-1914 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1914,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-outpost-boundary-1432 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1432,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-outpost-boundary-1433 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1433,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-outpost-nether-257-388-v1.21.1 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 904,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 388,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-outpost-nether-257-389-v1.21.1 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "nether",
+          startSeed: "257",
+          count: "1",
+          targetX: 500,
+          targetZ: 490,
+          targetRadius: 16,
+          hutRadius: 128,
+          minVillages: 1,
+          villageRadius: 904,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 389,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "257");
+        },
+      },
+      {
+        label: "structure-cluster-village-2120-r272 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 272,
+          clusterSearchRadius: 1601,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-cluster-village-2120-s1600 (rejected)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1600,
+        },
+        check(res) {
+          assert.equal(res.results.length, 0);
+        },
+      },
+      {
+        label: "structure-cluster-village-2120-r273-s1601 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-cluster-outpost-2120-r330-v1.21.1 (matched)",
+        req: {
+          mode: "double",
+          version: "1.21.1",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "pillager_outpost",
+          clusterCount: 2,
+          clusterRadius: 330,
+          clusterSearchRadius: 1500,
+        },
+        check(res) {
+          assert.equal(res.results.length, 1);
+          assert.equal(res.results[0].seed, "2120");
+        },
+      },
+      {
+        label: "structure-cluster-triple-village-0-10000",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "10000",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 3,
+          clusterRadius: 550,
+          clusterSearchRadius: 2000,
+        },
+        check(res) {
+          assert.equal(res.results.length, 9);
+          assert.equal(res.results[0].seed, "2142");
+        },
+      },
+      {
+        label: "structure-cluster-estimated-spawn-2000-550",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "2000",
+          count: "550",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 320,
+          clusterSearchRadius: 1500,
+        },
+        check(res) {
+          assert.deepEqual(
+            res.results.map((r) => r.seed),
+            ["2142", "2260", "2491"],
+          );
+        },
+      },
     ];
+
+    for (const version of ["1.21.1", "1.21.4"]) {
+      const general = { mode: "general", version, startSeed: "257", count: "1" };
+      for (const [mode, startSeed] of [["general", "257"], ["double", "2120"], ["quad", "26298249187672994"]]) {
+        for (const reject of [false, true]) {
+          const rows = [
+            { kind: "nearby", radius: 16, step: 4, biomes: ["mushroom_fields"], rule: "none" },
+            { kind: "nearby", radius: 5, step: 16, shape: "square", y: 319, biomes: ["mushroom_fields"], rule: reject ? "any" : "none" },
+            { kind: "target", biomes: ["mushroom_fields", "badlands"], rule: "none", y: -64 },
+          ];
+          cases.push({
+            label: `composed ${mode} ${version} reject=${reject}`,
+            req: { mode, startSeed, count: "1", version, targetKind: "origin",
+              ...(mode === "general" ? {} : { targetRadius: 512, hutRadius: 128 }),
+              conditions_v1: JSON.stringify(rows) },
+            check(res) { assert.equal(res.results.length, reject ? 0 : 1); },
+          });
+        }
+      }
+      cases.push({
+        label: "estimated spawn with count, cluster and diversity " + version,
+        req: { ...general, targetKind: "estimated_spawn", count: "3", conditions_v1: JSON.stringify([
+          { kind: "count", structure: "village", minimum: 1, radius: 2048 },
+          { kind: "cluster", structure: "village", minimum: 2, radius: 4096, cluster_radius: 1024 },
+          { kind: "diversity", minimum: 2, radius: 128, shape: "square", step: 16 },
+        ]) },
+        check(res) { assert.ok(res.results.length > 0); },
+      });
+      cases.push({
+        label: "general projected target " + version,
+        req: { ...general, targetKind: "nether", targetX: 500, targetZ: 490, targetBiome: "swamp" },
+        check(res) {
+          assert.deepEqual(res.results, [{ seed: "257", seedBigInt: 257n, targetX: 4000, targetZ: 3920 }]);
+        },
+      }, {
+        label: "general village near estimated spawn " + version,
+        req: { ...general, targetKind: "estimated_spawn", minVillages: 1, villageRadius: 2048 },
+        check(res) { assert.equal(res.results.length, 1); },
+      }, {
+        label: "general exact signed origin " + version,
+        req: { ...general, targetKind: "origin", startSeed: "-9007199254754573", minVillages: 1, villageRadius: 2048 },
+        check(res) {
+          assert.deepEqual(res.results, [{
+            seed: "-9007199254754573", seedBigInt: -9007199254754573n, targetX: 0, targetZ: 0,
+          }]);
+        },
+      });
+      assert.equal(engine.validate(general).ok, false);
+      assert.throws(() => encodeRequest({ ...general, targetRadius: 0 }), /hut radii/);
+    }
 
     for (const testCase of cases) {
       const apiResp = await fetch(`${server.url}/api/search?${buildApiQuery(testCase.req)}`);
@@ -719,6 +1033,37 @@ async function main() {
           hutRadius: 128,
           minVillages: 1,
           villageRadius: 480,
+        },
+      },
+      {
+        label: "cli-structure-outpost-2120-1433",
+        args: [
+          "search",
+          "1",
+          "--start-seed",
+          "2120",
+          "--mode",
+          "double",
+          "--structure",
+          "pillager_outpost",
+          "--min-structures",
+          "1",
+          "--structure-radius",
+          "1433",
+          "--threads",
+          "2",
+        ],
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1433,
         },
       },
     ];
@@ -1045,6 +1390,190 @@ async function main() {
           biomeDiversityRadius: 85,
         },
       },
+      {
+        label: "structure-incomplete",
+        expectedError: "IncompleteStructureCount",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+        },
+      },
+      {
+        label: "structure-unsupported-desert-pyramid",
+        expectedError: "InvalidStructureType",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "desert_pyramid",
+          minStructures: 1,
+          structureRadius: 1024,
+        },
+      },
+      {
+        label: "structure-min-0",
+        expectedError: "InvalidMinStructures",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 0,
+          structureRadius: 1024,
+        },
+      },
+      {
+        label: "structure-radius-4097",
+        expectedError: "InvalidStructureRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 4097,
+        },
+      },
+      {
+        label: "structure-outpost-area-out-of-bounds",
+        expectedError: "InvalidStructureCountArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: 2147483136,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1,
+        },
+      },
+      {
+        label: "cluster-incomplete",
+        expectedError: "IncompleteStructureCluster",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+        },
+      },
+      {
+        label: "cluster-unsupported-structure",
+        expectedError: "InvalidClusterStructure",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "desert_pyramid",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+      },
+      {
+        label: "cluster-count-1",
+        expectedError: "InvalidClusterCount",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 1,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
+        },
+      },
+      {
+        label: "cluster-radius-0",
+        expectedError: "InvalidClusterRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 0,
+          clusterSearchRadius: 1601,
+        },
+      },
+      {
+        label: "cluster-search-radius-4097",
+        expectedError: "InvalidClusterSearchRadius",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "0",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 4097,
+        },
+      },
+      {
+        label: "cluster-outpost-area-out-of-bounds",
+        expectedError: "InvalidStructureClusterArea",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "overworld",
+          startSeed: "0",
+          count: "1",
+          targetX: 2147483136,
+          targetZ: 0,
+          targetRadius: 1,
+          hutRadius: 1,
+          clusterStructure: "pillager_outpost",
+          clusterCount: 2,
+          clusterRadius: 256,
+          clusterSearchRadius: 1,
+        },
+      },
     ];
 
     for (const invalid of invalidCases) {
@@ -1064,18 +1593,114 @@ async function main() {
     assert.equal(truncated.ok, false);
     assert.equal(truncated.errorName, "MalformedRequest");
 
+    const row = { kind: "target", biomes: ["swamp"] };
+    const params = { mode: "general", count: 1, conditions_v1: JSON.stringify([row, row]) };
+    assert.throws(() => parseConditionsV1('[{"kind":"target","ki\\u006ed":"target","biomes":["swamp"]}]'), /Duplicate/);
+    assert.throws(() => parseConditionsV1(JSON.stringify([row, { ...row, extra: 1 }])), /Row 2/);
+    assert.throws(() => parseConditionsV1(JSON.stringify([{ ...row, biomes: ["pale_garden"] }]), "1.21.1"), /Row 1/);
+    assert.throws(() => encodeRequest({ ...params, targetBiome: "swamp" }), /mix/);
+    const wire = encodeRequest(params);
+    assert.equal(wire.length, 134);
+    for (const [offset, value] of [
+      [112, 255], [115, 255], [116, 255], [118, 255], [119, 255],
+      [126, 0], [128, 255], [131, 255], [132, 255], [133, 255],
+    ]) {
+      const invalid = wire.slice();
+      invalid[offset] = value;
+      for (const result of [engine.validate(invalid), engine.scan(invalid)]) {
+        assert.equal(result.ok, false, `bad condition wire at ${offset}`);
+        if (offset >= 126) assert.match(result.error, /row 2/);
+      }
+    }
+    for (let end = 117; end < wire.length; end++) {
+      const cut = wire.slice(0, end);
+      cut[112] = end - 116;
+      assert.equal(engine.scan(cut).ok, false, `truncated row at ${end}`);
+    }
+
     const wrongVersion = encodeRequest(cases[0].req);
     new DataView(wrongVersion.buffer, wrongVersion.byteOffset, wrongVersion.byteLength).setUint32(
       0,
-      ABI_VERSION + 99,
+      8,
       true,
     );
     const badVer = engine.scan(wrongVersion);
     assert.equal(badVer.ok, false);
     assert.equal(badVer.errorName, "UnsupportedAbiVersion");
 
+    // Biome grid byte-for-byte parity between WASM wasm_biomes and native GET /api/biomes
+    const biomeCases = [
+      { label: "biome-2120-s4-1.21.4", seed: "2120", version: "1.21.4", scale: 4, x: -60, z: -110, width: 64, height: 48 },
+      { label: "biome-257-s1-1.21.1", seed: "257", version: "1.21.1", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
+      { label: "biome-257-s1-1.21.4", seed: "257", version: "1.21.4", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
+      { label: "biome-neg64-s16-1.21.4", seed: "-9007199254754573", version: "1.21.4", scale: 16, x: -16, z: -16, width: 32, height: 32 },
+      { label: "biome-big64-s64-1.21.1", seed: "9007199254740993", version: "1.21.1", scale: 64, x: -8, z: -8, width: 16, height: 16 },
+    ];
+    for (const bc of biomeCases) {
+      const qs = new URLSearchParams({
+        seed: bc.seed,
+        version: bc.version,
+        scale: String(bc.scale),
+        x: String(bc.x),
+        z: String(bc.z),
+        width: String(bc.width),
+        height: String(bc.height),
+      });
+      const apiResp = await fetch(`${server.url}/api/biomes?${qs}`);
+      assert.equal(apiResp.status, 200, `${bc.label}: expected /api/biomes 200`);
+      const apiBytes = new Uint8Array(await apiResp.arrayBuffer());
+      const wasmRes = engine.biomes(bc);
+      assert.equal(wasmRes.ok, true, `${bc.label}: expected WASM biomes ok`);
+      assert.equal(wasmRes.abiVersion, ABI_VERSION, bc.label);
+      assert.equal(wasmRes.width, bc.width, bc.label);
+      assert.equal(wasmRes.height, bc.height, bc.label);
+      assert.equal(wasmRes.scale, bc.scale, bc.label);
+      assert.deepEqual(wasmRes.biomes, apiBytes, `${bc.label}: WASM biome bytes differ from native /api/biomes`);
+    }
+
+    const badBiomeScale = engine.biomes({ seed: "2120", version: "1.21.4", scale: 8, x: 0, z: 0, width: 16, height: 16 });
+    assert.equal(badBiomeScale.ok, false);
+    assert.equal(badBiomeScale.errorName, "InvalidBiomeMapRequest");
+
+    // Structure pins exact parity between WASM wasm_structures and native GET /api/structures
+    const structureCases = [
+      { label: "struct-2120-all-1.21.4", seed: "2120", version: "1.21.4", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
+      { label: "struct-2120-all-1.21.1", seed: "2120", version: "1.21.1", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
+      { label: "struct-257-outpost-1.21.4", seed: "257", version: "1.21.4", minX: 4000, maxX: 4500, minZ: 4000, maxZ: 4500, structures: ["pillager_outpost"] },
+      { label: "struct-neg64-outpost-1.21.4", seed: "-9007199254754573", version: "1.21.4", minX: 800, maxX: 900, minZ: -900, maxZ: -800, structures: ["pillager_outpost"] },
+      { label: "struct-2120-village-igloo-1.21.4", seed: "2120", version: "1.21.4", minX: -2000, maxX: 2000, minZ: -2000, maxZ: 2000, structures: ["village", "igloo"] },
+    ];
+    for (const sc of structureCases) {
+      const qs = new URLSearchParams({
+        seed: sc.seed,
+        version: sc.version,
+        min_x: String(sc.minX),
+        max_x: String(sc.maxX),
+        min_z: String(sc.minZ),
+        max_z: String(sc.maxZ),
+      });
+      if (sc.structures) qs.set("structures", sc.structures.join(","));
+      const apiResp = await fetch(`${server.url}/api/structures?${qs}`);
+      assert.equal(apiResp.status, 200, `${sc.label}: expected /api/structures 200`);
+      const apiPayload = await apiResp.json();
+      assert.equal(apiPayload.seed, sc.seed, `${sc.label}: exact seed string`);
+      const wasmRes = engine.structures(sc);
+      assert.equal(wasmRes.ok, true, `${sc.label}: expected WASM structures ok`);
+      assert.equal(wasmRes.abiVersion, ABI_VERSION, sc.label);
+      assert.deepEqual(wasmRes.structures, apiPayload.structures, `${sc.label}: WASM structures differ from native /api/structures`);
+    }
+
+    const badStructEmpty = engine.structures({ seed: "2120", version: "1.21.4", minX: -100, maxX: 100, minZ: -100, maxZ: 100, structures: [] });
+    assert.equal(badStructEmpty.ok, false);
+    assert.equal(badStructEmpty.errorName, "InvalidStructureMapRequest");
+    const badStructSpan = engine.structures({ seed: "2120", version: "1.21.4", minX: 0, maxX: 16385, minZ: 0, maxZ: 100 });
+    assert.equal(badStructSpan.ok, false);
+    assert.equal(badStructSpan.errorName, "InvalidStructureMapRequest");
+    const badStructApi = await fetch(`${server.url}/api/structures?seed=2120&min_x=0&max_x=16385&min_z=0&max_z=100`);
+    assert.equal(badStructApi.status, 400);
+
     console.log(
-      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, and ${invalidCases.length + 2} validation error cases matched native output.`,
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, and ${invalidCases.length + 5} validation error cases matched native output.`,
     );
   } finally {
     await server.stop();

@@ -52,6 +52,7 @@ export function createHttpRunner(apiBase) {
   }
 
   return {
+    kind: "http",
     engineName: "the Rust engine",
     badgeLabel: "Local engine ready",
     stopNotice: "Stopping after the current request finishes…",
@@ -65,8 +66,10 @@ export function createHttpRunner(apiBase) {
         version: config.version,
         start_seed: config.startSeed,
         count: config.count,
-        spawn_radius: config.spawnRadius,
-        hut_radius: config.hutRadius,
+        ...(config.mode === "general" ? {} : {
+          spawn_radius: config.spawnRadius,
+          hut_radius: config.hutRadius,
+        }),
         threads: config.threads,
       });
       if (config.targetKind === "spawn") {
@@ -76,20 +79,8 @@ export function createHttpRunner(apiBase) {
         params.set("target_z", config.target.z);
         if (config.target.dimension === "nether") params.set("target_dimension", "nether");
       }
-      if (config.targetBiome) params.set("target_biome", config.targetBiome);
       if (config.centerBiome) params.set("center_biome", config.centerBiome);
-      if (config.nearbyBiome) {
-        params.set("nearby_biome", config.nearbyBiome);
-        params.set("nearby_biome_radius", config.nearbyRadius);
-      }
-      if (config.minVillages) {
-        params.set("min_villages", config.minVillages);
-        params.set("village_radius", config.villageRadius);
-      }
-      if (config.minBiomes) {
-        params.set("min_biomes", config.minBiomes);
-        params.set("biome_diversity_radius", config.biomeDiversityRadius);
-      }
+      params.set("conditions_v1", JSON.stringify(config.conditions));
       try {
         await post("start", params, signal);
         return { aborted: false };
@@ -117,6 +108,68 @@ export function createHttpRunner(apiBase) {
         throw error;
       }
     },
+    async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
+      const params = new URLSearchParams({
+        seed: String(seed),
+        version,
+        scale: String(scale),
+        x: String(x),
+        z: String(z),
+        width: String(width),
+        height: String(height),
+      });
+      let response;
+      try {
+        response = await fetch(`${apiBase}/api/biomes?${params}`, { signal });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        error.unreachable = true;
+        throw error;
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        const error = new Error(payload.error || "Failed to generate biome map.");
+        error.status = response.status;
+        throw error;
+      }
+      const biomes = new Uint8Array(await response.arrayBuffer());
+      if (biomes.byteLength !== width * height) {
+        throw new Error("Biome map response size mismatch.");
+      }
+      return { width, height, scale, biomes };
+    },
+    async sampleStructures({ seed, version, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
+      const params = new URLSearchParams({
+        seed: String(seed),
+        version,
+        min_x: String(minX),
+        max_x: String(maxX),
+        min_z: String(minZ),
+        max_z: String(maxZ),
+      });
+      if (Array.isArray(structures) && structures.length > 0) {
+        params.set("structures", structures.join(","));
+      }
+      let response;
+      try {
+        response = await fetch(`${apiBase}/api/structures?${params}`, { signal });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        error.unreachable = true;
+        throw error;
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        const error = new Error(payload.error || "Failed to load structures.");
+        error.status = response.status;
+        throw error;
+      }
+      const payload = await response.json();
+      if (!Array.isArray(payload.structures)) {
+        throw new Error("Structure map response payload malformed.");
+      }
+      return { structures: payload.structures };
+    },
   };
 }
 
@@ -133,19 +186,13 @@ function wasmParams(config) {
     targetZ: target?.z,
     targetRadius: config.spawnRadius,
     hutRadius: config.hutRadius,
-    targetBiome: config.targetBiome,
     centerBiome: config.centerBiome,
-    nearbyBiome: config.nearbyBiome,
-    nearbyBiomeRadius: config.nearbyBiome ? config.nearbyRadius : undefined,
-    minVillages: config.minVillages ? config.minVillages : undefined,
-    villageRadius: config.minVillages ? config.villageRadius : undefined,
-    minBiomes: config.minBiomes ? config.minBiomes : undefined,
-    biomeDiversityRadius: config.minBiomes ? config.biomeDiversityRadius : undefined,
+    conditions_v1: JSON.stringify(config.conditions),
   };
 }
 
 function chunkLimits(config) {
-  if (config.nearbyBiome || config.minBiomes) {
+  if (config.mode === "general" || config.conditions.some(row => row.kind === "nearby" || row.kind === "diversity")) {
     return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
   }
   if (config.targetKind === "spawn") return { chunk: SPAWN_CHUNK, subChunk: SPAWN_SUBCHUNK };
@@ -178,6 +225,7 @@ export function createWasmRunner({
 } = {}) {
   let compiled = null;
   let pool = []; // Array<{ worker: Worker, ready: Promise<void> }>
+  let mapSlot = null; // Dedicated worker for interactive biome map rendering
   let poolAbort = new AbortController();
   let nextRequest = 0;
 
@@ -190,9 +238,9 @@ export function createWasmRunner({
     return compiled;
   }
 
-  function request(worker, message, doneTypes, signal) {
+  function request(worker, message, doneTypes, signal, { abortOnPoolReset = true } = {}) {
     const key = message.requestId ?? message.jobId;
-    const resetSignal = poolAbort.signal;
+    const resetSignal = abortOnPoolReset ? poolAbort.signal : null;
     return new Promise((resolve, reject) => {
       const onMessage = ({ data }) => {
         if ((data.requestId ?? data.jobId) !== key) return;
@@ -216,16 +264,38 @@ export function createWasmRunner({
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
         signal?.removeEventListener("abort", onAbort);
-        resetSignal.removeEventListener("abort", onReset);
+        resetSignal?.removeEventListener("abort", onReset);
       };
       if (signal?.aborted) return void resolve({ aborted: true });
-      if (resetSignal.aborted) return void reject(new Error("Search worker was terminated"));
+      if (resetSignal?.aborted) return void reject(new Error("Search worker was terminated"));
       worker.addEventListener("message", onMessage);
       worker.addEventListener("error", onError);
       signal?.addEventListener("abort", onAbort, { once: true });
-      resetSignal.addEventListener("abort", onReset, { once: true });
+      resetSignal?.addEventListener("abort", onReset, { once: true });
       worker.postMessage(message);
     });
+  }
+
+  async function ensureMapWorker() {
+    if (!mapSlot) {
+      const wasmModule = await compile();
+      const worker = new Worker(workerUrl, { type: "module" });
+      const slot = { worker, ready: null };
+      slot.ready = request(
+        worker,
+        { type: "init", requestId: `map-init-${nextRequest++}`, wasmModule },
+        ["ready"],
+        undefined,
+        { abortOnPoolReset: false },
+      ).catch((error) => {
+        if (mapSlot === slot) mapSlot = null;
+        worker.terminate();
+        throw error;
+      });
+      mapSlot = slot;
+    }
+    await mapSlot.ready;
+    return mapSlot.worker;
   }
 
   async function ensurePool(size) {
@@ -267,6 +337,7 @@ export function createWasmRunner({
   }
 
   return {
+    kind: "wasm",
     engineName: "the in-browser WASM engine",
     badgeLabel: "In-browser engine",
     stopNotice: "Stopping search…",
@@ -449,6 +520,51 @@ export function createWasmRunner({
         }
         fillIdle();
       });
+    },
+    async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
+      const prepared = await raceAbort(ensureMapWorker(), signal);
+      if (prepared.aborted) throw new DOMException("Biome sample aborted", "AbortError");
+      const worker = prepared.value;
+      const res = await request(
+        worker,
+        {
+          type: "biomes",
+          requestId: `biomes-${nextRequest++}`,
+          params: { seed: String(seed), version, scale, x, z, width, height },
+        },
+        ["biomes"],
+        signal,
+        { abortOnPoolReset: false },
+      );
+      if (res.aborted || signal?.aborted) {
+        throw new DOMException("Biome sample aborted", "AbortError");
+      }
+      return {
+        width: res.width,
+        height: res.height,
+        scale: res.scale,
+        biomes: res.biomes,
+      };
+    },
+    async sampleStructures({ seed, version, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
+      const prepared = await raceAbort(ensureMapWorker(), signal);
+      if (prepared.aborted) throw new DOMException("Structure sample aborted", "AbortError");
+      const worker = prepared.value;
+      const res = await request(
+        worker,
+        {
+          type: "structures",
+          requestId: `structures-${nextRequest++}`,
+          params: { seed: String(seed), version, minX, maxX, minZ, maxZ, structures },
+        },
+        ["structures"],
+        signal,
+        { abortOnPoolReset: false },
+      );
+      if (res.aborted || signal?.aborted) {
+        throw new DOMException("Structure sample aborted", "AbortError");
+      }
+      return { structures: res.structures };
     },
   };
 }

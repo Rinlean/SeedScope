@@ -74,10 +74,16 @@ window.__runStaticCheck = async () => {
     set("threads", cfg.threads ?? 4);
     set("spawn-radius", cfg.spawnRadius ?? 512);
     set("hut-radius", cfg.hutRadius ?? 128);
-    set("target-biome", cfg.targetBiome ?? "");
     set("center-biome", cfg.centerBiome ?? "");
-    set("nearby-biome", cfg.nearbyBiome ?? "");
-    set("nearby-biome-radius", cfg.nearbyRadius ?? "");
+    $("clear-conditions").click();
+    for (const [kind, name] of [["target", cfg.targetBiome], ["nearby", cfg.nearbyBiome]]) {
+      if (!name) continue;
+      set("row-kind", kind);
+      $("add-row").click();
+      const row = $("condition-rows").lastElementChild;
+      set(row.querySelector('[data-key="biomes"]').id, name);
+      if (kind === "nearby") set(row.querySelector('[data-key="radius"]').id, cfg.nearbyRadius);
+    }
     set("start-seed", cfg.startSeed);
     set("seed-count", cfg.count);
     const started = performance.now();

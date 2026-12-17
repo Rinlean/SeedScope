@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { launchChrome } from "./chrome-cdp.mjs";
 import { assertKnownSearches, drivePage } from "./static-browser-smoke.mjs";
 
@@ -58,6 +59,21 @@ for (const name of EXPECTED_FILES) {
 
 const wasmBytes = files.get("mc_seed_finder.wasm");
 assert.deepEqual([...wasmBytes.subarray(0, 4)], [0x00, 0x61, 0x73, 0x6d], "mc_seed_finder.wasm missing WASM magic header");
+
+// Surface missing WASI imports directly before Chrome reports a generic worker failure.
+const { createWasiImports, instantiateWasmEngine } = await import(pathToFileURL(join(siteDir, "wasm-abi.mjs")));
+await instantiateWasmEngine(wasmBytes);
+const memory = new WebAssembly.Memory({ initial: 1 });
+const { clock_time_get } = createWasiImports(() => memory).wasi_snapshot_preview1;
+const time = new DataView(memory.buffer);
+const before = BigInt(Date.now()) * 1_000_000n;
+assert.equal(clock_time_get(0, 1n, 8), 0);
+assert.ok(time.getBigUint64(8, true) >= before && time.getBigUint64(8, true) <= BigInt(Date.now()) * 1_000_000n);
+const start = performance.now();
+assert.equal(clock_time_get(1, 1n, 8), 0);
+const monotonic = Number(time.getBigUint64(8, true));
+assert.ok(monotonic >= Math.floor(start * 1e6) && monotonic <= performance.now() * 1e6);
+assert.equal(clock_time_get(99, 1n, 8), 28);
 
 const indexHtml = files.get("index.html").toString("utf8");
 assert.doesNotMatch(indexHtml, /\b(?:src|href)\s*=\s*["']\//i, "index.html must not contain root-absolute asset URLs");

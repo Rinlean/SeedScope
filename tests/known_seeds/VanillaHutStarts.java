@@ -7,14 +7,25 @@ class VanillaHutStarts {
         boolean sampleCenters = args.length > 0 && args[0].equals("--center-biomes");
         boolean climateSpawn = args.length > 0 && args[0].equals("--spawn-climate");
         boolean villages = args.length > 0 && args[0].equals("--villages");
-        String[] fixtureArgs = sampleCenters || climateSpawn || villages
-            ? Arrays.copyOfRange(args, 1, args.length) : args;
+        String structureSetName = null;
+        String[] fixtureArgs;
+        if (args.length > 1 && args[0].equals("--structure-set")) {
+            structureSetName = args[1];
+            fixtureArgs = Arrays.copyOfRange(args, 2, args.length);
+        } else if (sampleCenters || climateSpawn || villages) {
+            if (villages) structureSetName = "villages";
+            fixtureArgs = Arrays.copyOfRange(args, 1, args.length);
+        } else {
+            fixtureArgs = args;
+        }
         if (climateSpawn ? fixtureArgs.length != 1 : fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
             throw new IllegalArgumentException("Usage: VanillaHutStarts SEED REGION_X REGION_Z ..."
                 + " or VanillaHutStarts --villages SEED REGION_X REGION_Z ..."
+                + " or VanillaHutStarts --structure-set SET_NAME SEED REGION_X REGION_Z ..."
                 + " or VanillaHutStarts --center-biomes SEED BLOCK_X BLOCK_Z ..."
                 + " or VanillaHutStarts --spawn-climate SEED");
         }
+        final String selectedSet = structureSetName;
         long seed = Long.parseLong(fixtureArgs[0]);
         // Mojang's 1.21.4 mappings name these SharedConstants and Bootstrap.
         ab.a();
@@ -30,7 +41,7 @@ class VanillaHutStarts {
             (resources, reloadables, registries, dimensions) -> {
                 try (resources) {
                     inspect(seed, fixtureArgs, resources, registries.a(), dimensions,
-                        sampleCenters, climateSpawn, villages);
+                        sampleCenters, climateSpawn, villages, selectedSet);
                     return null;
                 } catch (Exception error) {
                     throw new RuntimeException(error);
@@ -39,7 +50,7 @@ class VanillaHutStarts {
     }
 
     static void inspect(long seed, String[] args, auf resources, kf registry, edo dimensions,
-            boolean sampleCenters, boolean climateSpawn, boolean villages) throws Exception {
+            boolean sampleCenters, boolean climateSpawn, boolean villages, String structureSetName) throws Exception {
         var stem = dimensions.a(eau.b).orElseThrow();
         var generator = dimensions.a();
         var height = dgl.e(stem.a().a().n(), stem.a().a().o());
@@ -60,7 +71,7 @@ class VanillaHutStarts {
         var options = new edr(seed, true, false);
         // Generating starts only uses the manager to read and write the supplied chunk.
         var structureManager = new dhf(null, options, null);
-        var structureSet = registry.e(mc.aW).a(akv.b(villages ? "villages" : "swamp_huts"));
+        var structureSet = registry.e(mc.aW).a(akv.b(structureSetName != null ? structureSetName : "swamp_huts"));
         var placement = (eoi) structureSet.b();
         System.out.printf("seed=%d height=[%d,%d) structures=%b spacing=%d separation=%d salt=%d spread=%s%n",
             seed, height.L_(), height.L_() + height.M_(), structureManager.a(),
@@ -83,7 +94,7 @@ class VanillaHutStarts {
                 if (structureManager.a()) {
                     generator.a(registry, state, structureManager, chunk, templates, dgj.i);
                 }
-                if (villages) {
+                if (structureSetName != null) {
                     String foundId = "absent";
                     String foundPoint = "none";
                     String foundBiome = "unknown";
@@ -116,8 +127,9 @@ class VanillaHutStarts {
                                 kc.a(pt.w()), noise.b()).e().orElseThrow().a().toString();
                         }
                     }
-                    System.out.printf("region=(%d,%d) chunk=%s biome=%s sample=%s village=%s%n",
-                        regionX, regionZ, pos, foundBiome, foundPoint, foundId);
+                    String field = villages ? "village" : "start";
+                    System.out.printf("region=(%d,%d) chunk=%s biome=%s sample=%s %s=%s%n",
+                        regionX, regionZ, pos, foundBiome, foundPoint, field, foundId);
                 } else {
                     var hut = structureSet.a().getFirst().a().a();
                     var hutContext = new enn.a(registry, generator, biomeSource, noise, templates,

@@ -119,6 +119,24 @@ const harnessHtml = `<!doctype html>
         },
       });
 
+      out.general = await runWorkerScan(worker1, {
+        jobId: "general",
+        params: {
+          mode: "general", version: "1.21.4", targetKind: "nether",
+          targetX: 500, targetZ: 490, targetBiome: "swamp", startSeed: "257", count: "1",
+        },
+      });
+
+      const composed = {
+        mode: "general", version: "1.21.4", targetKind: "estimated_spawn",
+        startSeed: "-9007199254754573", count: "8",
+        conditions_v1: JSON.stringify([
+          { kind: "nearby", radius: 32, rule: "none", biomes: ["mushroom_fields"] },
+          { kind: "nearby", radius: 128, y: 80, step: 4, shape: "square", rule: "none", biomes: ["badlands"] },
+        ]),
+      };
+      out.composed = await runWorkerScan(worker1, { jobId: "composed", params: composed, chunkSize: 2 });
+      out.replay = await runWorkerScan(worker1, { jobId: "replay", params: composed, chunkSize: 8 });
       // Exact negative 64-bit seed
       out.negativeSeed = await runWorkerScan(worker1, {
         jobId: "neg-64",
@@ -250,6 +268,102 @@ const harnessHtml = `<!doctype html>
           hutRadius: 128,
           minVillages: 1,
           villageRadius: 480,
+        },
+      });
+
+      // Generalized structure count boundaries (igloo 1913 vs 1914; pillager_outpost 1432 vs 1433)
+      out.igloo1913 = await runWorkerScan(worker1, {
+        jobId: "igloo-1913",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1913,
+        },
+      });
+      out.igloo1914 = await runWorkerScan(worker1, {
+        jobId: "igloo-1914",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "igloo",
+          minStructures: 1,
+          structureRadius: 1914,
+        },
+      });
+      out.outpost1432 = await runWorkerScan(worker1, {
+        jobId: "outpost-1432",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1432,
+        },
+      });
+      out.outpost1433 = await runWorkerScan(worker1, {
+        jobId: "outpost-1433",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          structure: "pillager_outpost",
+          minStructures: 1,
+          structureRadius: 1433,
+        },
+      });
+
+      // Structure cluster boundaries on seed 2120 (village cluster r=272 vs r=273 inside 1601)
+      out.clusterVillage272 = await runWorkerScan(worker1, {
+        jobId: "cluster-village-272",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 272,
+          clusterSearchRadius: 1601,
+        },
+      });
+      out.clusterVillage273 = await runWorkerScan(worker1, {
+        jobId: "cluster-village-273",
+        params: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+          clusterStructure: "village",
+          clusterCount: 2,
+          clusterRadius: 273,
+          clusterSearchRadius: 1601,
         },
       });
 
@@ -444,6 +558,7 @@ const harnessHtml = `<!doctype html>
 
 const routes = new Map([
   ["/", { body: Buffer.from(harnessHtml, "utf8"), mime: "text/html; charset=utf-8" }],
+  ["/coordinate-plot.mjs", { file: resolve("web/coordinate-plot.mjs"), mime: "text/javascript; charset=utf-8" }],
   ["/wasm-abi.mjs", { file: resolve("web/wasm-abi.mjs"), mime: "text/javascript; charset=utf-8" }],
   ["/search-worker.mjs", { file: resolve("web/search-worker.mjs"), mime: "text/javascript; charset=utf-8" }],
   ["/mc_seed_finder.wasm", { file: wasmPath, mime: "application/wasm" }],
@@ -591,6 +706,12 @@ try {
   assert.ok(suite.readyByUrl.memoryBytes > 0, "worker must report positive WASM linear memory");
 
   // Verify incremental progress and confirmed matches on 0..10000
+  assert.equal(suite.general.terminal.type, "done");
+  assert.deepEqual(suite.general.matches, [{ seed: "257", targetX: 4000, targetZ: 3920 }]);
+  assert.equal(suite.composed.terminal.type, "done");
+  assert.equal(suite.composed.progressEvents.length, 4);
+  assert.ok(suite.composed.matches.length > 0);
+  assert.deepEqual(suite.composed.matches, suite.replay.matches);
   const origin = suite.chunkedOrigin;
   assert.equal(origin.terminal.type, "done");
   assert.equal(origin.terminal.scanned, "10000");
@@ -663,6 +784,24 @@ try {
   assert.equal(suite.village480.terminal.type, "done");
   assert.equal(suite.village480.matches.length, 1);
   assert.equal(suite.village480.matches[0].seed, "2120");
+
+  assert.equal(suite.igloo1913.terminal.type, "done");
+  assert.equal(suite.igloo1913.matches.length, 0);
+  assert.equal(suite.igloo1914.terminal.type, "done");
+  assert.equal(suite.igloo1914.matches.length, 1);
+  assert.equal(suite.igloo1914.matches[0].seed, "2120");
+
+  assert.equal(suite.outpost1432.terminal.type, "done");
+  assert.equal(suite.outpost1432.matches.length, 0);
+  assert.equal(suite.outpost1433.terminal.type, "done");
+  assert.equal(suite.outpost1433.matches.length, 1);
+  assert.equal(suite.outpost1433.matches[0].seed, "2120");
+
+  assert.equal(suite.clusterVillage272.terminal.type, "done");
+  assert.equal(suite.clusterVillage272.matches.length, 0);
+  assert.equal(suite.clusterVillage273.terminal.type, "done");
+  assert.equal(suite.clusterVillage273.matches.length, 1);
+  assert.equal(suite.clusterVillage273.matches[0].seed, "2120");
 
   // Verify validation & error reporting keep worker alive
   assert.equal(suite.validateBadBiome.type, "validated");

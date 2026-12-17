@@ -121,6 +121,57 @@ rows:
 | Off-origin meadow | `257` | (7, 5) | (260, 189) | (4156, 135, 3028), `meadow` | `minecraft:village_plains` |
 | Precision 64-bit seed | `-9007199254754573` | (-1, 0) | (-11, 9) | (-172, 73, 140), `plains` | `minecraft:village_plains` |
 
+## Overworld igloo starts
+
+The `igloos` structure set uses linear random spread (spacing 32 chunks,
+separation 8, salt `14357618`). Twelve checked regions across seeds `71`, `1`,
+`2`, `30`, `56`, and `2120` covered `snowy_plains`, `snowy_taiga`,
+`snowy_slopes`, a generation point at Y=62 below sea level, and rejected
+biomes. All 12/12 vanilla starts matched Cubiomes on Java 1.21.4 and 1.21.1.
+
+| Case | Seed | Region (X, Z) | Candidate chunk (X, Z) | Biome | Start |
+| --- | ---: | --- | --- | --- | --- |
+| Origin-radius igloo | `2120` | (1, 3) | (40, 112) | `snowy_taiga` | Present |
+
+That chunk center is `(648, 1800)`. Around origin, a radius of 1913 blocks
+excludes it and 1914 includes it.
+
+## Overworld pillager outposts
+
+The `pillager_outposts` structure set uses linear random spread (spacing 32
+chunks, separation 8, salt `165745296`) with `legacy_type_1` frequency `0.2`
+and a 10-chunk village exclusion zone. Thirty-three checked regions across
+seeds `0`, `2`, `2120`, `257`, `71`, `54382`, `-9007199254754573`, `16`,
+`29`, `33`, and `45` covered standard biomes; mountain biomes `meadow`,
+`cherry_grove`, `grove`, `snowy_slopes`, and `stony_peaks`; frequency
+rejection; village exclusion around both viable and non-viable candidate
+villages; and rejected biomes. All 33/33 matched Cubiomes on both Java
+versions.
+
+| Case | Seed | Region (X, Z) | Candidate chunk (X, Z) | Biome | Start |
+| --- | ---: | --- | --- | --- | --- |
+| Origin-radius outpost | `2120` | (-3, 1) | (-77, 46) | `taiga` | Present |
+
+The chunk center is `(-1224, 744)`. One of five `legacy_type_1` attempts is
+selected; attempts rejected by that frequency check or the village exclusion
+zone do not start an outpost.
+
+## Excluded desert pyramids and jungle temples
+
+Both `desert_pyramid` and `jungle_pyramid` inherit
+`SinglePieceStructure.findGenerationPoint`, which rejects a candidate when
+`getLowestY` is below sea level. Cubiomes' `isViableStructureTerrain`
+approximation (`NP_DEPTH >= 0.48`) can report terrain viable where vanilla
+produces no start.
+
+| Seed | Structure set | Region (X, Z) | Candidate chunk (X, Z) | Cubiomes `isViableStructurePos` / `isViableStructureTerrain` | Vanilla start |
+| ---: | --- | --- | --- | --- | --- |
+| `28` | `desert_pyramids` | (1, -1) | (49, -15) | `1` / `1` (false positive) | Absent |
+| `28` | `desert_pyramids` | (0, 1) | (7, 38) | `1` / `0` | Absent |
+
+These false positives are why both structure types are excluded from the
+verified filter set.
+
 ## Reproduce the vanilla checks
 
 Download the [official server jar][server] to
@@ -175,6 +226,10 @@ try {
     java -cp $classpath VanillaHutStarts --villages 54382 -2 -1 -1 -1 0 -1 0 0 1 0 1 1 -1 1 0 1
     java -cp $classpath VanillaHutStarts --villages 257 6 6 6 7 7 6 7 7 8 7 6 8 7 8 8 6 8 8 7 5 5 7
     java -cp $classpath VanillaHutStarts --villages -9007199254754573 -2 -1 -1 -1 0 -1 0 0 1 0 1 1 -1 0 -1 1 0 1
+
+    java -cp $classpath VanillaHutStarts --structure-set igloos 2120 1 3
+    java -cp $classpath VanillaHutStarts --structure-set pillager_outposts 2120 -3 1
+    java -cp $classpath VanillaHutStarts --structure-set desert_pyramids 28 1 -1 0 1
 } finally {
     Pop-Location
 }

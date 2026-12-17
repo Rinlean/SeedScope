@@ -7,9 +7,12 @@ use mc_seed_finder::{
         find_confirmed_double_near_spawn_with_biome, find_confirmed_quad_near_spawn_with_biome,
         EstimatedSpawnRecipe,
     },
+    structures::OverworldStructure,
     wasm_abi::{
-        decode_response, encode_request, handle_scan, handle_validate, AbiErrorCode, AbiResponse,
-        AbiTargetKind, ScanRequest, ABI_VERSION,
+        decode_biome_response, decode_response, decode_structure_response, encode_biome_request,
+        encode_request, encode_structure_request, handle_biomes, handle_scan, handle_structures,
+        handle_validate, AbiErrorCode, AbiResponse, AbiTargetKind, BiomeGridRequest,
+        BiomeGridResponse, ScanRequest, StructureGridRequest, StructureGridResponse, ABI_VERSION,
     },
     HutSearchRecipe,
 };
@@ -33,6 +36,13 @@ fn base_request(start_seed: i64, count: i64) -> ScanRequest {
         village_radius: None,
         min_biomes: None,
         biome_diversity_radius: None,
+        structure_type: None,
+        min_structures: None,
+        structure_radius: None,
+        cluster_structure: None,
+        cluster_count: None,
+        cluster_radius: None,
+        cluster_search_radius: None,
     }
 }
 
@@ -80,13 +90,13 @@ fn roundtrips_exact_i64_seeds_and_double_matches_for_2120_negative_and_2_pow_53(
         for (actual, expect) in matches.iter().zip(&expected) {
             assert_eq!(actual.seed, expect.seed);
             assert_eq!(actual.target, (0.0, 0.0));
-            assert_eq!(actual.afk, (expect.afk_x, expect.afk_z));
+            assert_eq!(actual.afk, Some((expect.afk_x, expect.afk_z)));
             assert_eq!(actual.huts.as_slice(), &expect.hut_coords());
         }
         if start_seed == 0 {
             assert_eq!(matches.len(), 12);
             assert_eq!(matches[0].seed, 2120);
-            assert_eq!(matches[0].afk, (-96.0, -360.0));
+            assert_eq!(matches[0].afk, Some((-96.0, -360.0)));
             assert_eq!(matches[0].huts, vec![(-200.0, -392.0), (8.0, -328.0)]);
         }
         if start_seed == -9_007_199_254_754_573 {
@@ -120,6 +130,13 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
                 village_radius: None,
                 min_biomes: None,
                 biome_diversity_radius: None,
+                structure_type: None,
+                min_structures: None,
+                structure_radius: None,
+                cluster_structure: None,
+                cluster_count: None,
+                cluster_radius: None,
+                cluster_search_radius: None,
             };
             let decoded = decode_response(&handle_scan(&encode_request(&req))).unwrap();
             let AbiResponse::Ok {
@@ -136,7 +153,7 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             if let Some(hit) = matches.first() {
                 assert_eq!(hit.seed, 257);
                 assert_eq!(hit.target, (4000.0, 3920.0));
-                assert_eq!(hit.afk, (4000.0, 3920.0));
+                assert_eq!(hit.afk, Some((4000.0, 3920.0)));
                 assert_eq!(hit.huts, vec![(3880.0, 3912.0), (4120.0, 3928.0)]);
             }
         }
@@ -160,6 +177,13 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             village_radius: None,
             min_biomes: None,
             biome_diversity_radius: None,
+            structure_type: None,
+            min_structures: None,
+            structure_radius: None,
+            cluster_structure: None,
+            cluster_count: None,
+            cluster_radius: None,
+            cluster_search_radius: None,
         };
         let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
         let AbiResponse::Ok {
@@ -192,7 +216,7 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].seed, expected[0].seed);
         assert_eq!(matches[0].target, (-184.5, 364.25));
-        assert_eq!(matches[0].afk, (expected[0].afk_x, expected[0].afk_z));
+        assert_eq!(matches[0].afk, Some((expected[0].afk_x, expected[0].afk_z)));
         assert_eq!(matches[0].huts.as_slice(), &expected[0].huts);
     }
 }
@@ -217,6 +241,13 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         village_radius: None,
         min_biomes: None,
         biome_diversity_radius: None,
+        structure_type: None,
+        min_structures: None,
+        structure_radius: None,
+        cluster_structure: None,
+        cluster_count: None,
+        cluster_radius: None,
+        cluster_search_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&double_req))).unwrap();
     let AbiResponse::Ok {
@@ -253,7 +284,7 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
             actual.target,
             (f64::from(expect.target.0), f64::from(expect.target.1))
         );
-        assert_eq!(actual.afk, (expect.hit.afk_x, expect.hit.afk_z));
+        assert_eq!(actual.afk, Some((expect.hit.afk_x, expect.hit.afk_z)));
         assert_eq!(actual.huts.as_slice(), &expect.hit.hut_coords());
     }
 
@@ -275,6 +306,13 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
         village_radius: None,
         min_biomes: None,
         biome_diversity_radius: None,
+        structure_type: None,
+        min_structures: None,
+        structure_radius: None,
+        cluster_structure: None,
+        cluster_count: None,
+        cluster_radius: None,
+        cluster_search_radius: None,
     };
     let decoded = decode_response(&handle_scan(&encode_request(&quad_req))).unwrap();
     let AbiResponse::Ok { matches, .. } = decoded else {
@@ -557,6 +595,7 @@ fn reports_structured_validation_errors_without_panicking() {
         };
         assert_eq!(matches.len(), expected);
     }
+
     for (radius, expected) in [(903_u32, 0_usize), (904_u32, 1_usize)] {
         let req = ScanRequest {
             target_kind: AbiTargetKind::CustomNether,
@@ -657,6 +696,259 @@ fn reports_structured_validation_errors_without_panicking() {
         assert_eq!(matches.len(), expected);
     }
 
+    // Generalized Overworld structure-count validation errors (ABI v4 codes 22..=26)
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(1),
+            structure_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteStructureCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: None,
+            min_structures: Some(1),
+            structure_radius: Some(1914),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteStructureCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(99),
+            min_structures: Some(1),
+            structure_radius: Some(1024),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureType,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(0),
+            structure_radius: Some(1024),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinStructures,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(257),
+            structure_radius: Some(1024),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidMinStructures,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(0),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            structure_type: Some(OverworldStructure::Igloo.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(4097),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: 2_147_483_136.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            structure_type: Some(OverworldStructure::PillagerOutpost.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(1),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureCountArea,
+    );
+
+    // Structure count roundtrip boundaries on seed 2120 (igloo 1913 vs 1914; outpost 1432 vs 1433)
+    // and Nether seed 257 (outpost 388 vs 389).
+    for (structure, r_miss, r_hit) in [
+        (OverworldStructure::Igloo, 1913_u32, 1914_u32),
+        (OverworldStructure::PillagerOutpost, 1432_u32, 1433_u32),
+    ] {
+        for (radius, expected) in [(r_miss, 0_usize), (r_hit, 1_usize)] {
+            let req = ScanRequest {
+                structure_type: Some(structure.abi_code()),
+                min_structures: Some(1),
+                structure_radius: Some(radius),
+                ..base_request(2120, 1)
+            };
+            let AbiResponse::Ok { matches, .. } =
+                decode_response(&handle_scan(&encode_request(&req))).unwrap()
+            else {
+                panic!("expected Ok");
+            };
+            assert_eq!(matches.len(), expected);
+        }
+    }
+    for (radius, expected) in [(388_u32, 0_usize), (389_u32, 1_usize)] {
+        let req = ScanRequest {
+            target_kind: AbiTargetKind::CustomNether,
+            target_x: 500.0,
+            target_z: 490.0,
+            target_radius: 16.0,
+            structure_type: Some(OverworldStructure::PillagerOutpost.abi_code()),
+            min_structures: Some(1),
+            structure_radius: Some(radius),
+            ..base_request(257, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
+
+    // Structure cluster validation errors
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(273),
+            cluster_search_radius: None,
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::IncompleteStructureCluster,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(99),
+            cluster_count: Some(2),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterStructure,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(1),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(33),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterCount,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(0),
+            cluster_search_radius: Some(1601),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            cluster_structure: Some(OverworldStructure::Village.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(273),
+            cluster_search_radius: Some(4097),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidClusterSearchRadius,
+    );
+    assert_err(
+        &encode_request(&ScanRequest {
+            target_kind: AbiTargetKind::CustomOverworld,
+            target_x: 2_147_483_136.0,
+            target_z: 0.0,
+            target_radius: 1.0,
+            hut_radius: 1.0,
+            cluster_structure: Some(OverworldStructure::PillagerOutpost.abi_code()),
+            cluster_count: Some(2),
+            cluster_radius: Some(256),
+            cluster_search_radius: Some(1),
+            ..base_request(0, 1)
+        }),
+        AbiErrorCode::InvalidStructureClusterArea,
+    );
+    // Non-zero extended flag bit beyond supported cluster flags is rejected as MalformedRequest.
+    let mut bad_flags2 = encode_request(&base_request(0, 1));
+    bad_flags2[66] = 1 << 4;
+    assert_err(&bad_flags2, AbiErrorCode::MalformedRequest);
+
+    // Structure cluster roundtrip boundaries on seed 2120.
+    for (structure, count, cluster_r, search_r, expected) in [
+        (
+            OverworldStructure::Village,
+            2_u32,
+            272_u32,
+            1601_u32,
+            0_usize,
+        ),
+        (
+            OverworldStructure::Village,
+            2_u32,
+            273_u32,
+            1600_u32,
+            0_usize,
+        ),
+        (
+            OverworldStructure::Village,
+            2_u32,
+            273_u32,
+            1601_u32,
+            1_usize,
+        ),
+        (
+            OverworldStructure::PillagerOutpost,
+            2_u32,
+            329_u32,
+            1500_u32,
+            0_usize,
+        ),
+        (
+            OverworldStructure::PillagerOutpost,
+            2_u32,
+            330_u32,
+            1500_u32,
+            1_usize,
+        ),
+    ] {
+        let req = ScanRequest {
+            cluster_structure: Some(structure.abi_code()),
+            cluster_count: Some(count),
+            cluster_radius: Some(cluster_r),
+            cluster_search_radius: Some(search_r),
+            ..base_request(2120, 1)
+        };
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&encode_request(&req))).unwrap()
+        else {
+            panic!("expected Ok");
+        };
+        assert_eq!(matches.len(), expected);
+    }
+
     // Valid request passes handle_validate with 0 scanned and 0 matches
     let valid_wire = encode_request(&ScanRequest {
         version: JavaVersion::V1_21_4,
@@ -672,4 +964,280 @@ fn reports_structured_validation_errors_without_panicking() {
             matches: Vec::new(),
         }
     );
+}
+
+#[test]
+fn biome_grid_abi_matches_oracle_and_validates_inputs() {
+    use mc_seed_finder::biome::{BiomeMapRequest, BiomeOracle};
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        let seed = -9_007_199_254_754_573_i64;
+        for (scale, origin_x, origin_z, width, height) in [
+            (1, -4320, -11200, 8, 8),
+            (4, -60, -110, 32, 24),
+            (16, -16, -16, 32, 32),
+            (64, -8, -8, 16, 16),
+        ] {
+            let expected = oracle.sample_biome_grid(
+                seed,
+                BiomeMapRequest::new(scale, origin_x, origin_z, width, height).unwrap(),
+            );
+            let req = BiomeGridRequest {
+                version,
+                seed,
+                scale,
+                origin_x,
+                origin_z,
+                width,
+                height,
+            };
+            let decoded = decode_biome_response(&handle_biomes(&encode_biome_request(&req)))
+                .expect("biome response decodes");
+            assert_eq!(
+                decoded,
+                BiomeGridResponse::Ok {
+                    width,
+                    height,
+                    scale,
+                    biomes: expected,
+                }
+            );
+        }
+    }
+
+    // Version-specific biome distinction (dark_forest in 1.21.1 vs pale_garden in 1.21.4)
+    let v1 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        version: JavaVersion::V1_21_1,
+        seed: 257,
+        scale: 1,
+        origin_x: -4320,
+        origin_z: -11200,
+        width: 1,
+        height: 1,
+    })))
+    .unwrap();
+    let v4 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        version: JavaVersion::V1_21_4,
+        seed: 257,
+        scale: 1,
+        origin_x: -4320,
+        origin_z: -11200,
+        width: 1,
+        height: 1,
+    })))
+    .unwrap();
+    assert_ne!(v1, v4);
+
+    // Validation errors
+    let assert_biome_err = |wire: &[u8], expected_code: AbiErrorCode| {
+        let decoded = decode_biome_response(&handle_biomes(wire)).expect("error envelope decodes");
+        match decoded {
+            BiomeGridResponse::Err { code, message } => {
+                assert_eq!(code, expected_code, "message={message}");
+                assert!(!message.is_empty());
+            }
+            BiomeGridResponse::Ok { .. } => panic!("expected error {expected_code:?}, got Ok"),
+        }
+    };
+
+    assert_biome_err(&[0_u8; 8], AbiErrorCode::MalformedRequest);
+
+    let base = BiomeGridRequest {
+        version: JavaVersion::V1_21_4,
+        seed: 2120,
+        scale: 4,
+        origin_x: 0,
+        origin_z: 0,
+        width: 16,
+        height: 16,
+    };
+    let mut bad_ver = encode_biome_request(&base);
+    bad_ver[0..4].copy_from_slice(&(ABI_VERSION + 1).to_le_bytes());
+    assert_biome_err(&bad_ver, AbiErrorCode::UnsupportedAbiVersion);
+
+    let mut bad_java = encode_biome_request(&base);
+    bad_java[4] = 9;
+    assert_biome_err(&bad_java, AbiErrorCode::InvalidJavaVersion);
+
+    let mut bad_reserved = encode_biome_request(&base);
+    bad_reserved[5] = 1;
+    assert_biome_err(&bad_reserved, AbiErrorCode::MalformedRequest);
+
+    assert_biome_err(
+        &encode_biome_request(&BiomeGridRequest { scale: 8, ..base }),
+        AbiErrorCode::InvalidBiomeMapRequest,
+    );
+    assert_biome_err(
+        &encode_biome_request(&BiomeGridRequest { width: 0, ..base }),
+        AbiErrorCode::InvalidBiomeMapRequest,
+    );
+    assert_biome_err(
+        &encode_biome_request(&BiomeGridRequest {
+            height: 257,
+            ..base
+        }),
+        AbiErrorCode::InvalidBiomeMapRequest,
+    );
+}
+
+#[test]
+fn structure_grid_abi_matches_oracle_and_validates_inputs() {
+    use mc_seed_finder::biome::{BiomeOracle, StructureMapRequest};
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+        for (seed, mask, min_x, max_x, min_z, max_z) in [
+            (
+                2120_i64,
+                StructureMapRequest::ALL_STRUCTURES_MASK,
+                -1500,
+                1500,
+                -1500,
+                1500,
+            ),
+            (
+                -9_007_199_254_754_573_i64,
+                StructureMapRequest::mask_for(OverworldStructure::PillagerOutpost),
+                800,
+                900,
+                -900,
+                -800,
+            ),
+            (
+                257_i64,
+                StructureMapRequest::ALL_STRUCTURES_MASK,
+                4000,
+                4500,
+                4000,
+                4500,
+            ),
+        ] {
+            let expected = oracle.sample_structures(
+                seed,
+                StructureMapRequest::new(mask, min_x, max_x, min_z, max_z).unwrap(),
+            );
+            let req = StructureGridRequest {
+                version,
+                structure_mask: mask,
+                seed,
+                min_x,
+                max_x,
+                min_z,
+                max_z,
+            };
+            let decoded =
+                decode_structure_response(&handle_structures(&encode_structure_request(&req)))
+                    .expect("structure response decodes");
+            assert_eq!(decoded, StructureGridResponse::Ok { pins: expected });
+        }
+    }
+
+    let assert_struct_err = |wire: &[u8], expected_code: AbiErrorCode| {
+        let decoded =
+            decode_structure_response(&handle_structures(wire)).expect("error envelope decodes");
+        match decoded {
+            StructureGridResponse::Err { code, message } => {
+                assert_eq!(code, expected_code, "message={message}");
+                assert!(!message.is_empty());
+            }
+            StructureGridResponse::Ok { .. } => {
+                panic!("expected error {expected_code:?}, got Ok")
+            }
+        }
+    };
+
+    assert_struct_err(&[0_u8; 8], AbiErrorCode::MalformedRequest);
+
+    let base = StructureGridRequest {
+        version: JavaVersion::V1_21_4,
+        structure_mask: StructureMapRequest::ALL_STRUCTURES_MASK,
+        seed: 2120,
+        min_x: -512,
+        max_x: 512,
+        min_z: -512,
+        max_z: 512,
+    };
+    let mut bad_ver = encode_structure_request(&base);
+    bad_ver[0..4].copy_from_slice(&(ABI_VERSION + 1).to_le_bytes());
+    assert_struct_err(&bad_ver, AbiErrorCode::UnsupportedAbiVersion);
+
+    let mut bad_java = encode_structure_request(&base);
+    bad_java[4] = 9;
+    assert_struct_err(&bad_java, AbiErrorCode::InvalidJavaVersion);
+
+    let mut bad_reserved = encode_structure_request(&base);
+    bad_reserved[6] = 1;
+    assert_struct_err(&bad_reserved, AbiErrorCode::MalformedRequest);
+
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            structure_mask: 0,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            structure_mask: 0b1000,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            min_x: 10,
+            max_x: 5,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+    assert_struct_err(
+        &encode_structure_request(&StructureGridRequest {
+            min_x: 0,
+            max_x: 16_385,
+            ..base
+        }),
+        AbiErrorCode::InvalidStructureMapRequest,
+    );
+}
+
+#[test]
+fn general_records_omit_hut_geometry_and_require_a_valid_condition() {
+    let mut req = ScanRequest {
+        mode: JobMode::General,
+        target_kind: AbiTargetKind::CustomNether,
+        target_x: 500.,
+        target_z: 490.,
+        target_radius: 0.,
+        hut_radius: 0.,
+        ..base_request(257, 1)
+    };
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        req.version = version;
+        req.target_biome.clear();
+        let validate =
+            |req: &ScanRequest| decode_response(&handle_validate(&encode_request(req))).unwrap();
+        assert!(matches!(validate(&req), AbiResponse::Err { .. }));
+        req.target_biome = "swamp".into();
+        req.hut_radius = 1.;
+        assert!(matches!(validate(&req), AbiResponse::Err { .. }));
+        req.hut_radius = 0.;
+        let mut raw = handle_scan(&encode_request(&req));
+        let AbiResponse::Ok {
+            matches,
+            has_explicit_target,
+            ..
+        } = decode_response(&raw).unwrap()
+        else {
+            panic!("scan failed")
+        };
+        assert!(has_explicit_target);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].target, (4000., 3920.));
+        assert_eq!(matches[0].seed, 257);
+        assert!(matches[0].afk.is_none() && matches[0].huts.is_empty());
+        raw.pop();
+        assert!(decode_response(&raw).is_err());
+    }
 }

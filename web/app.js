@@ -1,18 +1,291 @@
-import { renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { parseConditionsV1, supportsBiome } from "./wasm-abi.mjs";
+import { disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
 const targetButtons = { spawn: $("target-spawn"), origin: $("target-origin"), custom: $("target-custom") };
 const spawnEstimateNote = "The estimate uses the climate-selected chunk center. Actual spawn depends on terrain.";
-const biomeName = /^[a-z][a-z0-9_]*$/;
+const MIN_SEED = -(2n ** 63n);
+const MAX_SEED = 2n ** 63n - 1n;
+const FAVORITES_STORAGE_KEY = "seedscope.favorites.v2";
+const SESSIONS_STORAGE_KEY = "seedscope.sessions.v2";
+const MAX_SAVED_SESSIONS = 8;
+const SESSION_SAVE_INTERVAL_MS = 500;
+const URL_RECIPE_PARAMS = [
+  "conditions_v1", "threads",
+  "version", "mode", "start_seed", "count", "spawn_radius", "hut_radius",
+  "target", "target_x", "target_z", "target_dimension",
+  "target_biome", "center_biome", "nearby_biome", "nearby_biome_radius",
+  "min_villages", "village_radius", "structure", "min_structures", "structure_radius",
+  "cluster_structure", "cluster_count", "cluster_radius", "cluster_search_radius",
+  "min_biomes", "biome_diversity_radius", "max_results", "max_time",
+];
+
 const state = {
-  results: [], job: null, running: false, stopping: false, resultConfig: null,
-  targetKind: "origin", seedCountEdited: false, selectedButton: null,
-  runId: 0, pauseController: null, cancelController: null,
+  lastRun: null, linkError: "", results: [], job: null, running: false, stopping: false, resultConfig: null,
+  targetKind: "origin", seedCountEdited: false, selectedButton: null, inspected: null,
+  runId: 0, pauseController: null, cancelController: null, activeRunTiming: null,
+  favorites: [], filterResultsFavorites: false,
+  sessions: { activeId: null, items: [] }, currentSessionId: null, lastSessionSaveAt: 0,
+  lastStatus: {
+    notice: "Ready. Searches use the selected target and conditions.",
+    resultsStatus: "Confirmed matches from the current search",
+    emptyTitle: "No seeds found yet",
+    emptyDetail: "Matching seeds will appear as the local search engine reports them.",
+  },
 };
 const runner = selectRunner(window.location);
 
+// Keep unreadable data for a compatible build. Never fall back to a stale v1
+// session when a newer record exists but cannot be decoded.
+const protectedStores = new Set();
+function protectStorage(key) {
+  protectedStores.add(key);
+  $("storage-warning").textContent = "Some saved recipes are invalid or unsupported. Affected local data will stay unchanged.";
+}
+
+function readStorage(key, legacyKey) {
+  try {
+    const raw = window.localStorage?.getItem(key) ?? window.localStorage?.getItem(legacyKey);
+    if (raw == null) return null;
+    const data = JSON.parse(raw);
+    if (data == null) protectStorage(key);
+    return data;
+  } catch {
+    protectStorage(key);
+    return null;
+  }
+}
+
+function writeStorage(key, value) {
+  if (protectedStores.has(key)) return false;
+  try {
+    window.localStorage?.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSigned64Decimal(value) {
+  if (typeof value !== "string" || !/^-?(?:0|[1-9][0-9]*)$/.test(value)) return false;
+  try {
+    const seed = BigInt(value);
+    return seed >= MIN_SEED && seed <= MAX_SEED;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeResult(raw, mode) {
+  if (!raw || typeof raw !== "object" || !isSigned64Decimal(raw.seed)) return null;
+  if (mode === "general") {
+    if (!Number.isFinite(raw.targetX) || !Number.isFinite(raw.targetZ)) return null;
+    if ("afkX" in raw || "afkZ" in raw || "huts" in raw) return null;
+    return { seed: raw.seed, targetX: raw.targetX, targetZ: raw.targetZ };
+  }
+  if (!Number.isFinite(raw.afkX) || !Number.isFinite(raw.afkZ)) return null;
+  if (!Array.isArray(raw.huts) || (raw.huts.length !== 2 && raw.huts.length !== 4)) return null;
+  const huts = [];
+  for (const pair of raw.huts) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1])) {
+      return null;
+    }
+    huts.push([pair[0], pair[1]]);
+  }
+  const clean = { seed: raw.seed, afkX: raw.afkX, afkZ: raw.afkZ, huts };
+  if (raw.targetX !== undefined || raw.targetZ !== undefined) {
+    if (!Number.isFinite(raw.targetX) || !Number.isFinite(raw.targetZ)) return null;
+    clean.targetX = raw.targetX;
+    clean.targetZ = raw.targetZ;
+  }
+  return clean;
+}
+
+const legacyParams = {
+  target_biome: "targetBiome", nearby_biome: "nearbyBiome", nearby_biome_radius: "nearbyRadius",
+  min_villages: "minVillages", village_radius: "villageRadius",
+  structure: "structure", min_structures: "minStructures", structure_radius: "structureRadius",
+  cluster_structure: "clusterStructure", cluster_count: "clusterCount", cluster_radius: "clusterRadius",
+  cluster_search_radius: "clusterSearchRadius", min_biomes: "minBiomes", biome_diversity_radius: "biomeDiversityRadius",
+};
+const legacyKeys = Object.values(legacyParams);
+
+function legacyRows(raw) {
+  const rows = [];
+  if (raw.targetBiome) rows.push({kind: "target", biomes: [raw.targetBiome]});
+  if (raw.nearbyBiome || raw.nearbyRadius) rows.push({kind: "nearby", biomes: [raw.nearbyBiome], radius: raw.nearbyRadius});
+  if (raw.minVillages || raw.villageRadius) {
+    rows.push({kind: "count", structure: "village", minimum: raw.minVillages, radius: raw.villageRadius});
+  }
+  if (raw.structure || raw.minStructures || raw.structureRadius) {
+    rows.push({kind: "count", structure: raw.structure, minimum: raw.minStructures, radius: raw.structureRadius});
+  }
+  if (raw.clusterStructure || raw.clusterCount || raw.clusterSearchRadius || raw.clusterRadius) {
+    rows.push({kind: "cluster", structure: raw.clusterStructure, minimum: raw.clusterCount,
+      radius: raw.clusterSearchRadius, cluster_radius: raw.clusterRadius});
+  }
+  if (raw.minBiomes || raw.biomeDiversityRadius) {
+    rows.push({kind: "diversity", minimum: raw.minBiomes, radius: raw.biomeDiversityRadius});
+  }
+  return rows;
+}
+
+let nextRowId = 0;
+function addRow({kind, ...values}, focus = false) {
+  const row = document.createElement("fieldset");
+  row.dataset.kind = kind;
+  row.id = "condition-" + (++nextRowId);
+  row.innerHTML = `<legend></legend><div class="row-fields"></div>
+    <p class="sample-warning"></p><p class="row-error" role="alert"></p>
+    <button type="button" class="button small">Remove</button>`;
+  const error = row.querySelector(".row-error");
+  error.id = row.id + "-error";
+  row.setAttribute("aria-describedby", error.id);
+  function field(key, text, initial, options, min, max) {
+    const label = document.createElement("label");
+    label.className = "field " + key;
+    label.textContent = text;
+    const input = document.createElement(options ? "select" : "input");
+    input.id = row.id + "-" + key;
+    input.dataset.key = key;
+    if (options) {
+      for (const [value, name] of Object.entries(options)) input.add(new Option(name, value));
+    } else if (min !== undefined) {
+      Object.assign(input, {type: "number", min, max, step: 1});
+    } else {
+      input.placeholder = "plains, forest";
+      input.spellcheck = false;
+    }
+    input.value = key === "biomes" ? (values.biomes ?? []).join(", ") : values[key] ?? initial;
+    label.append(input);
+    row.querySelector(".row-fields").append(label);
+  }
+  if (kind === "count" || kind === "cluster") {
+    const cluster = kind === "cluster";
+    field("structure", "Structure", "village", {village: "Village", igloo: "Igloo", pillager_outpost: "Pillager outpost"});
+    field("minimum", "Minimum", cluster ? 2 : 1, null, cluster ? 2 : 1, cluster ? 32 : 256);
+    field("radius", "Search radius", 1024, null, 1, 4096);
+    if (cluster) field("cluster_radius", "Cluster radius", 320, null, 1, 4096);
+  } else {
+    if (kind === "diversity") field("minimum", "Min distinct biomes", 2, null, 2, 32);
+    else {
+      field("biomes", "Biome names, comma-separated");
+      field("rule", "Match", "any", {any: "Any of", all: "All of", only: "Only", none: "None of"});
+    }
+    field("y", "Height (Y)", 64, null, -64, 319);
+    if (kind !== "target") {
+      field("radius", "Radius", 32, null, 1, 128);
+      field("shape", "Shape", "circle", {circle: "Circle", square: "Square"});
+      field("step", "Step", 1, {1: "1 · Exact", 4: "4 · Sampled", 16: "16 · Sampled"});
+    }
+  }
+  row.querySelector("button").onclick = () => {
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    customDraft();
+    (next?.querySelector("button") ?? $("add-row")).focus();
+  };
+  $("condition-rows").append(row);
+  if (focus) row.querySelector("[data-key]").focus();
+}
+
+function setRows(rows) {
+  state.linkError = "";
+  $("recipe-error").textContent = "";
+  $("condition-rows").replaceChildren();
+  for (const row of rows) addRow(row);
+  $("preset").value = "custom";
+}
+
+function readRows() {
+  const fields = [...$("condition-rows").children];
+  const rows = fields.map(fieldset => {
+    fieldset.querySelector(".row-error").textContent = "";
+    const row = {kind: fieldset.dataset.kind};
+    for (const input of fieldset.querySelectorAll("[data-key]")) {
+      const key = input.dataset.key;
+      if (key === "biomes") row.biomes = input.value.split(",").map(name => name.trim());
+      else if (input.type === "number" || key === "step") row[key] = input.value === "" ? null : Number(input.value);
+      else row[key] = input.value;
+    }
+    return row;
+  });
+  if (!state.linkError) $("recipe-error").textContent = "";
+  try {
+    return parseConditionsV1(JSON.stringify(rows), $("version").value);
+  } catch (error) {
+    const index = Number(error.message.match(/^Row (\d+)/)?.[1]) - 1;
+    (fields[index]?.querySelector(".row-error") ?? $("recipe-error")).textContent = error.message;
+    throw error;
+  }
+}
+
+function customDraft() {
+  $("preset").value = "custom";
+  syncDefaultSeedCount();
+  syncConditionCount();
+}
+
+function sanitizeConfig(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const general = raw.mode === "general";
+  if (!general && raw.mode !== "double" && raw.mode !== "quad") return null;
+  if (raw.version !== "1.21.1" && raw.version !== "1.21.4") return null;
+  if (!isSigned64Decimal(raw.startSeed)) return null;
+  if (!Number.isSafeInteger(raw.count) || raw.count < 1) return null;
+  if (BigInt(raw.startSeed) + BigInt(raw.count) - 1n > MAX_SEED) return null;
+  if (general) {
+    if ("spawnRadius" in raw || "hutRadius" in raw || "centerBiome" in raw) return null;
+  } else {
+    if (!Number.isFinite(raw.spawnRadius) || raw.spawnRadius <= 0) return null;
+    if (!Number.isFinite(raw.hutRadius) || raw.hutRadius <= 0) return null;
+  }
+  const threads = Number.isSafeInteger(raw.threads) && raw.threads >= 1 ? raw.threads : 8;
+  const maxResults = Number.isSafeInteger(raw.maxResults) && raw.maxResults >= 0 && raw.maxResults <= 10000
+    ? raw.maxResults : 0;
+  const maxTimeSeconds = Number.isSafeInteger(raw.maxTimeSeconds) && raw.maxTimeSeconds >= 0 && raw.maxTimeSeconds <= 3600
+    ? raw.maxTimeSeconds : 0;
+  if (!["origin", "spawn", "custom"].includes(raw.targetKind)) return null;
+  let target = null;
+  if (raw.targetKind === "custom") {
+    if (!raw.target || typeof raw.target !== "object") return null;
+    if (!Number.isFinite(raw.target.x) || !Number.isFinite(raw.target.z)) return null;
+    const dimension = raw.target.dimension === "nether" ? "nether" : "overworld";
+    target = { x: raw.target.x, z: raw.target.z, dimension };
+  }
+  const centerBiome = raw.centerBiome ?? "";
+  if (typeof centerBiome !== "string" || (centerBiome && !supportsBiome(centerBiome, raw.version))) return null;
+  let conditions;
+  try {
+    if (Object.keys(raw).some(key => /^conditions/i.test(key) && key !== "conditions")) return null;
+    if ("conditions" in raw && legacyKeys.some(key => key in raw)) return null;
+    conditions = parseConditionsV1(JSON.stringify("conditions" in raw ? raw.conditions : legacyRows(raw)), raw.version);
+    if (general && !conditions.length) return null;
+  } catch {
+    return null;
+  }
+  return {
+    mode: raw.mode,
+    version: raw.version,
+    startSeed: raw.startSeed,
+    count: raw.count,
+    maxResults,
+    maxTimeSeconds,
+    ...(!general && { spawnRadius: raw.spawnRadius, hutRadius: raw.hutRadius, centerBiome }),
+    threads,
+    targetKind: raw.targetKind,
+    target,
+    conditions,
+  };
+}
+
 function readConfig() {
+  const mode = $("mode").value;
+  const general = mode === "general";
+  if (general && $("mode").dataset.invalidRecipe) {
+    throw new Error("General links cannot include hut radii or a center biome. Change search mode to reset.");
+  }
   const rawStartSeed = $("start-seed").value.trim();
   const rawCount = $("seed-count").value.trim();
   const rawSpawnRadius = $("spawn-radius").value.trim();
@@ -20,17 +293,23 @@ function readConfig() {
   const maxResultsInput = $("max-results");
   const maxResultsText = maxResultsInput.value.trim();
   const maxResults = Number(maxResultsText);
-  if (!rawStartSeed || !rawCount || !rawSpawnRadius || !rawHutRadius) {
-    throw new Error("Start seed, seed count, target radius, and hut radius are required.");
+  const maxTimeInput = $("max-time");
+  const maxTimeText = maxTimeInput.value.trim();
+  const maxTimeSeconds = Number(maxTimeText);
+  if (!rawStartSeed || !rawCount || (!general && (!rawSpawnRadius || !rawHutRadius))) {
+    throw new Error(general ? "Start seed and seed count are required." : "Start seed, seed count, target radius, and hut radius are required.");
   }
   if (maxResultsInput.validity.badInput ||
       (maxResultsText && (!/^[0-9]+$/.test(maxResultsText) || maxResults < 1 || maxResults > 10000))) {
     throw new Error("Enter a max matches limit from 1 to 10000.");
   }
+  if (maxTimeInput.validity.badInput ||
+      (maxTimeText && (!/^[0-9]+$/.test(maxTimeText) || maxTimeSeconds < 1 || maxTimeSeconds > 3600))) {
+    throw new Error("Enter a max time limit from 1 to 3600 seconds.");
+  }
 
-  const mode = $("mode").value;
-  if (mode !== "double" && mode !== "quad") {
-    throw new Error("Select a valid witch-hut search mode.");
+  if (!general && mode !== "double" && mode !== "quad") {
+    throw new Error("Select a valid search mode.");
   }
 
   const count = Number(rawCount);
@@ -41,18 +320,16 @@ function readConfig() {
     throw new Error("Enter a valid seed count greater than zero.");
   }
   const startSeed = BigInt(rawStartSeed);
-  const minSeed = -(2n ** 63n);
-  const maxSeed = 2n ** 63n - 1n;
-  if (startSeed < minSeed || startSeed > maxSeed) {
+  if (startSeed < MIN_SEED || startSeed > MAX_SEED) {
     throw new Error("Start seed is outside the signed 64-bit range.");
   }
-  if (startSeed + BigInt(count) - 1n > maxSeed) {
+  if (startSeed + BigInt(count) - 1n > MAX_SEED) {
     throw new Error("The last seed is outside the signed 64-bit range.");
   }
 
   const spawnRadius = Number(rawSpawnRadius);
   const hutRadius = Number(rawHutRadius);
-  if (!Number.isFinite(spawnRadius) || spawnRadius <= 0 || !Number.isFinite(hutRadius) || hutRadius <= 0) {
+  if (!general && (!Number.isFinite(spawnRadius) || spawnRadius <= 0 || !Number.isFinite(hutRadius) || hutRadius <= 0)) {
     throw new Error("Target radius and hut radius must be finite numbers greater than zero.");
   }
 
@@ -73,86 +350,574 @@ function readConfig() {
     target = { x, z, dimension: $("target-dimension").value };
   }
 
-  const targetBiome = $("target-biome").value.trim();
-  if (targetBiome && !biomeName.test(targetBiome)) {
-    throw new Error("Enter a lowercase target biome name such as ocean or dark_forest.");
+  if (state.linkError) throw new Error(state.linkError);
+  const centerBiome = general ? "" : $("center-biome").value.trim();
+  if (centerBiome && !supportsBiome(centerBiome, $("version").value)) {
+    throw new Error("Choose a supported AFK biome for this Java version.");
   }
-  const centerBiome = $("center-biome").value.trim();
-  if (centerBiome && !biomeName.test(centerBiome)) {
-    throw new Error("Enter a lowercase biome name such as swamp or dark_forest.");
+  const conditions = readRows();
+  if (general && !conditions.length) {
+    throw new Error("General searches need at least one biome or structure condition.");
   }
-  const nearbyBiome = $("nearby-biome").value.trim();
-  const radiusInput = $("nearby-biome-radius");
-  const radiusText = radiusInput.value;
-  const nearbyRadius = Number(radiusText);
-  if (radiusInput.validity.badInput ||
-      (radiusText && (!/^[0-9]+$/.test(radiusText) || nearbyRadius < 1 || nearbyRadius > 128))) {
-    throw new Error("Enter a nearby radius from 1 to 128 whole blocks.");
-  }
-  if (Boolean(nearbyBiome) !== Boolean(radiusText)) {
-    throw new Error("Enter both a nearby biome and its radius.");
-  }
-  if (nearbyBiome && !biomeName.test(nearbyBiome)) {
-    throw new Error("Enter a lowercase nearby biome name such as plains or dark_forest.");
-  }
-
-  const minVillagesInput = $("min-villages");
-  const minVillagesText = minVillagesInput.value.trim();
-  const minVillages = Number(minVillagesText);
-  if (minVillagesInput.validity.badInput ||
-      (minVillagesText && (!/^[0-9]+$/.test(minVillagesText) || minVillages < 1 || minVillages > 256))) {
-    throw new Error("Enter a minimum village count from 1 to 256.");
-  }
-  const villageRadiusInput = $("village-radius");
-  const villageRadiusText = villageRadiusInput.value.trim();
-  const villageRadius = Number(villageRadiusText);
-  if (villageRadiusInput.validity.badInput ||
-      (villageRadiusText && (!/^[0-9]+$/.test(villageRadiusText) || villageRadius < 1 || villageRadius > 4096))) {
-    throw new Error("Enter a village radius from 1 to 4096 whole blocks.");
-  }
-  if (Boolean(minVillagesText) !== Boolean(villageRadiusText)) {
-    throw new Error("Enter both a minimum village count and a village radius.");
-  }
-
-  const minBiomesInput = $("min-biomes");
-  const minBiomesText = minBiomesInput.value.trim();
-  const minBiomes = Number(minBiomesText);
-  if (minBiomesInput.validity.badInput ||
-      (minBiomesText && (!/^[0-9]+$/.test(minBiomesText) || minBiomes < 2 || minBiomes > 32))) {
-    throw new Error("Enter a minimum distinct biome count from 2 to 32.");
-  }
-  const biomeDiversityRadiusInput = $("biome-diversity-radius");
-  const biomeDiversityRadiusText = biomeDiversityRadiusInput.value.trim();
-  const biomeDiversityRadius = Number(biomeDiversityRadiusText);
-  if (biomeDiversityRadiusInput.validity.badInput ||
-      (biomeDiversityRadiusText && (!/^[0-9]+$/.test(biomeDiversityRadiusText) ||
-        biomeDiversityRadius < 1 || biomeDiversityRadius > 128))) {
-    throw new Error("Enter a biome diversity radius from 1 to 128 whole blocks.");
-  }
-  if (Boolean(minBiomesText) !== Boolean(biomeDiversityRadiusText)) {
-    throw new Error("Enter both a minimum distinct biome count and a diversity radius.");
-  }
-
   return {
     mode,
     version: $("version").value,
     startSeed: startSeed.toString(),
     count,
     maxResults: maxResultsText ? maxResults : 0,
-    spawnRadius,
-    hutRadius,
+    maxTimeSeconds: maxTimeText ? maxTimeSeconds : 0,
+    ...(!general && { spawnRadius, hutRadius, centerBiome }),
     threads,
     targetKind: state.targetKind,
     target,
-    targetBiome,
-    centerBiome,
-    nearbyBiome,
-    nearbyRadius,
-    minVillages: minVillagesText ? minVillages : 0,
-    villageRadius: villageRadiusText ? villageRadius : 0,
-    minBiomes: minBiomesText ? minBiomes : 0,
-    biomeDiversityRadius: biomeDiversityRadiusText ? biomeDiversityRadius : 0,
+    conditions,
   };
+}
+
+function applyConfigToForm(config) {
+  $("version").value = config.version;
+  delete $("mode").dataset.invalidRecipe;
+  $("mode").value = config.mode;
+  const threadsSelect = $("threads");
+  if ([...threadsSelect.options].some((o) => o.value === String(config.threads))) {
+    threadsSelect.value = String(config.threads);
+  }
+  $("start-seed").value = config.startSeed;
+  $("seed-count").value = String(config.count);
+  state.seedCountEdited = true;
+  $("spawn-radius").value = config.spawnRadius ?? $("spawn-radius").defaultValue;
+  $("hut-radius").value = config.hutRadius ?? $("hut-radius").defaultValue;
+  $("center-biome").value = config.centerBiome || "";
+  setRows(config.conditions);
+  $("max-results").value = config.maxResults ? String(config.maxResults) : "";
+  $("max-time").value = config.maxTimeSeconds ? String(config.maxTimeSeconds) : "";
+  selectTarget(config.targetKind);
+  if (config.targetKind === "custom" && config.target) {
+    $("target-x").value = String(config.target.x);
+    $("target-z").value = String(config.target.z);
+    $("target-dimension").value = config.target.dimension === "nether" ? "nether" : "overworld";
+  } else {
+    $("target-x").value = "0";
+    $("target-z").value = "0";
+    $("target-dimension").value = "overworld";
+  }
+  syncConditionCount();
+  syncTargetLabel();
+  syncModeLabel();
+}
+
+function describeRow(row) {
+  if (row.kind === "target") return `Target biome ${row.rule} ${row.biomes.join(", ")} at Y=${row.y}`;
+  if (row.structure) {
+    const name = row.structure.replaceAll("_", " ") + (row.minimum === 1 ? "" : "s");
+    return row.kind === "cluster"
+      ? `Cluster of ${row.minimum} ${name} within ${row.cluster_radius} blocks inside ${row.radius} Overworld blocks`
+      : `At least ${row.minimum} ${name} within ${row.radius} Overworld blocks`;
+  }
+  const rule = row.kind === "diversity" ? `At least ${row.minimum} distinct biomes` : `${row.rule} ${row.biomes.join(", ")}`;
+  return `${rule} within ${row.radius} Overworld blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
+}
+
+function formatRecipeSummary(config) {
+  const {mode, version, spawnRadius, hutRadius, centerBiome, maxResults, maxTimeSeconds} = config;
+  const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
+  const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
+  const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
+  const timeLimitLabel = maxTimeSeconds ? ` · Time limit ${maxTimeSeconds}s` : "";
+  const targetLabel = config.targetKind === "custom"
+    ? `${config.target.dimension} input (${config.target.x}, ${config.target.z})`
+    : config.targetKind === "spawn" ? "Estimated spawn" : "Origin";
+  const modeLabel = mode === "general"
+    ? `General · ${targetLabel}`
+    : `${cluster} · ${targetLabel} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks · ${centerBiomeLabel}`;
+  return [`Java Edition ${version} Overworld · ${modeLabel}`, ...config.conditions.map(describeRow)].join(" · ") + limitLabel + timeLimitLabel;
+}
+
+function favoriteKey(result, config) {
+  const tx = result.targetX ?? config.target?.x ?? 0;
+  const tz = result.targetZ ?? config.target?.z ?? 0;
+  const dim = config.targetKind === "custom" ? (config.target?.dimension ?? "overworld") : config.targetKind;
+  if (config.mode === "general") return `${result.seed}|${config.version}|general|${dim}|${tx}|${tz}`;
+  return `${result.seed}|${config.version}|${config.mode}|${dim}|${tx}|${tz}|${result.afkX}|${result.afkZ}`;
+}
+
+function loadFavorites() {
+  const raw = readStorage(FAVORITES_STORAGE_KEY, "seedscope.favorites.v1");
+  if (!Array.isArray(raw)) {
+    if (raw !== null) protectStorage(FAVORITES_STORAGE_KEY);
+    return [];
+  }
+  const seen = new Set();
+  const list = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const result = sanitizeResult(item, item.recipe?.mode);
+    const recipe = sanitizeConfig(item.recipe);
+    if (!result || !recipe) {
+      protectStorage(FAVORITES_STORAGE_KEY);
+      continue;
+    }
+    const key = favoriteKey(result, recipe);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      key,
+      ...result,
+      recipe,
+      recipeLabel: formatRecipeSummary(recipe),
+      savedAt: typeof item.savedAt === "string" ? item.savedAt : new Date().toISOString(),
+    });
+  }
+  return list;
+}
+
+function saveFavorites() {
+  return writeStorage(FAVORITES_STORAGE_KEY, state.favorites);
+}
+
+function isFavorited(result, config) {
+  if (!result || !config) return false;
+  const key = favoriteKey(result, config);
+  return state.favorites.some((fav) => fav.key === key);
+}
+
+function syncInspectionFavoriteButton() {
+  const button = $("favorite-selected");
+  if (!state.inspected) {
+    button.setAttribute("aria-pressed", "false");
+    button.textContent = "☆ Favorite";
+    return;
+  }
+  const starred = isFavorited(state.inspected.result, state.inspected.config);
+  button.setAttribute("aria-pressed", String(starred));
+  button.textContent = starred ? "★ Favorited" : "☆ Favorite";
+}
+
+function syncResultFavoriteButtons() {
+  if (!state.resultConfig) return;
+  for (const row of $("results-body").rows) {
+    const button = row.querySelector(".favorite-result");
+    if (!button) continue;
+    const result = state.results[Number(button.dataset.resultIndex)];
+    const starred = isFavorited(result, state.resultConfig);
+    button.setAttribute("aria-pressed", String(starred));
+    button.textContent = starred ? "★" : "☆";
+    button.setAttribute("aria-label", `${starred ? "Remove favorite" : "Favorite"} seed ${result.seed}`);
+  }
+  applyResultsFavoriteFilter();
+}
+
+function filteredFavorites() {
+  const query = $("favorites-filter").value.trim().toLowerCase();
+  if (!query) return state.favorites;
+  return state.favorites.filter((fav) =>
+    fav.seed.toLowerCase().includes(query) ||
+    fav.recipeLabel.toLowerCase().includes(query) ||
+    fav.recipe.version.toLowerCase().includes(query) ||
+    fav.recipe.mode.toLowerCase().includes(query)
+  );
+}
+
+function renderFavorites() {
+  const total = state.favorites.length;
+  const items = filteredFavorites();
+  $("favorites-count").textContent = total.toLocaleString();
+  $("clear-favorites").disabled = total === 0;
+  $("copy-favorites").disabled = items.length === 0;
+  $("export-favorites").disabled = items.length === 0;
+
+  const body = $("favorites-body");
+  const rows = document.createDocumentFragment();
+  const inspectedKey = state.inspected ? favoriteKey(state.inspected.result, state.inspected.config) : null;
+  const inspectedFromFavorites = state.selectedButton?.classList.contains("inspect-favorite") ?? false;
+  let newSelectedButton = null;
+
+  for (const [index, fav] of items.entries()) {
+    const row = document.createElement("tr");
+    for (const value of resultCells(fav, fav.recipe)) {
+      row.insertCell().textContent = value;
+    }
+    const recipeCell = row.insertCell();
+    recipeCell.className = "favorite-recipe-cell";
+    recipeCell.textContent = fav.recipeLabel;
+
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const inspect = document.createElement("button");
+    inspect.type = "button";
+    inspect.id = "inspect-favorite-" + index;
+    inspect.dataset.favoriteKey = fav.key;
+    inspect.className = "button small inspect-favorite";
+    inspect.textContent = "Inspect";
+    inspect.setAttribute("aria-label", "Inspect favorite seed " + fav.seed);
+    inspect.setAttribute("aria-controls", "result-inspection");
+    const isSelected = inspectedFromFavorites && inspectedKey === fav.key;
+    inspect.setAttribute("aria-pressed", String(isSelected));
+    if (isSelected) newSelectedButton = inspect;
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.dataset.favoriteKey = fav.key;
+    remove.className = "button small remove-favorite";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove favorite seed " + fav.seed);
+
+    actions.append(inspect, remove);
+    row.insertCell().append(actions);
+    rows.append(row);
+  }
+  body.replaceChildren(rows);
+  if (inspectedFromFavorites) state.selectedButton = newSelectedButton;
+
+  $("favorites-table-wrap").hidden = items.length === 0;
+  $("favorites-empty").hidden = items.length !== 0;
+  if (total === 0) {
+    $("favorites-empty-title").textContent = "No favorite seeds yet";
+    $("favorites-empty-detail").textContent = "Star a confirmed match in the results table or inspection panel to keep it across reloads.";
+  } else if (items.length === 0) {
+    $("favorites-empty-title").textContent = "No matching favorites";
+    $("favorites-empty-detail").textContent = "Adjust or clear the filter to view your saved favorite seeds.";
+  }
+}
+
+function toggleFavorite(result, config) {
+  if (!result || !config) return false;
+  const key = favoriteKey(result, config);
+  const existingIndex = state.favorites.findIndex((fav) => fav.key === key);
+  let starred;
+  if (existingIndex !== -1) {
+    state.favorites.splice(existingIndex, 1);
+    starred = false;
+  } else {
+    state.favorites.push({
+      key,
+      ...sanitizeResult(result, config.mode),
+      recipe: structuredClone(config),
+      recipeLabel: formatRecipeSummary(config),
+      savedAt: new Date().toISOString(),
+    });
+    starred = true;
+  }
+  const persisted = saveFavorites();
+  renderFavorites();
+  syncResultFavoriteButtons();
+  syncInspectionFavoriteButton();
+  $("favorites-status").textContent = !persisted
+    ? "Updated favorites for this tab, but browser storage rejected the write (changes will not survive reload)."
+    : starred
+      ? `Saved seed ${result.seed} to favorites.`
+      : `Removed seed ${result.seed} from favorites.`;
+  return starred;
+}
+
+function removeFavoriteByKey(key) {
+  const index = state.favorites.findIndex((fav) => fav.key === key);
+  if (index === -1) return;
+  const [removed] = state.favorites.splice(index, 1);
+  const persisted = saveFavorites();
+  renderFavorites();
+  syncResultFavoriteButtons();
+  syncInspectionFavoriteButton();
+  $("favorites-status").textContent = persisted
+    ? `Removed seed ${removed.seed} from favorites.`
+    : "Updated favorites for this tab, but browser storage rejected the write (changes will not survive reload).";
+}
+
+function clearFavorites() {
+  if (state.favorites.length === 0) return;
+  state.favorites = [];
+  const persisted = saveFavorites();
+  renderFavorites();
+  syncResultFavoriteButtons();
+  syncInspectionFavoriteButton();
+  $("favorites-status").textContent = persisted
+    ? "Cleared all saved favorites."
+    : "Cleared favorites for this tab, but browser storage rejected the write (changes will not survive reload).";
+}
+
+async function copyFavoriteSeeds() {
+  const items = filteredFavorites();
+  if (items.length === 0) return;
+  const text = items.map((fav) => fav.seed).join("\n");
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+    await navigator.clipboard.writeText(text);
+    $("favorites-status").textContent = `Copied ${items.length.toLocaleString()} favorite seed${items.length === 1 ? "" : "s"}.`;
+  } catch {
+    $("favorites-status").textContent = "Clipboard unavailable. Export CSV or copy seeds individually.";
+  }
+}
+
+function exportFavoritesCsv() {
+  const items = filteredFavorites();
+  if (items.length === 0) return;
+  const hasGeneral = items.some((fav) => fav.recipe.mode === "general");
+  const hasHuts = items.some((fav) => fav.recipe.mode !== "general");
+  const header = ["seed", "version", "mode"];
+  if (hasGeneral) header.push("target_x", "target_z");
+  if (hasHuts) header.push("afk_x", "afk_z", "huts");
+  const csv = [
+    header.join(",") + ",recipe",
+    ...items.map((fav) => {
+      const row = [fav.seed, fav.recipe.version, fav.recipe.mode];
+      if (hasGeneral) row.push(fav.targetX ?? "", fav.targetZ ?? "");
+      if (hasHuts) row.push(fav.afkX ?? "", fav.afkZ ?? "", fav.huts ? `"${fav.huts.join(";")}"` : "");
+      row.push(`"${fav.recipeLabel.replaceAll('"', '""')}"`);
+      return row.join(",");
+    }),
+  ].join("\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  link.download = "seedscope-favorites.csv";
+  link.click();
+  URL.revokeObjectURL(link.href);
+  $("favorites-status").textContent = `Exported ${items.length.toLocaleString()} favorite seed${items.length === 1 ? "" : "s"} to CSV.`;
+}
+
+function sanitizeSession(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (typeof raw.id !== "string" || !/^[0-9a-f]{32}$/.test(raw.id)) return null;
+  const config = sanitizeConfig(raw.config);
+  if (!config) return null;
+  if (!Number.isSafeInteger(raw.scanned) || raw.scanned < 0 || raw.scanned > config.count) return null;
+  const elapsedSeconds = Number.isFinite(raw.elapsedSeconds) && raw.elapsedSeconds >= 0 ? raw.elapsedSeconds : 0;
+  const status = ["running", "paused", "complete"].includes(raw.status) ? raw.status : "paused";
+  const completionReason = ["range", "max_results", "max_time"].includes(raw.completionReason)
+    ? raw.completionReason : null;
+  const runnerKind = raw.runnerKind === "http" ? "http" : "wasm";
+  const results = [];
+  if (Array.isArray(raw.results)) {
+    for (const item of raw.results) {
+      const clean = sanitizeResult(item, config.mode);
+      if (clean) results.push(clean);
+    }
+  }
+  return {
+    id: raw.id,
+    runnerKind,
+    status,
+    completionReason,
+    config,
+    scanned: raw.scanned,
+    elapsedSeconds,
+    results,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
+function loadSessions() {
+  const raw = readStorage(SESSIONS_STORAGE_KEY, "seedscope.sessions.v1");
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) {
+    if (raw !== null) protectStorage(SESSIONS_STORAGE_KEY);
+    return { activeId: null, items: [] };
+  }
+  const seen = new Set();
+  const items = [];
+  for (const entry of raw.items) {
+    const clean = sanitizeSession(entry);
+    if (!clean) {
+      protectStorage(SESSIONS_STORAGE_KEY);
+      continue;
+    }
+    if (seen.has(clean.id)) continue;
+    seen.add(clean.id);
+    items.push(clean);
+    if (items.length >= MAX_SAVED_SESSIONS) break;
+  }
+  const activeId = typeof raw.activeId === "string" && items.some((item) => item.id === raw.activeId)
+    ? raw.activeId : null;
+  return { activeId, items };
+}
+
+function saveSessionsStore() {
+  if (protectedStores.has(SESSIONS_STORAGE_KEY)) return;
+  if (writeStorage(SESSIONS_STORAGE_KEY, state.sessions)) return;
+  // Quota fallback: drop oldest non-active sessions first, then cap stored results if needed.
+  const trimmed = { activeId: state.sessions.activeId, items: [...state.sessions.items] };
+  while (trimmed.items.length > 1) {
+    const dropIndex = trimmed.items.findLastIndex((item) => item.id !== trimmed.activeId);
+    trimmed.items.splice(dropIndex === -1 ? trimmed.items.length - 1 : dropIndex, 1);
+    if (writeStorage(SESSIONS_STORAGE_KEY, trimmed)) {
+      state.sessions = trimmed;
+      return;
+    }
+  }
+  if (trimmed.items.length === 1) {
+    const compact = { ...trimmed.items[0], results: trimmed.items[0].results.slice(0, 250) };
+    if (writeStorage(SESSIONS_STORAGE_KEY, { activeId: trimmed.activeId, items: [compact] })) {
+      state.sessions = { activeId: trimmed.activeId, items: [compact] };
+      return;
+    }
+    const cursorOnly = { ...trimmed.items[0], results: [] };
+    writeStorage(SESSIONS_STORAGE_KEY, { activeId: trimmed.activeId, items: [cursorOnly] });
+  }
+}
+
+function persistCurrentSession({ status, completionReason = null, force = false, scannedOverride = null, elapsedOverride = null }) {
+  if (!state.currentSessionId || !state.resultConfig) return;
+  const now = performance.now();
+  if (!force && now - state.lastSessionSaveAt < SESSION_SAVE_INTERVAL_MS) return;
+  state.lastSessionSaveAt = now;
+
+  const scanned = scannedOverride ?? state.job?.scanned ?? 0;
+  const elapsedSeconds = elapsedOverride ?? state.job?.elapsedSeconds ?? 0;
+  const entry = {
+    id: state.currentSessionId,
+    runnerKind: runner.kind,
+    status,
+    completionReason,
+    config: structuredClone(state.resultConfig),
+    scanned,
+    elapsedSeconds,
+    results: state.results.map((r) => sanitizeResult(r, state.resultConfig.mode)).filter(Boolean),
+    updatedAt: new Date().toISOString(),
+  };
+  const rest = state.sessions.items.filter((item) => item.id !== entry.id);
+  state.sessions.items = [entry, ...rest].slice(0, MAX_SAVED_SESSIONS);
+  state.sessions.activeId = entry.id;
+  saveSessionsStore();
+  renderSavedSessions();
+}
+
+function renderSavedSessions() {
+  const items = state.sessions.items;
+  $("sessions-count").textContent = items.length.toLocaleString();
+  $("clear-sessions").disabled = items.length === 0 || state.running;
+  const list = $("sessions-list");
+  const fragment = document.createDocumentFragment();
+
+  for (const session of items) {
+    const li = document.createElement("li");
+    li.className = "session-item" + (session.id === state.currentSessionId ? " active" : "");
+
+    const top = document.createElement("div");
+    top.className = "session-item-top";
+    const title = document.createElement("strong");
+    const modeName = session.config.mode === "general" ? "General" : session.config.mode === "double" ? "Double" : "Quad";
+    title.textContent = `${modeName} · Java ${session.config.version}`;
+
+    const effectivePaused = session.status !== "complete" && session.scanned < session.config.count;
+    const badge = document.createElement("span");
+    badge.className = "session-badge " + (effectivePaused ? "paused" : "complete");
+    badge.textContent = effectivePaused ? "Paused" : "Complete";
+    top.append(title, badge);
+
+    const meta = document.createElement("div");
+    meta.className = "session-item-meta";
+    meta.textContent = `Start ${session.config.startSeed} · ${session.scanned.toLocaleString()}/${session.config.count.toLocaleString()} seeds · ${session.results.length.toLocaleString()} match${session.results.length === 1 ? "" : "es"}`;
+
+    const actions = document.createElement("div");
+    actions.className = "session-item-actions";
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button";
+    loadBtn.className = "button small load-session";
+    loadBtn.dataset.sessionId = session.id;
+    loadBtn.disabled = state.running;
+    loadBtn.textContent = effectivePaused ? "Resume / Load" : "Load";
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "button small delete-session";
+    deleteBtn.dataset.sessionId = session.id;
+    deleteBtn.disabled = state.running;
+    deleteBtn.textContent = "Delete";
+
+    actions.append(loadBtn, deleteBtn);
+    li.append(top, meta, actions);
+    fragment.append(li);
+  }
+
+  list.replaceChildren(fragment);
+  list.hidden = items.length === 0;
+  $("sessions-empty").hidden = items.length !== 0;
+}
+
+function restoreSession(session, { fromLoad = false } = {}) {
+  if (!session || state.running) return;
+  applyConfigToForm(session.config);
+  clearResults(structuredClone(session.config));
+  appendResults(session.results);
+  setProgress(
+    session.scanned,
+    session.config.count,
+    session.elapsedSeconds ? session.scanned / session.elapsedSeconds : null,
+  );
+  state.currentSessionId = session.id;
+  state.sessions.activeId = session.id;
+  saveSessionsStore();
+
+  const isPaused = session.status !== "complete" && session.scanned < session.config.count;
+  const canResume = isPaused && (runner.kind === "wasm" || session.runnerKind === runner.kind);
+  const verb = fromLoad ? "Restored" : "Loaded";
+
+  if (canResume) {
+    state.job = {
+      id: session.id,
+      config: structuredClone(session.config),
+      previousJob: null,
+      started: true,
+      scanned: session.scanned,
+      elapsedSeconds: session.elapsedSeconds,
+    };
+    showSearchStatus(
+      `${verb} paused search at ${session.scanned.toLocaleString()} of ${session.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
+      "Search paused",
+      "No matches so far",
+      "Select Continue to scan the rest of the original seed range."
+    );
+  } else if (isPaused) {
+    state.job = null;
+    showSearchStatus(
+      `${verb} saved session (${session.scanned.toLocaleString()} of ${session.config.count.toLocaleString()} seeds). Start a new search to continue on ${runner.engineName}.`,
+      "Saved session loaded",
+      "No matches so far",
+      "Start a new search to scan this recipe with the active engine."
+    );
+  } else {
+    state.job = null;
+    const matches = session.results.length;
+    let notice;
+    if (session.completionReason === "max_results") {
+      notice = `${verb} completed session (${session.elapsedSeconds.toFixed(2)}s). Reached limit of ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} after scanning ${session.scanned.toLocaleString()} seeds.`;
+    } else if (session.completionReason === "max_time" && session.config.maxTimeSeconds) {
+      notice = `${verb} completed session (${session.elapsedSeconds.toFixed(2)}s). Reached time limit of ${session.config.maxTimeSeconds}s after scanning ${session.scanned.toLocaleString()} of ${session.config.count.toLocaleString()} seeds.`;
+    } else {
+      notice = `${verb} completed session (${session.elapsedSeconds.toFixed(2)}s). ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`;
+    }
+    showSearchStatus(
+      notice,
+      "Search complete",
+      "No matches found",
+      "The saved search ended without a confirmed match."
+    );
+  }
+  syncSearchButtons();
+  renderSavedSessions();
+}
+
+function deleteSavedSession(sessionId) {
+  if (state.running) return;
+  state.sessions.items = state.sessions.items.filter((item) => item.id !== sessionId);
+  if (state.sessions.activeId === sessionId) state.sessions.activeId = null;
+  if (state.currentSessionId === sessionId) state.currentSessionId = null;
+  if (state.job?.id === sessionId) {
+    state.job = null;
+    $("engine-notice").textContent = "Deleted saved session.";
+  }
+  saveSessionsStore();
+  syncSearchButtons();
+}
+
+function clearSavedSessions() {
+  if (state.running) return;
+  state.sessions = { activeId: null, items: [] };
+  state.currentSessionId = null;
+  if (state.job) {
+    state.job = null;
+    $("engine-notice").textContent = "Cleared saved sessions.";
+  }
+  saveSessionsStore();
+  syncSearchButtons();
 }
 
 function syncTargetLabel() {
@@ -190,24 +955,45 @@ function selectTarget(kind) {
 function syncDefaultSeedCount() {
   if (state.seedCountEdited) return;
   const count = $("seed-count");
-  const nearby = $("nearby-biome").value.trim() || $("nearby-biome-radius").value ||
-    $("min-biomes").value.trim() || $("biome-diversity-radius").value;
-  count.value = state.targetKind === "spawn" || nearby ? "10000" : count.defaultValue;
+  const nearby = $("condition-rows").querySelector('[data-kind="nearby"],[data-kind="diversity"]');
+  count.value = state.targetKind === "spawn" || nearby || $("mode").value === "general" ? "10000" : count.defaultValue;
 }
 
 function syncConditionCount() {
-  let count = 1;
-  if ($("target-biome").value.trim()) count += 1;
-  if ($("center-biome").value.trim()) count += 1;
-  if ($("nearby-biome").value.trim() && $("nearby-biome-radius").value) count += 1;
-  if ($("min-villages").value.trim() && $("village-radius").value.trim()) count += 1;
-  if ($("min-biomes").value.trim() && $("biome-diversity-radius").value.trim()) count += 1;
-  $("overworld-count").textContent = `${count} required condition${count === 1 ? "" : "s"}`;
+  const rows = [...$("condition-rows").children];
+  rows.forEach((row, index) => {
+    const name = $("row-kind").querySelector(`[value="${row.dataset.kind}"]`).textContent;
+    row.querySelector("legend").textContent = `${index + 1}. ${name}`;
+    row.querySelector("button").setAttribute("aria-label", `Remove condition ${index + 1}, ${name}`);
+    row.querySelector(".sample-warning").textContent = row.querySelector('[data-key="step"]')?.value > 1
+      ? "Sampled grid. Larger steps can miss biomes, including excluded ones." : "";
+  });
+  $("overworld-count").textContent = `${rows.length} condition${rows.length === 1 ? "" : "s"}`;
+  $("condition-prompt").hidden = rows.length > 0 || $("mode").value !== "general";
+  $("restore-run").disabled = !state.lastRun;
+  let draft;
+  try {
+    draft = readConfig();
+  } catch {
+    // An incomplete edit is different from every accepted recipe.
+  }
+  $("draft-status").textContent = state.lastRun && JSON.stringify(draft) !== JSON.stringify(state.lastRun)
+    ? "Changed since last run" : "";
 }
 
+const hutTip = $("mode-tip").textContent;
 function syncModeLabel() {
+  const general = $("mode").value === "general";
+  $("hut-fields").hidden = general;
+  for (const field of $("hut-fields").querySelectorAll("input")) field.disabled = general;
+  $("mode-tip").textContent = general ? "Choose at least one biome or structure condition. All selected conditions must match." : hutTip;
+  syncConditionCount();
   const mode = state.resultConfig?.mode ?? $("mode").value;
-  $("mode-label").textContent = mode === "double" ? "Double hut" : "Quad hut";
+  const headers = $("results-table-wrap").querySelectorAll("th");
+  headers[1].textContent = mode === "general" ? "Target X" : "AFK X";
+  headers[2].textContent = mode === "general" ? "Target Z" : "AFK Z";
+  headers[3].textContent = mode === "general" ? "Target" : "Hut coordinates";
+  $("mode-label").textContent = mode === "general" ? "General" : mode === "double" ? "Double hut" : "Quad hut";
 }
 
 function setProgress(scanned, total, rate = null) {
@@ -218,26 +1004,80 @@ function setProgress(scanned, total, rate = null) {
   if (rate !== null) $("rate-label").textContent = `${Math.round(rate).toLocaleString()} seeds/sec`;
 }
 
+function applyResultsFavoriteFilter() {
+  const filterButton = $("filter-favorites");
+  filterButton.setAttribute("aria-pressed", String(state.filterResultsFavorites));
+  filterButton.textContent = state.filterResultsFavorites ? "★ Starred only" : "☆ Starred only";
+
+  let visible = 0;
+  for (const row of $("results-body").rows) {
+    const btn = row.querySelector(".favorite-result");
+    const starred = btn?.getAttribute("aria-pressed") === "true";
+    const hide = state.filterResultsFavorites && !starred;
+    row.hidden = hide;
+    if (!hide) visible += 1;
+  }
+
+  if (state.results.length === 0) {
+    $("empty-state").hidden = false;
+    $("results-table-wrap").hidden = true;
+    $("empty-title").textContent = state.lastStatus.emptyTitle;
+    $("empty-detail").textContent = state.lastStatus.emptyDetail;
+    return;
+  }
+
+  if (state.filterResultsFavorites && visible === 0) {
+    $("empty-state").hidden = false;
+    $("results-table-wrap").hidden = true;
+    $("empty-title").textContent = "No starred matches in this run";
+    $("empty-detail").textContent = "Star a result or disable Starred only to see all confirmed matches.";
+  } else {
+    $("empty-state").hidden = true;
+    $("results-table-wrap").hidden = false;
+  }
+}
+
+function resultCells(result, config) {
+  if (config.mode === "general") {
+    return [result.seed, result.targetX, result.targetZ, config.targetKind === "spawn" ? "Estimated spawn" : config.targetKind];
+  }
+  const huts = result.huts.map(([x, z]) => `(${x}, ${z})`).join(" · ");
+  return [result.seed, result.afkX, result.afkZ, huts];
+}
+
 function appendResults(results) {
   if (results.length === 0) return;
   const rows = document.createDocumentFragment();
   for (const [index, result] of results.entries()) {
     const row = document.createElement("tr");
-    const huts = result.huts.map(([x, z]) => `(${x}, ${z})`).join(" · ");
-    for (const value of [result.seed, result.afkX, result.afkZ, huts]) {
+    for (const value of resultCells(result, state.resultConfig)) {
       row.insertCell().textContent = value;
     }
     const resultIndex = state.results.length + index;
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+
+    const starred = isFavorited(result, state.resultConfig);
+    const favorite = document.createElement("button");
+    favorite.type = "button";
+    favorite.dataset.resultIndex = resultIndex;
+    favorite.className = "button small favorite-result";
+    favorite.textContent = starred ? "★" : "☆";
+    favorite.setAttribute("aria-pressed", String(starred));
+    favorite.setAttribute("aria-label", `${starred ? "Remove favorite" : "Favorite"} seed ${result.seed}`);
+
     const inspect = document.createElement("button");
     inspect.type = "button";
     inspect.id = "inspect-seed-" + resultIndex;
     inspect.dataset.resultIndex = resultIndex;
-    inspect.className = "inspect-result";
+    inspect.className = "button small inspect-result";
     inspect.textContent = "Inspect";
     inspect.setAttribute("aria-label", "Inspect seed " + result.seed);
     inspect.setAttribute("aria-controls", "result-inspection");
     inspect.setAttribute("aria-pressed", "false");
-    row.insertCell().append(inspect);
+
+    actions.append(favorite, inspect);
+    row.insertCell().append(actions);
     rows.append(row);
   }
   $("results-body").append(rows);
@@ -245,70 +1085,86 @@ function appendResults(results) {
   updateResultCount();
 }
 
-function inspectResult(button) {
-  const result = state.results[Number(button.dataset.resultIndex)];
-  const { mode, version, targetKind, target, spawnRadius, hutRadius, targetBiome, centerBiome, nearbyBiome, nearbyRadius, minVillages, villageRadius, minBiomes, biomeDiversityRadius, maxResults } = state.resultConfig;
+function inspectEntry(result, config, button) {
+  if (!result || !config) return;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
-  button.setAttribute("aria-pressed", "true");
+  button?.setAttribute("aria-pressed", "true");
+  state.inspected = { result, config };
   $("inspection-seed").textContent = result.seed;
-  $("inspection-back").href = "#" + button.id;
+  $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
-  const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
-  const targetBiomeLabel = targetBiome ? ` · Target biome ${targetBiome} at Y=64` : "";
-  const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
-  const nearbyBiomeLabel = nearbyBiome ? ` · ${nearbyBiome} within ${nearbyRadius} Overworld blocks at Y=64` : "";
-  const villageLabel = minVillages ? ` · At least ${minVillages} village${minVillages === 1 ? "" : "s"} within ${villageRadius} Overworld blocks` : "";
-  const diversityLabel = minBiomes ? ` · At least ${minBiomes} distinct biomes within ${biomeDiversityRadius} Overworld blocks at Y=64` : "";
-  const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
-  $("inspection-recipe").textContent = `Java Edition ${version} Overworld · ${cluster} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks${targetBiomeLabel} · ${centerBiomeLabel}${nearbyBiomeLabel}${villageLabel}${diversityLabel}${limitLabel}`;
-  const estimatedSpawn = targetKind === "spawn";
-  const nether = target?.dimension === "nether";
+  $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map shows Y=64";
+  const estimatedSpawn = config.targetKind === "spawn";
+  const nether = config.target?.dimension === "nether";
   const targetDetail = $("inspection-target");
   targetDetail.hidden = !estimatedSpawn && !nether;
   if (estimatedSpawn) {
     targetDetail.textContent = `Evaluated target: Estimated spawn. ${spawnEstimateNote}`;
   } else if (nether) {
-    targetDetail.textContent = `Nether input (X ${target.x}, Z ${target.z}). Evaluated Overworld target (X ${result.targetX}, Z ${result.targetZ}).`;
+    targetDetail.textContent = `Nether input (X ${config.target.x}, Z ${config.target.z}). Evaluated Overworld target (X ${result.targetX}, Z ${result.targetZ}).`;
   }
-  let targetCoordinates = target ? [target.x, target.z] : [0, 0];
+  let targetCoordinates = config.target ? [config.target.x, config.target.z] : [0, 0];
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
-  renderCoordinatePlot($("coordinate-plot"), {
-    target: targetCoordinates,
-    afk: [result.afkX, result.afkZ],
-    huts: result.huts,
-  });
+  renderCoordinatePlot(
+    $("coordinate-plot"),
+    {
+      target: targetCoordinates,
+      ...(config.mode !== "general" && { afk: [result.afkX, result.afkZ], huts: result.huts }),
+    },
+    {
+      seed: result.seed,
+      version: config.version,
+      recipe: config,
+      sampleBiomes: runner.sampleBiomes,
+      sampleStructures: runner.sampleStructures,
+    },
+  );
+  syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
   $("result-inspection-heading").focus();
 }
 
+function inspectResult(button) {
+  const result = state.results[Number(button.dataset.resultIndex)];
+  inspectEntry(result, state.resultConfig, button);
+}
+
+function inspectFavorite(button) {
+  const fav = state.favorites.find((item) => item.key === button.dataset.favoriteKey);
+  if (!fav) return;
+  inspectEntry(fav, fav.recipe, button);
+}
+
 async function copySelectedSeed() {
-  const button = state.selectedButton;
-  if (!button) return;
-  const { seed } = state.results[Number(button.dataset.resultIndex)];
+  const inspected = state.inspected;
+  if (!inspected) return;
+  const { seed } = inspected.result;
   let message = "Seed copied.";
   try {
     await navigator.clipboard.writeText(seed);
   } catch {
     message = "Clipboard unavailable. Select the seed text to copy it.";
   }
-  if (state.selectedButton === button) $("copy-seed-status").textContent = message;
+  if (state.inspected === inspected) $("copy-seed-status").textContent = message;
 }
 
 function updateResultCount() {
   $("matches-label").textContent = state.results.length.toLocaleString();
   $("result-count").textContent = state.results.length.toLocaleString();
   $("export-results").disabled = state.results.length === 0;
-  $("empty-state").hidden = state.results.length !== 0;
-  $("results-table-wrap").hidden = state.results.length === 0;
+  $("filter-favorites").disabled = state.results.length === 0;
+  applyResultsFavoriteFilter();
 }
 
 function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
+  state.lastStatus = { notice, resultsStatus, emptyTitle, emptyDetail };
   $("engine-notice").textContent = notice;
   $("results-status").textContent = resultsStatus;
   $("empty-title").textContent = emptyTitle;
   $("empty-detail").textContent = emptyDetail;
+  applyResultsFavoriteFilter();
 }
 
 function syncSearchButtons() {
@@ -321,6 +1177,7 @@ function syncSearchButtons() {
   toggle.setAttribute("aria-disabled", String(state.stopping));
   toggle.textContent = state.stopping ? "Stopping…" : state.running ? "Stop" : "Continue";
   if (toggle.hidden && focused === toggle) search.focus();
+  renderSavedSessions();
 }
 
 function clearResults(config) {
@@ -328,11 +1185,16 @@ function clearResults(config) {
   const focusWasInResults = $("results-body").contains(focus) || $("inspection-details").contains(focus);
   state.results = [];
   state.resultConfig = config;
+  if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
+  state.inspected = null;
+  state.filterResultsFavorites = false;
   $("results-body").replaceChildren();
+  disposeCoordinatePlot($("coordinate-plot"));
   $("coordinate-plot").replaceChildren();
   $("inspection-details").hidden = true;
   $("inspection-empty").hidden = false;
+  syncInspectionFavoriteButton();
   setProgress(0, 0);
   $("rate-label").textContent = "Waiting to start";
   updateResultCount();
@@ -340,9 +1202,14 @@ function clearResults(config) {
   if (focusWasInResults) $(state.running ? "toggle-search" : "start-search").focus();
 }
 
-function reset() {
+function reset({ clearActivePointer = true } = {}) {
   if (state.running) return;
   state.job = null;
+  state.currentSessionId = null;
+  if (clearActivePointer && state.sessions.activeId !== null) {
+    state.sessions.activeId = null;
+    saveSessionsStore();
+  }
   clearResults(null);
   showSearchStatus(
     "Ready. Searches use the selected target and conditions.",
@@ -359,6 +1226,15 @@ function showPausedStatus(job) {
     "Search paused",
     "No matches so far",
     "Select Continue to scan the rest of the original seed range."
+  );
+}
+
+function showTimeLimitStatus(job) {
+  showSearchStatus(
+    `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached time limit of ${job.config.maxTimeSeconds}s after scanning ${job.scanned.toLocaleString()} of ${job.config.count.toLocaleString()} seeds.`,
+    "Search complete",
+    "No matches found",
+    "The scan reached its time limit before finding a confirmed match."
   );
 }
 
@@ -386,9 +1262,22 @@ function startSearch(event) {
   runSearch();
 }
 
+function currentJobElapsed(job) {
+  if (!job) return 0;
+  if (state.activeRunTiming?.job === job) {
+    return Math.max(
+      job.elapsedSeconds,
+      state.activeRunTiming.elapsedAtStart + (performance.now() - state.activeRunTiming.startedAt) / 1000,
+    );
+  }
+  return job.elapsedSeconds;
+}
+
 async function runSearch() {
   const job = state.job;
   let limitReached = false;
+  let timeLimitReached = false;
+  let timeLimitTimer = null;
   const runId = ++state.runId;
   const pauseController = new AbortController();
   const cancelController = new AbortController();
@@ -400,6 +1289,15 @@ async function runSearch() {
   state.stopping = false;
   syncSearchButtons();
   const isCurrent = () => state.runId === runId;
+  let runStartedAt = performance.now();
+  let elapsedAtRunStart = job.elapsedSeconds;
+
+  const clearTimeLimitTimer = () => {
+    if (timeLimitTimer !== null) {
+      clearTimeout(timeLimitTimer);
+      timeLimitTimer = null;
+    }
+  };
 
   try {
     if (!job.started) {
@@ -412,7 +1310,11 @@ async function runSearch() {
       }
       job.started = true;
       job.previousJob = null;
+      state.currentSessionId = job.id;
       clearResults(job.config);
+      persistCurrentSession({ status: "running", force: true, scannedOverride: 0, elapsedOverride: 0 });
+    } else {
+      state.currentSessionId = job.id;
     }
     if (!state.stopping) {
       showSearchStatus(
@@ -422,6 +1324,20 @@ async function runSearch() {
         "Matching seeds will appear as the local search engine reports them."
       );
     }
+
+    runStartedAt = performance.now();
+    elapsedAtRunStart = job.elapsedSeconds;
+    state.activeRunTiming = { job, startedAt: runStartedAt, elapsedAtStart: elapsedAtRunStart };
+    const maxTimeSeconds = job.config.maxTimeSeconds;
+    if (maxTimeSeconds > 0) {
+      const remainingMs = Math.max(0, (maxTimeSeconds - elapsedAtRunStart) * 1000);
+      timeLimitTimer = setTimeout(() => {
+        if (!isCurrent()) return;
+        timeLimitReached = true;
+        pauseController.abort("time_limit");
+      }, remainingMs);
+    }
+
     const outcome = await runner.run(job, {
       pauseSignal,
       cancelSignal,
@@ -439,13 +1355,32 @@ async function runSearch() {
         setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
         if (job.config.maxResults > 0 && state.results.length >= job.config.maxResults) {
           limitReached = true;
+          clearTimeLimitTimer();
           cancelController.abort("limit");
+          return;
         }
+        const wallElapsed = elapsedAtRunStart + (performance.now() - runStartedAt) / 1000;
+        if (batch.nextSeed !== null && maxTimeSeconds > 0 &&
+            (job.elapsedSeconds >= maxTimeSeconds || wallElapsed >= maxTimeSeconds)) {
+          timeLimitReached = true;
+          clearTimeLimitTimer();
+          pauseController.abort("time_limit");
+          return;
+        }
+        persistCurrentSession({ status: "running", force: false });
       },
     });
+    clearTimeLimitTimer();
     if (!isCurrent()) return;
     if (limitReached) {
       state.job = null;
+      persistCurrentSession({
+        status: "complete",
+        completionReason: "max_results",
+        force: true,
+        scannedOverride: job.scanned,
+        elapsedOverride: job.elapsedSeconds,
+      });
       showSearchStatus(
         `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached limit of ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} after scanning ${job.scanned.toLocaleString()} seeds.`,
         "Search complete",
@@ -457,6 +1392,13 @@ async function runSearch() {
     if (outcome.done) {
       const matches = state.results.length;
       state.job = null;
+      persistCurrentSession({
+        status: "complete",
+        completionReason: "range",
+        force: true,
+        scannedOverride: job.scanned,
+        elapsedOverride: job.elapsedSeconds,
+      });
       showSearchStatus(
         `Search complete in ${job.elapsedSeconds.toFixed(2)}s. ${matches.toLocaleString()} confirmed match${matches === 1 ? "" : "es"} found.`,
         "Search complete",
@@ -465,11 +1407,34 @@ async function runSearch() {
       );
       return;
     }
+    if (timeLimitReached) {
+      job.elapsedSeconds = currentJobElapsed(job);
+      state.job = null;
+      persistCurrentSession({
+        status: "complete",
+        completionReason: "max_time",
+        force: true,
+        scannedOverride: job.scanned,
+        elapsedOverride: job.elapsedSeconds,
+      });
+      showTimeLimitStatus(job);
+      return;
+    }
+    job.elapsedSeconds = currentJobElapsed(job);
+    persistCurrentSession({ status: "paused", force: true, elapsedOverride: job.elapsedSeconds });
     showPausedStatus(job);
   } catch (error) {
+    clearTimeLimitTimer();
     if (!isCurrent()) return;
     if (limitReached) {
       state.job = null;
+      persistCurrentSession({
+        status: "complete",
+        completionReason: "max_results",
+        force: true,
+        scannedOverride: job.scanned,
+        elapsedOverride: job.elapsedSeconds,
+      });
       showSearchStatus(
         `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached limit of ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} after scanning ${job.scanned.toLocaleString()} seeds.`,
         "Search complete",
@@ -478,7 +1443,22 @@ async function runSearch() {
       );
       return;
     }
+    if (timeLimitReached) {
+      job.elapsedSeconds = currentJobElapsed(job);
+      state.job = null;
+      persistCurrentSession({
+        status: "complete",
+        completionReason: "max_time",
+        force: true,
+        scannedOverride: job.scanned,
+        elapsedOverride: job.elapsedSeconds,
+      });
+      showTimeLimitStatus(job);
+      return;
+    }
     if (pauseSignal.aborted || cancelSignal.aborted) {
+      job.elapsedSeconds = currentJobElapsed(job);
+      if (job.started) persistCurrentSession({ status: "paused", force: true, elapsedOverride: job.elapsedSeconds });
       showPausedStatus(job);
       return;
     }
@@ -492,7 +1472,14 @@ async function runSearch() {
       return;
     }
     if (rejected) {
+      job.elapsedSeconds = currentJobElapsed(job);
       state.job = null;
+      persistCurrentSession({
+        status: "paused",
+        force: true,
+        scannedOverride: job.scanned,
+        elapsedOverride: job.elapsedSeconds,
+      });
       const message = error.status === 409 ? "The local engine can no longer resume this search." : reason;
       showSearchStatus(
         `${message} Start a new search to try again.`,
@@ -501,6 +1488,8 @@ async function runSearch() {
         "The search ended before the full seed range was scanned."
       );
     } else {
+      job.elapsedSeconds = currentJobElapsed(job);
+      persistCurrentSession({ status: "paused", force: true, elapsedOverride: job.elapsedSeconds });
       showSearchStatus(
         `${reason} Select Continue to retry.`,
         "Search interrupted",
@@ -509,7 +1498,9 @@ async function runSearch() {
       );
     }
   } finally {
+    clearTimeLimitTimer();
     if (isCurrent()) {
+      state.activeRunTiming = null;
       state.running = false;
       state.stopping = false;
       state.pauseController = null;
@@ -532,8 +1523,10 @@ function buildShareUrl(config) {
   params.set("mode", config.mode);
   params.set("start_seed", config.startSeed);
   params.set("count", String(config.count));
-  params.set("spawn_radius", String(config.spawnRadius));
-  params.set("hut_radius", String(config.hutRadius));
+  if (config.mode !== "general") {
+    params.set("spawn_radius", String(config.spawnRadius));
+    params.set("hut_radius", String(config.hutRadius));
+  }
   if (config.targetKind === "spawn") {
     params.set("target", "estimated_spawn");
   } else if (config.target) {
@@ -541,21 +1534,11 @@ function buildShareUrl(config) {
     params.set("target_z", String(config.target.z));
     if (config.target.dimension === "nether") params.set("target_dimension", "nether");
   }
-  if (config.targetBiome) params.set("target_biome", config.targetBiome);
   if (config.centerBiome) params.set("center_biome", config.centerBiome);
-  if (config.nearbyBiome) {
-    params.set("nearby_biome", config.nearbyBiome);
-    params.set("nearby_biome_radius", String(config.nearbyRadius));
-  }
-  if (config.minVillages) {
-    params.set("min_villages", String(config.minVillages));
-    params.set("village_radius", String(config.villageRadius));
-  }
-  if (config.minBiomes) {
-    params.set("min_biomes", String(config.minBiomes));
-    params.set("biome_diversity_radius", String(config.biomeDiversityRadius));
-  }
+  params.set("threads", config.threads);
+  params.set("conditions_v1", JSON.stringify(config.conditions));
   if (config.maxResults) params.set("max_results", String(config.maxResults));
+  if (config.maxTimeSeconds) params.set("max_time", String(config.maxTimeSeconds));
   return url.toString();
 }
 
@@ -577,13 +1560,47 @@ async function shareRecipe() {
   }
 }
 
+function hasUrlRecipeParams() {
+  const params = new URLSearchParams(window.location.search);
+  return [...params.keys()].some(key => URL_RECIPE_PARAMS.includes(key) || key.startsWith("conditions"));
+}
+
 function hydrateFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  for (const key of params.keys()) {
+    if (key.startsWith("conditions") && key !== "conditions_v1") throw new Error("Unsupported conditions version.");
+    if (URL_RECIPE_PARAMS.includes(key) && params.getAll(key).length > 1) throw new Error("Duplicate recipe parameter.");
+  }
+  const custom = params.has("target_x") || params.has("target_z") || params.has("target_dimension");
+  if (params.has("target") && (params.get("target") !== "estimated_spawn" || custom)) {
+    throw new Error("Invalid or conflicting target settings.");
+  }
+  if (custom && (!["target_x", "target_z"].every(key => params.get(key)?.trim() && Number.isFinite(Number(params.get(key)))) ||
+      !["overworld", "nether"].includes(params.get("target_dimension") ?? "overworld"))) {
+    throw new Error("Custom targets require both coordinates and a supported dimension.");
+  }
   const version = params.get("version");
+  if (version !== null && !["1.21.1", "1.21.4"].includes(version)) throw new Error("Unsupported Java version.");
+  if (params.has("mode") && !["general","double","quad"].includes(params.get("mode"))) throw new Error("Unsupported mode.");
+  const legacy = {};
+  for (const [param, key] of Object.entries(legacyParams)) {
+    if (!params.has(param)) continue;
+    if (params.has("conditions_v1")) throw new Error("Cannot mix legacy filters and conditions.");
+    const value = params.get(param);
+    if (!value || (!/[Bb]iome$|[Ss]tructure$/.test(key) && !/^[1-9][0-9]*$/.test(value))) {
+      throw new Error("Invalid legacy filter " + param + ".");
+    }
+    legacy[key] = /[Bb]iome$|[Ss]tructure$/.test(key) ? value : Number(value);
+  }
+  setRows(parseConditionsV1(params.get("conditions_v1") ?? JSON.stringify(legacyRows(legacy)), version ?? $("version").value));
   if (version === "1.21.1" || version === "1.21.4") $("version").value = version;
   const mode = params.get("mode");
-  if (mode === "double" || mode === "quad") $("mode").value = mode;
-
+  if (["general", "double", "quad"].includes(mode)) $("mode").value = mode;
+  if (mode === "general" && ["spawn_radius", "hut_radius", "center_biome"].some((key) => params.has(key))) {
+    $("mode").dataset.invalidRecipe = "true";
+    $("recipe-error").textContent = "General links cannot include hut fields. Change search mode to reset.";
+  }
+  if (params.has("threads")) $("threads").value = params.get("threads");
   const startSeed = params.get("start_seed");
   if (startSeed) $("start-seed").value = startSeed;
   const count = params.get("count");
@@ -594,15 +1611,9 @@ function hydrateFromUrl() {
   for (const [param, id] of [
     ["spawn_radius", "spawn-radius"],
     ["hut_radius", "hut-radius"],
-    ["target_biome", "target-biome"],
     ["center_biome", "center-biome"],
-    ["nearby_biome", "nearby-biome"],
-    ["nearby_biome_radius", "nearby-biome-radius"],
-    ["min_villages", "min-villages"],
-    ["village_radius", "village-radius"],
-    ["min_biomes", "min-biomes"],
-    ["biome_diversity_radius", "biome-diversity-radius"],
     ["max_results", "max-results"],
+    ["max_time", "max-time"],
   ]) {
     const value = params.get(param);
     if (value !== null) $(id).value = value;
@@ -616,7 +1627,7 @@ function hydrateFromUrl() {
     $("target-z").value = params.get("target_z");
     $("target-dimension").value = params.get("target_dimension") === "nether" ? "nether" : "overworld";
   }
-  syncConditionCount();
+  syncDefaultSeedCount();
   syncTargetLabel();
   syncModeLabel();
 }
@@ -634,49 +1645,128 @@ function toggleSearch() {
 }
 
 $("engine-badge").lastChild.textContent = ` ${runner.badgeLabel}`;
-$("mode").addEventListener("change", syncModeLabel);
+$("mode").addEventListener("change", () => {
+  delete $("mode").dataset.invalidRecipe;
+  if (!state.linkError) $("recipe-error").textContent = "";
+  syncModeLabel();
+  syncDefaultSeedCount();
+});
 for (const [kind, button] of Object.entries(targetButtons)) {
-  button.addEventListener("click", () => selectTarget(kind));
+  button.addEventListener("click", () => { selectTarget(kind); customDraft(); });
 }
 $("target-spawn-hint").textContent = `${spawnEstimateNote} Estimated spawn searches take longer.`;
 $("seed-count").addEventListener("input", () => { state.seedCountEdited = true; });
 $("target-dimension").addEventListener("change", syncTargetLabel);
 $("target-x").addEventListener("input", syncTargetLabel);
 $("target-z").addEventListener("input", syncTargetLabel);
-$("target-biome").addEventListener("input", syncConditionCount);
-$("center-biome").addEventListener("input", syncConditionCount);
-for (const id of ["min-villages", "village-radius"]) {
-  $(id).addEventListener("input", syncConditionCount);
-}
-for (const id of ["nearby-biome", "nearby-biome-radius"]) {
-  $(id).addEventListener("input", () => {
-    syncConditionCount();
-    syncDefaultSeedCount();
-  });
-}
-for (const id of ["min-biomes", "biome-diversity-radius"]) {
-  $(id).addEventListener("input", () => {
-    syncConditionCount();
-    syncDefaultSeedCount();
-  });
-}
+$("search-form").addEventListener("input", event => {
+  if (event.target.closest("#condition-rows, #mode, #target-coordinates")) customDraft();
+  else syncConditionCount();
+});
+$("preset").addEventListener("change", () => {
+  if ($("preset").value !== "villages") return;
+  state.seedCountEdited = true;
+  $("mode").value = "general";
+  delete $("mode").dataset.invalidRecipe;
+  selectTarget("spawn");
+  setRows([{kind: "count", structure: "village", minimum: 3, radius: 1024}]);
+  $("preset").value = "villages";
+  syncModeLabel();
+});
+$("add-row").onclick = () => {
+  addRow({kind: $("row-kind").value}, true);
+  customDraft();
+};
+$("clear-conditions").onclick = () => {
+  setRows([]);
+  customDraft();
+};
+$("restore-run").onclick = () => applyConfigToForm(state.lastRun);
 $("search-form").addEventListener("submit", startSearch);
 $("toggle-search").addEventListener("click", toggleSearch);
-$("reset-search").addEventListener("click", reset);
+$("reset-search").addEventListener("click", () => reset({ clearActivePointer: true }));
 $("share-recipe").addEventListener("click", shareRecipe);
 $("results-body").addEventListener("click", (event) => {
-  const button = event.target.closest(".inspect-result");
-  if (button) inspectResult(button);
+  const favorite = event.target.closest(".favorite-result");
+  if (favorite) {
+    const result = state.results[Number(favorite.dataset.resultIndex)];
+    toggleFavorite(result, state.resultConfig);
+    return;
+  }
+  const inspect = event.target.closest(".inspect-result");
+  if (inspect) inspectResult(inspect);
+});
+$("filter-favorites").addEventListener("click", () => {
+  state.filterResultsFavorites = !state.filterResultsFavorites;
+  applyResultsFavoriteFilter();
 });
 $("copy-seed").addEventListener("click", copySelectedSeed);
+$("favorite-selected").addEventListener("click", () => {
+  if (!state.inspected) return;
+  toggleFavorite(state.inspected.result, state.inspected.config);
+});
 $("export-results").addEventListener("click", () => {
-  const csv = ["seed,afk_x,afk_z,huts", ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"`)].join("\n");
+  const general = state.resultConfig.mode === "general";
+  const recipeColumn = state.resultConfig.conditions.length ? `,"${formatRecipeSummary(state.resultConfig).replaceAll('"', '""')}"` : "";
+  const csv = general
+    ? ["seed,target_x,target_z,recipe", ...state.results.map((r) =>
+      `${r.seed},${r.targetX},${r.targetZ},"${formatRecipeSummary(state.resultConfig).replaceAll('"', '""')}"`)].join("\n")
+    : ["seed,afk_x,afk_z,huts" + (recipeColumn ? ",recipe" : ""), ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"${recipeColumn}`)].join("\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  link.download = `${state.resultConfig.mode}-hut-results.csv`;
+  link.download = general ? "general-results.csv" : `${state.resultConfig.mode}-hut-results.csv`;
   link.click();
   URL.revokeObjectURL(link.href);
 });
+$("favorites-filter").addEventListener("input", renderFavorites);
+$("favorites-body").addEventListener("click", (event) => {
+  const inspect = event.target.closest(".inspect-favorite");
+  if (inspect) {
+    inspectFavorite(inspect);
+    return;
+  }
+  const remove = event.target.closest(".remove-favorite");
+  if (remove) removeFavoriteByKey(remove.dataset.favoriteKey);
+});
+$("copy-favorites").addEventListener("click", copyFavoriteSeeds);
+$("export-favorites").addEventListener("click", exportFavoritesCsv);
+$("clear-favorites").addEventListener("click", clearFavorites);
+$("sessions-list").addEventListener("click", (event) => {
+  const load = event.target.closest(".load-session");
+  if (load) {
+    const session = state.sessions.items.find((item) => item.id === load.dataset.sessionId);
+    if (session) restoreSession(session, { fromLoad: false });
+    return;
+  }
+  const remove = event.target.closest(".delete-session");
+  if (remove) deleteSavedSession(remove.dataset.sessionId);
+});
+$("clear-sessions").addEventListener("click", clearSavedSessions);
+window.addEventListener("pagehide", () => {
+  if (state.job?.started && state.running) {
+    state.job.elapsedSeconds = currentJobElapsed(state.job);
+    persistCurrentSession({ status: "paused", force: true, elapsedOverride: state.job.elapsedSeconds });
+  }
+});
 
-hydrateFromUrl();
-reset();
+state.favorites = loadFavorites();
+state.sessions = loadSessions();
+renderFavorites();
+renderSavedSessions();
+
+if (hasUrlRecipeParams()) {
+  reset({ clearActivePointer: false });
+  try {
+    hydrateFromUrl();
+  } catch (error) {
+    state.linkError = error.message + " Clear conditions to start over.";
+    $("recipe-error").textContent = state.linkError;
+  }
+} else {
+  const activeSession = state.sessions.items.find((item) => item.id === state.sessions.activeId);
+  if (activeSession) {
+    restoreSession(activeSession, { fromLoad: true });
+  } else {
+    reset({ clearActivePointer: false });
+  }
+}

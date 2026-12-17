@@ -28,6 +28,8 @@ pub const SWAMP_HUT: StructureConfig = StructureConfig {
     salt: 14357620,
 };
 
+use std::{fmt, str::FromStr};
+
 /// Overworld Village structure config for modern (1.18+) Java versions.
 ///
 /// Verified against vanilla 1.21.1 and 1.21.4 `worldgen/structure_set/villages.json`
@@ -38,3 +40,90 @@ pub const VILLAGE: StructureConfig = StructureConfig {
     chunk_range: 26,
     salt: 10387312,
 };
+
+/// Overworld Igloo structure config for modern (1.13+) Java versions.
+///
+/// Verified against vanilla 1.21.1 and 1.21.4 `worldgen/structure_set/igloos.json`
+/// (`spacing = 32`, `separation = 8`, `salt = 14357618`, linear spread) and vendored
+/// Cubiomes `s_igloo`.
+pub const IGLOO: StructureConfig = StructureConfig {
+    spacing: 32,
+    chunk_range: 24,
+    salt: 14357618,
+};
+
+/// Overworld Pillager Outpost structure config for modern (1.14+) Java versions.
+///
+/// Verified against vanilla 1.21.1 and 1.21.4 `worldgen/structure_set/pillager_outposts.json`
+/// (`spacing = 32`, `separation = 8`, `salt = 165745296`, linear spread, `frequency = 0.2`
+/// `legacy_type_1`, and 10-chunk `villages` exclusion zone) and vendored Cubiomes `s_outpost`.
+pub const PILLAGER_OUTPOST: StructureConfig = StructureConfig {
+    spacing: 32,
+    chunk_range: 24,
+    salt: 165745296,
+};
+
+/// Verified linear random-spread Overworld structures supported for count filters.
+///
+/// Desert pyramids and jungle temples inherit vanilla's `SinglePieceStructure`
+/// sea-level terrain gate (`getLowestY < seaLevel`), which Cubiomes' depth
+/// heuristic does not match deterministically, so they are intentionally excluded.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OverworldStructure {
+    Village = 0,
+    Igloo = 1,
+    PillagerOutpost = 2,
+}
+
+impl OverworldStructure {
+    pub const ALL: [Self; 3] = [Self::Village, Self::Igloo, Self::PillagerOutpost];
+
+    pub const fn config(self) -> &'static StructureConfig {
+        match self {
+            Self::Village => &VILLAGE,
+            Self::Igloo => &IGLOO,
+            Self::PillagerOutpost => &PILLAGER_OUTPOST,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Village => "village",
+            Self::Igloo => "igloo",
+            Self::PillagerOutpost => "pillager_outpost",
+        }
+    }
+
+    pub const fn from_abi_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Village),
+            1 => Some(Self::Igloo),
+            2 => Some(Self::PillagerOutpost),
+            _ => None,
+        }
+    }
+
+    pub const fn abi_code(self) -> u32 {
+        self as u32
+    }
+}
+
+impl fmt::Display for OverworldStructure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for OverworldStructure {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "village" => Ok(Self::Village),
+            "igloo" => Ok(Self::Igloo),
+            "pillager_outpost" => Ok(Self::PillagerOutpost),
+            _ => Err("expected village, igloo, or pillager_outpost"),
+        }
+    }
+}

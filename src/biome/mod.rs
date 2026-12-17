@@ -16,12 +16,15 @@
 
 use crate::{
     placement::{chunk_to_block_center, get_structure_chunk},
-    structures::VILLAGE,
+    structures::{OverworldStructure, StructureConfig},
 };
 use std::ffi::c_void;
 use std::ops::RangeInclusive;
 use std::os::raw::{c_int, c_longlong};
 use std::{ffi::CString, fmt, os::raw::c_char, str::FromStr};
+
+mod grid;
+pub use grid::{BiomeGrid, Rule, Selection, Shape};
 
 const SAMPLE_Y: c_int = 64;
 
@@ -30,7 +33,12 @@ extern "C" {
     fn oracle_apply_seed(handle: *mut c_void, seed: c_longlong);
     fn oracle_estimate_spawn(handle: *const c_void, x: *mut c_int, z: *mut c_int);
     fn oracle_is_swamp_hut_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
-    fn oracle_is_village_viable(handle: *mut c_void, x: c_int, z: c_int) -> c_int;
+    fn oracle_is_structure_viable(
+        handle: *mut c_void,
+        structure_kind: c_int,
+        x: c_int,
+        z: c_int,
+    ) -> c_int;
     fn oracle_biome_at(handle: *const c_void, x: c_int, y: c_int, z: c_int) -> c_int;
     fn oracle_biome_square_size(handle: *const c_void, width: c_int) -> usize;
     fn oracle_biome_square(
@@ -41,7 +49,24 @@ extern "C" {
         z: c_int,
         width: c_int,
     ) -> c_int;
+    fn oracle_biome_grid_size(
+        handle: *const c_void,
+        scale: c_int,
+        width: c_int,
+        height: c_int,
+    ) -> usize;
+    fn oracle_biome_grid(
+        handle: *const c_void,
+        cache: *mut c_int,
+        scale: c_int,
+        x: c_int,
+        y: c_int,
+        z: c_int,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
     fn oracle_java_overworld_biome(name: *const c_char, patch: c_int) -> c_int;
+    fn oracle_valid_biome_id(id: c_int, patch: c_int) -> c_int;
     fn oracle_free(handle: *mut c_void);
 }
 
@@ -104,6 +129,15 @@ impl FromStr for CenterBiome {
 }
 
 impl CenterBiome {
+    pub fn id(self) -> u8 {
+        self.0 as u8
+    }
+
+    pub fn from_id(id: u8, version: JavaVersion) -> Option<Self> {
+        let id = i32::from(id);
+        (unsafe { oracle_valid_biome_id(id, version.patch()) } != 0).then_some(Self(id))
+    }
+
     pub fn parse_for_java_version(
         name: &str,
         version: JavaVersion,
@@ -132,6 +166,13 @@ pub struct NearbyBiomeFilter {
 }
 
 impl NearbyBiomeFilter {
+    pub fn biome(self) -> CenterBiome {
+        self.biome
+    }
+    pub fn radius(self) -> u16 {
+        self.radius
+    }
+
     pub fn new(biome: CenterBiome, radius: u16) -> Option<Self> {
         (1..=128)
             .contains(&radius)
@@ -142,25 +183,8 @@ impl NearbyBiomeFilter {
         self.square_origin(target).is_some()
     }
 
-    fn width(self) -> c_int {
-        2 * c_int::from(self.radius) + 1
-    }
-
     fn square_origin(self, target: (f64, f64)) -> Option<(c_int, c_int)> {
         circle_square_origin(target, self.radius)
-    }
-
-    fn matches_square(self, ids: &[c_int]) -> bool {
-        let width = self.width() as usize;
-        let radius = c_int::from(self.radius);
-        ids[..width * width].iter().enumerate().any(|(index, &id)| {
-            if id != self.biome.0 {
-                return false;
-            }
-            let dx = (index % width) as c_int - radius;
-            let dz = (index / width) as c_int - radius;
-            dx * dx + dz * dz <= radius * radius
-        })
     }
 }
 
@@ -194,51 +218,33 @@ impl BiomeDiversityFilter {
     pub fn supports_target(self, target: (f64, f64)) -> bool {
         circle_square_origin(target, self.radius).is_some()
     }
-
-    fn width(self) -> c_int {
-        2 * c_int::from(self.radius) + 1
-    }
-
-    fn matches_square(self, ids: &[c_int]) -> bool {
-        let width = self.width() as usize;
-        let radius = c_int::from(self.radius);
-        let radius_sq = radius * radius;
-        let target_count = usize::from(self.min_biomes);
-        let mut seen = [0 as c_int; Self::MAX_BIOMES as usize];
-        let mut count = 0usize;
-        for (index, &id) in ids[..width * width].iter().enumerate() {
-            let dx = (index % width) as c_int - radius;
-            let dz = (index / width) as c_int - radius;
-            if dx * dx + dz * dz > radius_sq {
-                continue;
-            }
-            if !seen[..count].contains(&id) {
-                seen[count] = id;
-                count += 1;
-                if count >= target_count {
-                    return true;
-                }
-            }
-        }
-        false
-    }
 }
 
-/// Requires at least `min_count` biome-confirmed Overworld villages whose chunk
-/// centers lie inside the inclusive horizontal circle around the evaluated target.
+/// Requires at least `min_count` confirmed starts of a verified Overworld
+/// structure whose chunk centers lie inside the inclusive horizontal circle
+/// around the evaluated target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VillageCountFilter {
+pub struct StructureCountFilter {
+    structure: OverworldStructure,
     min_count: u16,
     radius: u16,
 }
 
-impl VillageCountFilter {
+impl StructureCountFilter {
     pub const MAX_MIN_COUNT: u16 = 256;
     pub const MAX_RADIUS: u16 = 4096;
 
-    pub fn new(min_count: u16, radius: u16) -> Option<Self> {
+    pub fn new(structure: OverworldStructure, min_count: u16, radius: u16) -> Option<Self> {
         ((1..=Self::MAX_MIN_COUNT).contains(&min_count) && (1..=Self::MAX_RADIUS).contains(&radius))
-            .then_some(Self { min_count, radius })
+            .then_some(Self {
+                structure,
+                min_count,
+                radius,
+            })
+    }
+
+    pub fn structure(self) -> OverworldStructure {
+        self.structure
     }
 
     pub fn min_count(self) -> u16 {
@@ -251,31 +257,55 @@ impl VillageCountFilter {
 
     pub fn supports_target(self, (x, z): (f64, f64)) -> bool {
         let radius = f64::from(self.radius);
-        Self::region_bounds(x, radius).is_some() && Self::region_bounds(z, radius).is_some()
+        Self::region_bounds(self.structure, x, radius).is_some()
+            && Self::region_bounds(self.structure, z, radius).is_some()
     }
 
-    fn region_bounds(center: f64, radius: f64) -> Option<RangeInclusive<i32>> {
+    fn safe_block_margin(structure: OverworldStructure) -> i32 {
+        match structure {
+            // Pillager Outpost exclusion scans villages within +/-10 chunks (up to 44 chunks away).
+            OverworldStructure::PillagerOutpost => 1024,
+            OverworldStructure::Village | OverworldStructure::Igloo => 64,
+        }
+    }
+
+    fn region_bounds(
+        structure: OverworldStructure,
+        center: f64,
+        radius: f64,
+    ) -> Option<RangeInclusive<i32>> {
         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
             return None;
         }
-        let min_block = center - radius;
-        let max_block = center + radius;
-        let block_domain = f64::from(i32::MIN + 64)..=f64::from(i32::MAX - 64);
+        Self::region_bounds_range(structure, center - radius, center + radius)
+    }
+
+    fn region_bounds_range(
+        structure: OverworldStructure,
+        min_block: f64,
+        max_block: f64,
+    ) -> Option<RangeInclusive<i32>> {
+        if !min_block.is_finite() || !max_block.is_finite() || min_block > max_block {
+            return None;
+        }
+        let config: &StructureConfig = structure.config();
+        let margin = Self::safe_block_margin(structure);
+        let block_domain = f64::from(i32::MIN + margin)..=f64::from(i32::MAX - margin);
         if !block_domain.contains(&min_block) || !block_domain.contains(&max_block) {
             return None;
         }
-        let region_width = f64::from(VILLAGE.spacing) * 16.0;
+        let region_width = f64::from(config.spacing) * 16.0;
         let min_offset = 8.0;
-        let max_offset = f64::from(VILLAGE.chunk_range - 1) * 16.0 + 8.0;
+        let max_offset = f64::from(config.chunk_range - 1) * 16.0 + 8.0;
         let min_region = ((min_block - max_offset) / region_width).ceil() as i32;
         let max_region = ((max_block - min_offset) / region_width).floor() as i32;
-        // Guard chunk_x * 16 and chunk_x * 16 + 8 against i32 overflow in visited regions.
+        // Guard chunk_x * 16, chunk_x * 16 + 8, and outpost exclusion scans against i32 overflow.
         if min_region <= max_region {
-            let width_i64 = i64::from(VILLAGE.spacing) * 16;
-            let max_chunk_center = i64::from(VILLAGE.chunk_range - 1) * 16 + 8;
+            let width_i64 = i64::from(config.spacing) * 16;
+            let max_chunk_center = i64::from(config.chunk_range - 1) * 16 + 8;
             let low = i64::from(min_region) * width_i64;
             let high = i64::from(max_region) * width_i64 + max_chunk_center;
-            if low < i64::from(i32::MIN + 64) || high > i64::from(i32::MAX - 64) {
+            if low < i64::from(i32::MIN + margin) || high > i64::from(i32::MAX - margin) {
                 return None;
             }
         }
@@ -288,16 +318,17 @@ impl VillageCountFilter {
         let radius = f64::from(self.radius);
         let radius_sq = radius * radius;
         let (Some(rx_range), Some(rz_range)) = (
-            Self::region_bounds(target.0, radius),
-            Self::region_bounds(target.1, radius),
+            Self::region_bounds(self.structure, target.0, radius),
+            Self::region_bounds(self.structure, target.1, radius),
         ) else {
             return false;
         };
+        let config = self.structure.config();
         let min_needed = usize::from(self.min_count);
         let mut found = 0usize;
         for rx in rx_range {
             for rz in rz_range.clone() {
-                let (cx, cz) = get_structure_chunk(seed, rx, rz, &VILLAGE);
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, config);
                 let (bx, bz) = chunk_to_block_center(cx, cz);
                 let dx = bx - target.0;
                 let dz = bz - target.1;
@@ -316,11 +347,14 @@ impl VillageCountFilter {
         out.clear();
         let radius = f64::from(self.radius);
         let radius_sq = radius * radius;
-        let rx_range = Self::region_bounds(target.0, radius).expect("validated village X area");
-        let rz_range = Self::region_bounds(target.1, radius).expect("validated village Z area");
+        let rx_range = Self::region_bounds(self.structure, target.0, radius)
+            .expect("validated structure X area");
+        let rz_range = Self::region_bounds(self.structure, target.1, radius)
+            .expect("validated structure Z area");
+        let config = self.structure.config();
         for rx in rx_range {
             for rz in rz_range.clone() {
-                let (cx, cz) = get_structure_chunk(seed, rx, rz, &VILLAGE);
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, config);
                 let (bx, bz) = chunk_to_block_center(cx, cz);
                 let dx = bx - target.0;
                 let dz = bz - target.1;
@@ -332,10 +366,388 @@ impl VillageCountFilter {
     }
 }
 
+/// Requires at least `min_count` confirmed starts of a verified Overworld
+/// structure whose chunk centers lie inside the inclusive `search_radius`
+/// horizontal circle around the evaluated target AND all lie inside some closed
+/// horizontal circle of radius `cluster_radius`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureClusterFilter {
+    structure: OverworldStructure,
+    min_count: u16,
+    cluster_radius: u16,
+    search_radius: u16,
+}
+
+impl StructureClusterFilter {
+    pub const MIN_COUNT: u16 = 2;
+    pub const MAX_COUNT: u16 = 32;
+    pub const MAX_RADIUS: u16 = StructureCountFilter::MAX_RADIUS;
+
+    pub fn new(
+        structure: OverworldStructure,
+        min_count: u16,
+        cluster_radius: u16,
+        search_radius: u16,
+    ) -> Option<Self> {
+        ((Self::MIN_COUNT..=Self::MAX_COUNT).contains(&min_count)
+            && (1..=Self::MAX_RADIUS).contains(&cluster_radius)
+            && (1..=Self::MAX_RADIUS).contains(&search_radius))
+        .then_some(Self {
+            structure,
+            min_count,
+            cluster_radius,
+            search_radius,
+        })
+    }
+
+    pub fn structure(self) -> OverworldStructure {
+        self.structure
+    }
+
+    pub fn min_count(self) -> u16 {
+        self.min_count
+    }
+
+    pub fn cluster_radius(self) -> u16 {
+        self.cluster_radius
+    }
+
+    pub fn search_radius(self) -> u16 {
+        self.search_radius
+    }
+
+    pub fn supports_target(self, (x, z): (f64, f64)) -> bool {
+        let radius = f64::from(self.search_radius);
+        StructureCountFilter::region_bounds(self.structure, x, radius).is_some()
+            && StructureCountFilter::region_bounds(self.structure, z, radius).is_some()
+    }
+
+    fn collect_candidate_centers(self, seed: i64, target: (f64, f64), out: &mut Vec<(i32, i32)>) {
+        out.clear();
+        let radius = f64::from(self.search_radius);
+        let radius_sq = radius * radius;
+        let rx_range = StructureCountFilter::region_bounds(self.structure, target.0, radius)
+            .expect("validated structure cluster X area");
+        let rz_range = StructureCountFilter::region_bounds(self.structure, target.1, radius)
+            .expect("validated structure cluster Z area");
+        let config = self.structure.config();
+        for rx in rx_range {
+            for rz in rz_range.clone() {
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, config);
+                let (bx, bz) = chunk_to_block_center(cx, cz);
+                let dx = bx - target.0;
+                let dz = bz - target.1;
+                if dx * dx + dz * dz <= radius_sq {
+                    out.push((cx * 16 + 8, cz * 16 + 8));
+                }
+            }
+        }
+    }
+
+    /// Cheap lower-48-bit geometry gate: rejects seeds that cannot form a
+    /// geometric cluster of `min_count` candidates within `cluster_radius`.
+    pub(crate) fn has_candidate_cluster(self, seed: i64, target: (f64, f64)) -> bool {
+        if !self.supports_target(target) {
+            return false;
+        }
+        let mut candidates = Vec::new();
+        self.collect_candidate_centers(seed, target, &mut candidates);
+        has_cluster_of_points(
+            &candidates,
+            usize::from(self.min_count),
+            self.cluster_radius,
+        )
+    }
+}
+
+/// Returns true iff `points` contains at least `min_count` points enclosed by
+/// some closed horizontal circle of radius `cluster_radius`.
+pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_radius: u16) -> bool {
+    if min_count < 2 || points.len() < min_count {
+        return false;
+    }
+    let max_diam = 2_i64 * i64::from(cluster_radius);
+    let max_diam_sq = max_diam * max_diam;
+
+    if min_count == 2 {
+        for i in 0..points.len() {
+            let (xi, zi) = points[i];
+            for &(xj, zj) in &points[(i + 1)..] {
+                let dx = i64::from(xj) - i64::from(xi);
+                let dz = i64::from(zj) - i64::from(zi);
+                if dx * dx + dz * dz <= max_diam_sq {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    let r = f64::from(cluster_radius);
+    let r_sq = r * r;
+    // Allow tiny IEEE-754 sqrt rounding on exact cocircular points (~1e-9 blocks at r=4096).
+    let r_sq_tol = r_sq * (1.0 + 1e-12);
+
+    // Every enclosing circle of radius r covering >= 2 distinct points can be slid
+    // and pivoted so two points lie on its boundary; check all such boundary circles
+    // in local coordinates relative to points[i] for translation invariance.
+    for i in 0..points.len() {
+        let (xi, zi) = points[i];
+        let mut coincident = 1usize;
+        for j in (i + 1)..points.len() {
+            let (xj, zj) = points[j];
+            let dx_i = i64::from(xj) - i64::from(xi);
+            let dz_i = i64::from(zj) - i64::from(zi);
+            let d2_i = dx_i * dx_i + dz_i * dz_i;
+            if d2_i == 0 {
+                coincident += 1;
+                if coincident >= min_count {
+                    return true;
+                }
+                continue;
+            }
+            if d2_i > max_diam_sq {
+                continue;
+            }
+            let dx = dx_i as f64;
+            let dz = dz_i as f64;
+            let d2 = d2_i as f64;
+            let mx = 0.5 * dx;
+            let mz = 0.5 * dz;
+            let h2 = (r_sq - 0.25 * d2).max(0.0);
+            let scale = (h2 / d2).sqrt();
+
+            let centers = if h2 > 0.0 {
+                [
+                    Some((mx - dz * scale, mz + dx * scale)),
+                    Some((mx + dz * scale, mz - dx * scale)),
+                ]
+            } else {
+                [Some((mx, mz)), None]
+            };
+
+            for (cx, cz) in centers.into_iter().flatten() {
+                let mut count = 2usize;
+                for (k, &(xk, zk)) in points.iter().enumerate() {
+                    if k == i || k == j {
+                        continue;
+                    }
+                    let px_i = i64::from(xk) - i64::from(xi);
+                    let pz_i = i64::from(zk) - i64::from(zi);
+                    if px_i * px_i + pz_i * pz_i > max_diam_sq {
+                        continue;
+                    }
+                    let ddx = (px_i as f64) - cx;
+                    let ddz = (pz_i as f64) - cz;
+                    if ddx * ddx + ddz * ddz <= r_sq_tol {
+                        count += 1;
+                        if count >= min_count {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Requires at least `min_count` biome-confirmed Overworld villages whose chunk
+/// centers lie inside the inclusive horizontal circle around the evaluated target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VillageCountFilter(StructureCountFilter);
+
+impl VillageCountFilter {
+    pub const MAX_MIN_COUNT: u16 = StructureCountFilter::MAX_MIN_COUNT;
+    pub const MAX_RADIUS: u16 = StructureCountFilter::MAX_RADIUS;
+
+    pub fn new(min_count: u16, radius: u16) -> Option<Self> {
+        StructureCountFilter::new(OverworldStructure::Village, min_count, radius).map(Self)
+    }
+
+    pub fn min_count(self) -> u16 {
+        self.0.min_count()
+    }
+
+    pub fn radius(self) -> u16 {
+        self.0.radius()
+    }
+
+    pub fn as_structure_filter(self) -> StructureCountFilter {
+        self.0
+    }
+
+    pub fn supports_target(self, target: (f64, f64)) -> bool {
+        self.0.supports_target(target)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_enough_candidates(self, seed: i64, target: (f64, f64)) -> bool {
+        self.0.has_enough_candidates(seed, target)
+    }
+}
+
+/// Validated Overworld biome-grid request at Y=64 for map rendering.
+/// Coordinates `origin_x` and `origin_z` are in grid units of `scale` blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BiomeMapRequest {
+    scale: u16,
+    origin_x: i32,
+    origin_z: i32,
+    width: u16,
+    height: u16,
+}
+
+impl BiomeMapRequest {
+    pub const MAX_DIMENSION: u16 = 256;
+
+    pub fn new(scale: u16, origin_x: i32, origin_z: i32, width: u16, height: u16) -> Option<Self> {
+        if !matches!(scale, 1 | 4 | 16 | 64) {
+            return None;
+        }
+        if !(1..=Self::MAX_DIMENSION).contains(&width)
+            || !(1..=Self::MAX_DIMENSION).contains(&height)
+        {
+            return None;
+        }
+        if !Self::axis_in_bounds(scale, origin_x, width)
+            || !Self::axis_in_bounds(scale, origin_z, height)
+        {
+            return None;
+        }
+        Some(Self {
+            scale,
+            origin_x,
+            origin_z,
+            width,
+            height,
+        })
+    }
+
+    fn axis_in_bounds(scale: u16, origin: i32, size: u16) -> bool {
+        let origin = i64::from(origin);
+        let size = i64::from(size);
+        if scale == 1 {
+            // Cubiomes subtracts 2 from low coordinates for 1:1 Voronoi sampling.
+            return origin >= i64::from(i32::MIN + 2) && origin + size <= i64::from(i32::MAX);
+        }
+        let scale = i64::from(scale);
+        let min_block = origin.saturating_mul(scale);
+        let max_block = (origin + size).saturating_mul(scale);
+        let safe_min = i64::from(i32::MIN + 64);
+        let safe_max = i64::from(i32::MAX - 64);
+        min_block >= safe_min && max_block <= safe_max
+    }
+
+    pub fn scale(self) -> u16 {
+        self.scale
+    }
+
+    pub fn origin_x(self) -> i32 {
+        self.origin_x
+    }
+
+    pub fn origin_z(self) -> i32 {
+        self.origin_z
+    }
+
+    pub fn width(self) -> u16 {
+        self.width
+    }
+
+    pub fn height(self) -> u16 {
+        self.height
+    }
+}
+
+/// Confirmed Overworld structure chunk center `(chunk_x * 16 + 8, chunk_z * 16 + 8)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructurePin {
+    pub structure: OverworldStructure,
+    pub x: i32,
+    pub z: i32,
+}
+
+/// Validated Overworld structure-pin query over an inclusive block bounding box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureMapRequest {
+    structure_mask: u8,
+    min_x: i32,
+    max_x: i32,
+    min_z: i32,
+    max_z: i32,
+}
+
+impl StructureMapRequest {
+    pub const ALL_STRUCTURES_MASK: u8 = (1 << 0) | (1 << 1) | (1 << 2);
+    pub const MAX_SPAN: i64 = 16_384;
+
+    pub const fn mask_for(structure: OverworldStructure) -> u8 {
+        1_u8 << (structure.abi_code() as u8)
+    }
+
+    pub fn new(structure_mask: u8, min_x: i32, max_x: i32, min_z: i32, max_z: i32) -> Option<Self> {
+        if structure_mask == 0 || (structure_mask & !Self::ALL_STRUCTURES_MASK) != 0 {
+            return None;
+        }
+        if min_x > max_x || min_z > max_z {
+            return None;
+        }
+        if i64::from(max_x) - i64::from(min_x) > Self::MAX_SPAN
+            || i64::from(max_z) - i64::from(min_z) > Self::MAX_SPAN
+        {
+            return None;
+        }
+        for structure in OverworldStructure::ALL {
+            if (structure_mask & Self::mask_for(structure)) == 0 {
+                continue;
+            }
+            StructureCountFilter::region_bounds_range(
+                structure,
+                f64::from(min_x),
+                f64::from(max_x),
+            )?;
+            StructureCountFilter::region_bounds_range(
+                structure,
+                f64::from(min_z),
+                f64::from(max_z),
+            )?;
+        }
+        Some(Self {
+            structure_mask,
+            min_x,
+            max_x,
+            min_z,
+            max_z,
+        })
+    }
+
+    pub fn structure_mask(self) -> u8 {
+        self.structure_mask
+    }
+
+    pub fn min_x(self) -> i32 {
+        self.min_x
+    }
+
+    pub fn max_x(self) -> i32 {
+        self.max_x
+    }
+
+    pub fn min_z(self) -> i32 {
+        self.min_z
+    }
+
+    pub fn max_z(self) -> i32 {
+        self.max_z
+    }
+}
+
 pub struct BiomeOracle {
     handle: *mut c_void,
     nearby_cache: Vec<c_int>,
-    village_candidates: Vec<(i32, i32)>,
+    structure_candidates: Vec<(i32, i32)>,
+    cluster_candidates: Vec<(i32, i32)>,
 }
 
 impl BiomeOracle {
@@ -356,22 +768,38 @@ impl BiomeOracle {
         Self {
             handle,
             nearby_cache: Vec::new(),
-            village_candidates: Vec::new(),
+            structure_candidates: Vec::new(),
+            cluster_candidates: Vec::new(),
+        }
+    }
+
+    /// Returns true if the candidate chunk produces a verified Overworld structure start.
+    pub fn is_structure_viable(
+        &mut self,
+        structure: OverworldStructure,
+        seed: i64,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> bool {
+        let (Some(block_x), Some(block_z)) = (chunk_x.checked_mul(16), chunk_z.checked_mul(16))
+        else {
+            return false;
+        };
+        let margin = StructureCountFilter::safe_block_margin(structure);
+        let safe = (i32::MIN + margin)..=(i32::MAX - margin);
+        if !safe.contains(&block_x) || !safe.contains(&block_z) {
+            return false;
+        }
+        self.apply_seed(seed);
+        unsafe {
+            oracle_is_structure_viable(self.handle, structure.abi_code() as c_int, block_x, block_z)
+                != 0
         }
     }
 
     /// Returns true if the candidate village start chunk has a viable Overworld village biome.
     pub fn is_village_viable(&mut self, seed: i64, chunk_x: i32, chunk_z: i32) -> bool {
-        let (Some(block_x), Some(block_z)) = (chunk_x.checked_mul(16), chunk_z.checked_mul(16))
-        else {
-            return false;
-        };
-        let safe = (i32::MIN + 64)..=(i32::MAX - 64);
-        if !safe.contains(&block_x) || !safe.contains(&block_z) {
-            return false;
-        }
-        self.apply_seed(seed);
-        unsafe { oracle_is_village_viable(self.handle, block_x, block_z) != 0 }
+        self.is_structure_viable(OverworldStructure::Village, seed, chunk_x, chunk_z)
     }
 
     /// Returns true if every coordinate is a viable swamp-hut biome for
@@ -413,7 +841,7 @@ impl BiomeOracle {
         sampled == biome.0
     }
 
-    fn generate_biome_square(&mut self, (x, z): (c_int, c_int), width: c_int) {
+    fn generate_biome_square(&mut self, (x, z): (c_int, c_int), width: c_int, y: c_int) {
         let size = unsafe { oracle_biome_square_size(self.handle, width) };
         assert!(
             size >= (width * width) as usize,
@@ -424,58 +852,64 @@ impl BiomeOracle {
         }
         // The cache includes Cubiomes' scratch area beyond the output square.
         let status = unsafe {
-            oracle_biome_square(
-                self.handle,
-                self.nearby_cache.as_mut_ptr(),
-                x,
-                SAMPLE_Y,
-                z,
-                width,
-            )
+            oracle_biome_square(self.handle, self.nearby_cache.as_mut_ptr(), x, y, z, width)
         };
         assert_eq!(status, 0, "failed to generate nearby biomes");
     }
 
-    pub(crate) fn matches_nearby_biome(
-        &mut self,
-        target: (f64, f64),
-        filter: NearbyBiomeFilter,
-    ) -> bool {
-        let origin = filter
-            .square_origin(target)
-            .expect("validated nearby biome area");
-        self.generate_biome_square(origin, filter.width());
-        filter.matches_square(&self.nearby_cache)
+    #[cfg(test)]
+    fn matches_nearby_biome(&mut self, target: (f64, f64), filter: NearbyBiomeFilter) -> bool {
+        self.matches_selection(
+            target,
+            BiomeGrid {
+                radius: filter.radius,
+                y: SAMPLE_Y,
+                step: 1,
+                shape: Shape::Circle,
+            },
+            &Selection {
+                biomes: vec![filter.biome],
+                rule: Rule::Any,
+            },
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn matches_biome_diversity(
         &mut self,
         target: (f64, f64),
         filter: BiomeDiversityFilter,
     ) -> bool {
-        let origin =
-            circle_square_origin(target, filter.radius).expect("validated biome diversity area");
-        self.generate_biome_square(origin, filter.width());
-        filter.matches_square(&self.nearby_cache)
+        self.matches_diversity(
+            target,
+            BiomeGrid {
+                radius: filter.radius,
+                y: SAMPLE_Y,
+                step: 1,
+                shape: Shape::Circle,
+            },
+            filter.min_biomes,
+        )
     }
 
     /// Checks whether the already-seeded generator has at least `filter.min_count()`
-    /// biome-confirmed Overworld villages within `filter.radius()` blocks of `target`.
-    pub(crate) fn matches_village_count(
+    /// verified starts of `filter.structure()` within `filter.radius()` blocks of `target`.
+    pub(crate) fn matches_structure_count(
         &mut self,
         seed: i64,
         target: (f64, f64),
-        filter: VillageCountFilter,
+        filter: StructureCountFilter,
     ) -> bool {
-        filter.collect_candidates(seed, target, &mut self.village_candidates);
+        filter.collect_candidates(seed, target, &mut self.structure_candidates);
         let min_needed = usize::from(filter.min_count);
-        let total = self.village_candidates.len();
+        let total = self.structure_candidates.len();
         if total < min_needed {
             return false;
         }
+        let kind = filter.structure.abi_code() as c_int;
         let mut confirmed = 0usize;
-        for (index, &(block_x, block_z)) in self.village_candidates.iter().enumerate() {
-            let viable = unsafe { oracle_is_village_viable(self.handle, block_x, block_z) };
+        for (index, &(block_x, block_z)) in self.structure_candidates.iter().enumerate() {
+            let viable = unsafe { oracle_is_structure_viable(self.handle, kind, block_x, block_z) };
             if viable != 0 {
                 confirmed += 1;
                 if confirmed >= min_needed {
@@ -488,6 +922,171 @@ impl BiomeOracle {
             }
         }
         false
+    }
+
+    #[cfg(test)]
+    /// Checks whether the already-seeded generator has at least `filter.min_count()`
+    /// biome-confirmed Overworld villages within `filter.radius()` blocks of `target`.
+    pub(crate) fn matches_village_count(
+        &mut self,
+        seed: i64,
+        target: (f64, f64),
+        filter: VillageCountFilter,
+    ) -> bool {
+        self.matches_structure_count(seed, target, filter.as_structure_filter())
+    }
+
+    /// Checks whether the already-seeded generator has a confirmed cluster of at least
+    /// `filter.min_count()` starts of `filter.structure()` within `filter.search_radius()`
+    /// of `target` that all fit inside a horizontal circle of radius `filter.cluster_radius()`.
+    pub(crate) fn matches_structure_cluster(
+        &mut self,
+        seed: i64,
+        target: (f64, f64),
+        filter: StructureClusterFilter,
+    ) -> bool {
+        filter.collect_candidate_centers(seed, target, &mut self.structure_candidates);
+        let min_needed = usize::from(filter.min_count);
+        if self.structure_candidates.len() < min_needed {
+            return false;
+        }
+        let max_diam = 2_i64 * i64::from(filter.cluster_radius);
+        let max_diam_sq = max_diam * max_diam;
+
+        // Only candidates with at least (min_needed - 1) neighbors within 2*cluster_radius
+        // can belong to a cluster; skip Cubiomes viability checks on isolated structures.
+        self.cluster_candidates.clear();
+        for &(xi, zi) in &self.structure_candidates {
+            let mut neighbors = 0usize;
+            for &(xj, zj) in &self.structure_candidates {
+                let dx = i64::from(xj) - i64::from(xi);
+                let dz = i64::from(zj) - i64::from(zi);
+                if dx * dx + dz * dz <= max_diam_sq {
+                    neighbors += 1;
+                    if neighbors >= min_needed {
+                        self.cluster_candidates.push((xi, zi));
+                        break;
+                    }
+                }
+            }
+        }
+        let total = self.cluster_candidates.len();
+        if total < min_needed {
+            return false;
+        }
+        let kind = filter.structure.abi_code() as c_int;
+        let mut confirmed = 0usize;
+        for index in 0..total {
+            let (center_x, center_z) = self.cluster_candidates[index];
+            let viable = unsafe {
+                oracle_is_structure_viable(self.handle, kind, center_x - 8, center_z - 8)
+            };
+            if viable != 0 {
+                self.cluster_candidates[confirmed] = (center_x, center_z);
+                confirmed += 1;
+            }
+            let remaining = total - index - 1;
+            if confirmed + remaining < min_needed {
+                return false;
+            }
+        }
+        has_cluster_of_points(
+            &self.cluster_candidates[..confirmed],
+            min_needed,
+            filter.cluster_radius,
+        )
+    }
+
+    /// Generates an Overworld biome ID grid at Y=64 in row-major (`dz * width + dx`) order.
+    pub fn sample_biome_grid(&mut self, seed: i64, request: BiomeMapRequest) -> Vec<u8> {
+        self.apply_seed(seed);
+        let scale = c_int::from(request.scale);
+        let width = c_int::from(request.width);
+        let height = c_int::from(request.height);
+        let count = usize::from(request.width) * usize::from(request.height);
+        let size = unsafe { oracle_biome_grid_size(self.handle, scale, width, height) };
+        assert!(size >= count, "invalid biome grid cache size");
+        if self.nearby_cache.len() < size {
+            self.nearby_cache.resize(size, 0);
+        }
+        // Cubiomes expects block Y for 1:1 Voronoi ranges and quart-block Y for 1:4+ ranges.
+        let sample_y = if request.scale == 1 {
+            SAMPLE_Y
+        } else {
+            SAMPLE_Y / 4
+        };
+        let status = unsafe {
+            oracle_biome_grid(
+                self.handle,
+                self.nearby_cache.as_mut_ptr(),
+                scale,
+                request.origin_x,
+                sample_y,
+                request.origin_z,
+                width,
+                height,
+            )
+        };
+        assert_eq!(status, 0, "failed to generate biome grid");
+        self.nearby_cache[..count]
+            .iter()
+            .map(|&id| u8::try_from(id).unwrap_or(u8::MAX))
+            .collect()
+    }
+
+    /// Returns all confirmed Overworld structures whose chunk centers fall inside
+    /// the inclusive block bounding box, ordered deterministically by structure type
+    /// then `(region_x, region_z)`.
+    pub fn sample_structures(
+        &mut self,
+        seed: i64,
+        request: StructureMapRequest,
+    ) -> Vec<StructurePin> {
+        self.apply_seed(seed);
+        let mut pins = Vec::new();
+        for structure in OverworldStructure::ALL {
+            if (request.structure_mask & StructureMapRequest::mask_for(structure)) == 0 {
+                continue;
+            }
+            let rx_range = StructureCountFilter::region_bounds_range(
+                structure,
+                f64::from(request.min_x),
+                f64::from(request.max_x),
+            )
+            .expect("validated structure map X range");
+            let rz_range = StructureCountFilter::region_bounds_range(
+                structure,
+                f64::from(request.min_z),
+                f64::from(request.max_z),
+            )
+            .expect("validated structure map Z range");
+            let config = structure.config();
+            let kind = structure.abi_code() as c_int;
+            for rx in rx_range {
+                for rz in rz_range.clone() {
+                    let (cx, cz) = get_structure_chunk(seed, rx, rz, config);
+                    let block_x = cx * 16;
+                    let block_z = cz * 16;
+                    let center_x = block_x + 8;
+                    let center_z = block_z + 8;
+                    if !(request.min_x..=request.max_x).contains(&center_x)
+                        || !(request.min_z..=request.max_z).contains(&center_z)
+                    {
+                        continue;
+                    }
+                    let viable =
+                        unsafe { oracle_is_structure_viable(self.handle, kind, block_x, block_z) };
+                    if viable != 0 {
+                        pins.push(StructurePin {
+                            structure,
+                            x: center_x,
+                            z: center_z,
+                        });
+                    }
+                }
+            }
+        }
+        pins
     }
 }
 
@@ -532,6 +1131,18 @@ mod tests {
         }
     }
 
+    fn square_samples(ids: &[i32], radius: u16) -> impl Iterator<Item = i32> + '_ {
+        let r = i32::from(radius);
+        BiomeGrid {
+            radius,
+            y: SAMPLE_Y,
+            step: 1,
+            shape: Shape::Circle,
+        }
+        .offsets()
+        .map(move |(dx, dz)| ids[((dz + r) * (2 * r + 1) + dx + r) as usize])
+    }
+
     #[test]
     fn nearby_biome_includes_the_circle_edge_and_excludes_square_corners() {
         let plains = CenterBiome(1);
@@ -539,7 +1150,10 @@ mod tests {
         for (dx, dz, expected) in [(0, 0, true), (3, 4, true), (4, 4, false)] {
             let mut ids = [0; 121];
             ids[(dz + 5) * 11 + dx + 5] = plains.0;
-            assert_eq!(filter.matches_square(&ids), expected);
+            assert_eq!(
+                square_samples(&ids, filter.radius()).any(|id| id == filter.biome().0),
+                expected
+            );
         }
     }
 
@@ -709,15 +1323,30 @@ mod tests {
 
         // Uniform square fails min_biomes=2.
         let uniform = [1_i32; 121];
-        assert!(!filter.matches_square(&uniform));
+        assert!(
+            !(square_samples(&uniform, filter.radius())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= usize::from(filter.min_biomes()))
+        );
         // Second biome only at corner (dx=4, dz=4 -> d^2=32 > 25) fails.
         let mut corner = uniform;
         corner[9 * 11 + 9] = 4;
-        assert!(!filter.matches_square(&corner));
+        assert!(
+            !(square_samples(&corner, filter.radius())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= usize::from(filter.min_biomes()))
+        );
         // Second biome on circle edge (dx=3, dz=4 -> d^2=25 == 25) passes.
         let mut edge = uniform;
         edge[9 * 11 + 8] = 4;
-        assert!(filter.matches_square(&edge));
+        assert!(
+            (square_samples(&edge, filter.radius())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                >= usize::from(filter.min_biomes()))
+        );
     }
 
     #[test]
@@ -755,6 +1384,344 @@ mod tests {
             assert!(
                 oracle.matches_biome_diversity(target, BiomeDiversityFilter::new(2, 85).unwrap())
             );
+        }
+    }
+
+    #[test]
+    fn structure_count_validates_bounds_and_outpost_i32_margin() {
+        for structure in OverworldStructure::ALL {
+            assert!(StructureCountFilter::new(structure, 0, 512).is_none());
+            assert!(StructureCountFilter::new(structure, 257, 512).is_none());
+            assert!(StructureCountFilter::new(structure, 1, 0).is_none());
+            assert!(StructureCountFilter::new(structure, 1, 4097).is_none());
+            let max_filter = StructureCountFilter::new(structure, 1, 4096).unwrap();
+            assert!(max_filter.supports_target((0.0, 0.0)));
+            assert!(!max_filter.supports_target((f64::NAN, 0.0)));
+            assert!(!max_filter.supports_target((f64::from(i32::MAX) - 100.0, 0.0)));
+        }
+        // Outpost requires a 1024-block margin for its +/-10 chunk village exclusion scan.
+        let outpost_r1 =
+            StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1).unwrap();
+        assert!(!outpost_r1.supports_target((f64::from(i32::MAX) - 512.0, 0.0)));
+        assert!(!outpost_r1.supports_target((f64::from(i32::MIN) + 512.0, 0.0)));
+        let mut oracle = BiomeOracle::java_1_21_4();
+        assert!(!oracle.is_structure_viable(
+            OverworldStructure::PillagerOutpost,
+            0,
+            134_217_700,
+            0
+        ));
+    }
+
+    #[test]
+    fn structure_count_matches_igloo_and_outpost_boundaries_for_both_java_profiles() {
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+
+            // Seed 2120 verified snowy_taiga igloo at chunk (40, 112) center (648, 1800), d = 1913.088.
+            oracle.apply_seed(2120);
+            assert!(!oracle.matches_structure_count(
+                2120,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::Igloo, 1, 1913).unwrap()
+            ));
+            assert!(oracle.matches_structure_count(
+                2120,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::Igloo, 1, 1914).unwrap()
+            ));
+
+            // Seed 2120 verified pillager outposts around origin: 1st at d=1432.38, 2nd at d=1493.45.
+            assert!(!oracle.matches_structure_count(
+                2120,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1432).unwrap()
+            ));
+            assert!(oracle.matches_structure_count(
+                2120,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1433).unwrap()
+            ));
+            assert!(!oracle.matches_structure_count(
+                2120,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 2, 1493).unwrap()
+            ));
+            assert!(oracle.matches_structure_count(
+                2120,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 2, 1494).unwrap()
+            ));
+
+            // Seed 257 off-origin pillager outpost at chunk (264, 264) center (4232, 4232), d = 388.803 from (4000, 3920).
+            oracle.apply_seed(257);
+            assert!(!oracle.matches_structure_count(
+                257,
+                (4000.0, 3920.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 388).unwrap()
+            ));
+            assert!(oracle.matches_structure_count(
+                257,
+                (4000.0, 3920.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 389).unwrap()
+            ));
+
+            // Seed -9007199254754573 signed 64-bit precision outpost at chunk (53, -54) center (856, -856), d = 1210.567.
+            let big = -9_007_199_254_754_573_i64;
+            oracle.apply_seed(big);
+            assert!(!oracle.matches_structure_count(
+                big,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1210).unwrap()
+            ));
+            assert!(oracle.matches_structure_count(
+                big,
+                (0.0, 0.0),
+                StructureCountFilter::new(OverworldStructure::PillagerOutpost, 1, 1211).unwrap()
+            ));
+        }
+    }
+
+    #[test]
+    fn biome_map_request_validates_scales_dimensions_and_overflow_bounds() {
+        for valid_scale in [1, 4, 16, 64] {
+            assert!(BiomeMapRequest::new(valid_scale, -32, -32, 64, 64).is_some());
+        }
+        for invalid_scale in [0, 2, 3, 8, 12, 32, 128, 256] {
+            assert!(BiomeMapRequest::new(invalid_scale, 0, 0, 16, 16).is_none());
+        }
+        assert!(BiomeMapRequest::new(4, 0, 0, 0, 16).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 16, 0).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 257, 16).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 16, 257).is_none());
+        assert!(BiomeMapRequest::new(4, 0, 0, 256, 256).is_some());
+        assert!(BiomeMapRequest::new(1, i32::MIN + 1, 0, 1, 1).is_none());
+        assert!(BiomeMapRequest::new(1, i32::MIN + 2, 0, 1, 1).is_some());
+        assert!(BiomeMapRequest::new(1, i32::MAX, 0, 2, 1).is_none());
+        assert!(BiomeMapRequest::new(64, 40_000_000, 0, 16, 16).is_none());
+        assert!(BiomeMapRequest::new(64, -40_000_000, 0, 16, 16).is_none());
+    }
+
+    #[test]
+    fn biome_grid_matches_version_profiles_and_point_samples() {
+        for (version, expected_name) in [
+            (JavaVersion::V1_21_1, "dark_forest"),
+            (JavaVersion::V1_21_4, "pale_garden"),
+        ] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+            let expected = CenterBiome::parse_for_java_version(expected_name, version).unwrap();
+            let req_1 = BiomeMapRequest::new(1, -4320, -11200, 1, 1).unwrap();
+            assert_eq!(oracle.sample_biome_grid(257, req_1), vec![expected.0 as u8]);
+            // At scale 1:4 around (-4320, -11200), the surrounding quart neighborhood contains pale_garden only in 1.21.4.
+            let patch_4 =
+                oracle.sample_biome_grid(257, BiomeMapRequest::new(4, -1082, -2802, 5, 5).unwrap());
+            assert!(
+                patch_4.contains(&(expected.0 as u8)),
+                "{version} missing {expected_name} in 1:4 patch: {patch_4:?}"
+            );
+        }
+
+        // Seed 2120 confirmed witch huts (-200, -392) and (8, -328) sit in swamp (id 6).
+        let mut oracle = BiomeOracle::java_1_21_4();
+        let swamp = CenterBiome::parse_for_java_version("swamp", JavaVersion::V1_21_4)
+            .unwrap()
+            .0 as u8;
+        let grid =
+            oracle.sample_biome_grid(2120, BiomeMapRequest::new(4, -60, -110, 80, 40).unwrap());
+        assert_eq!(grid.len(), 80 * 40);
+        // (-200, -392) -> quart (-50, -98) -> offset (10, 12)
+        assert_eq!(grid[12 * 80 + 10], swamp);
+        // (8, -328) -> quart (2, -82) -> offset (62, 28)
+        assert_eq!(grid[28 * 80 + 62], swamp);
+
+        // Signed 64-bit seed > 2^53 preserves exact biome grid across scales.
+        let big = -9_007_199_254_754_573_i64;
+        let big_grid =
+            oracle.sample_biome_grid(big, BiomeMapRequest::new(16, -4, -4, 8, 8).unwrap());
+        assert_eq!(big_grid.len(), 64);
+    }
+
+    #[test]
+    fn structure_map_request_validates_mask_span_and_overflow_bounds() {
+        let all = StructureMapRequest::ALL_STRUCTURES_MASK;
+        assert!(StructureMapRequest::new(0, -512, 512, -512, 512).is_none());
+        assert!(StructureMapRequest::new(1 << 3, -512, 512, -512, 512).is_none());
+        assert!(StructureMapRequest::new(all, 100, 99, -100, 100).is_none());
+        assert!(StructureMapRequest::new(all, -100, 100, 100, 99).is_none());
+        assert!(StructureMapRequest::new(all, 0, 16_384, 0, 16_384).is_some());
+        assert!(StructureMapRequest::new(all, 0, 16_385, 0, 0).is_none());
+        assert!(StructureMapRequest::new(all, 0, 0, 0, 16_385).is_none());
+        assert!(StructureMapRequest::new(all, i32::MIN, i32::MIN + 100, 0, 100).is_none());
+        assert!(StructureMapRequest::new(all, i32::MAX - 100, i32::MAX, 0, 100).is_none());
+    }
+
+    #[test]
+    fn sample_structures_matches_verified_pins_and_count_filters() {
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+
+            // Seed 257 off-origin pillager outpost at chunk (264, 264) -> center (4232, 4232).
+            let outpost_req = StructureMapRequest::new(
+                StructureMapRequest::mask_for(OverworldStructure::PillagerOutpost),
+                4000,
+                4500,
+                4000,
+                4500,
+            )
+            .unwrap();
+            assert_eq!(
+                oracle.sample_structures(257, outpost_req),
+                vec![StructurePin {
+                    structure: OverworldStructure::PillagerOutpost,
+                    x: 4232,
+                    z: 4232,
+                }]
+            );
+
+            // Seed -9007199254754573 signed 64-bit precision outpost at (856, -856).
+            let big = -9_007_199_254_754_573_i64;
+            let big_req = StructureMapRequest::new(
+                StructureMapRequest::mask_for(OverworldStructure::PillagerOutpost),
+                800,
+                900,
+                -900,
+                -800,
+            )
+            .unwrap();
+            assert_eq!(
+                oracle.sample_structures(big, big_req),
+                vec![StructurePin {
+                    structure: OverworldStructure::PillagerOutpost,
+                    x: 856,
+                    z: -856,
+                }]
+            );
+
+            // Seed 2120: every confirmed pin inside radius 1494 from origin agrees with StructureCountFilter.
+            let all_req = StructureMapRequest::new(
+                StructureMapRequest::ALL_STRUCTURES_MASK,
+                -1500,
+                1500,
+                -1500,
+                1500,
+            )
+            .unwrap();
+            let pins = oracle.sample_structures(2120, all_req);
+            let outposts_in_1494 = pins
+                .iter()
+                .filter(|pin| {
+                    pin.structure == OverworldStructure::PillagerOutpost
+                        && i64::from(pin.x) * i64::from(pin.x) + i64::from(pin.z) * i64::from(pin.z)
+                            <= 1494_i64 * 1494_i64
+                })
+                .count();
+            assert_eq!(outposts_in_1494, 2);
+            let villages_near_target = pins
+                .iter()
+                .filter(|pin| {
+                    pin.structure == OverworldStructure::Village
+                        && (i64::from(pin.x) - 24).pow(2) + (i64::from(pin.z) + 280).pow(2)
+                            <= 480_i64 * 480_i64
+                })
+                .count();
+            assert!(villages_near_target >= 1);
+        }
+    }
+
+    #[test]
+    fn structure_cluster_geometry_handles_pairs_triples_and_large_coords() {
+        // Pair exact boundary: distance 200 fits in radius 100, fails radius 99.
+        assert!(!has_cluster_of_points(&[(0, 0), (200, 0)], 2, 99));
+        assert!(has_cluster_of_points(&[(0, 0), (200, 0)], 2, 100));
+
+        // 3-4-5 right triangle: hypotenuse 100 -> circumradius 50.
+        let tri = [(0, 0), (60, 0), (0, 80)];
+        assert!(!has_cluster_of_points(&tri, 3, 49));
+        assert!(has_cluster_of_points(&tri, 3, 50));
+
+        // Equilateral-ish acute triangle: (0,0), (100,0), (50,86) -> circumradius ~57.82.
+        let acute = [(0, 0), (100, 0), (50, 86)];
+        assert!(!has_cluster_of_points(&acute, 3, 57));
+        assert!(has_cluster_of_points(&acute, 3, 58));
+
+        // Square of side 200 -> enclosing radius = 100 * sqrt(2) = 141.421.
+        let square = [(0, 0), (200, 0), (0, 200), (200, 200)];
+        assert!(!has_cluster_of_points(&square, 4, 141));
+        assert!(has_cluster_of_points(&square, 4, 142));
+
+        // Translation invariance near large coordinates.
+        let shifted = [
+            (20_000_000, -15_000_000),
+            (20_000_060, -15_000_000),
+            (20_000_000, -14_999_920),
+        ];
+        assert!(!has_cluster_of_points(&shifted, 3, 49));
+        assert!(has_cluster_of_points(&shifted, 3, 50));
+
+        // Filter validation bounds and i32 safety.
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 1, 256, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 33, 256, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 0, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 4097, 1024).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 256, 0).is_none());
+        assert!(StructureClusterFilter::new(OverworldStructure::Village, 2, 256, 4097).is_none());
+        let outpost =
+            StructureClusterFilter::new(OverworldStructure::PillagerOutpost, 2, 256, 1).unwrap();
+        assert!(!outpost.supports_target((f64::from(i32::MAX) - 512.0, 0.0)));
+    }
+
+    #[test]
+    fn structure_cluster_matches_verified_boundaries_for_both_java_profiles() {
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+
+            // Seed 2120 closest confirmed villages inside r=2000: (-1496, 568) and (-952, 552)
+            // -> half-distance 272.12, outer distance 1600.20.
+            oracle.apply_seed(2120);
+            assert!(!oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Village, 2, 272, 1601).unwrap()
+            ));
+            assert!(!oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Village, 2, 273, 1600).unwrap()
+            ));
+            assert!(oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Village, 2, 273, 1601).unwrap()
+            ));
+
+            // Seed 2120 closest confirmed outposts inside r=1500: (-1224, 744) and (-808, 1256)
+            // -> half-distance 329.85.
+            assert!(!oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::PillagerOutpost, 2, 329, 1500)
+                    .unwrap()
+            ));
+            assert!(oracle.matches_structure_cluster(
+                2120,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::PillagerOutpost, 2, 330, 1500)
+                    .unwrap()
+            ));
+
+            // Seed 71 closest confirmed igloos inside r=1500: (216, -136) and (232, 104)
+            // -> half-distance 120.27.
+            oracle.apply_seed(71);
+            assert!(!oracle.matches_structure_cluster(
+                71,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Igloo, 2, 120, 1500).unwrap()
+            ));
+            assert!(oracle.matches_structure_cluster(
+                71,
+                (0.0, 0.0),
+                StructureClusterFilter::new(OverworldStructure::Igloo, 2, 121, 1500).unwrap()
+            ));
         }
     }
 }

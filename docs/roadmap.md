@@ -1,58 +1,70 @@
 # Roadmap
 
-[Project overview](../README.md) · [Current architecture](architecture.md) · [Browser benchmark](../spikes/wasm-double-hut/README.md)
-
-The goal is a standalone seed finder with the search and result-inspection capabilities of Chunk Base Seed Finder. A player should be able to describe a world, search for it, and inspect why each seed matched. Keep the engine in Rust, verify version-specific results, and show performance gains on repeatable workloads. [Reference workflow](https://www.chunkbase.com/apps/seed-finder)
+[Feature comparison](seed-finder-parity.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md)
 
 ## Status
 
-| Capability | Status |
-| --- | --- |
-| Java double and quad witch-hut searches | The CLI and local web app support origin, estimated spawn, and custom targets. Target, cluster-center, nearby-biome, village-count, and biome-diversity conditions and end-to-end timing are available. See the [coverage limits](architecture.md#accuracy-and-coverage). |
-| Public browser delivery | **Current evidence:** A hosted Cloudflare WASM preview reproduces one double-hut recipe (desktop Chrome and desktop mobile emulation verified; physical phone measurements pending). **Decided direction:** Static-hosted public web app (Cloudflare Pages primary target, GitHub Pages compatible, current prototype preview on Cloudflare Workers Static Assets) running full-parity searches on the visitor's CPU via WebAssembly and Web Workers, with no hosted search API or local install. |
-| Result inspection | The local web app plots the target, huts, and AFK point and shows the evaluated recipe. Exact seed copy and CSV export are available. |
-| Live results, stop and continue, saved searches | Live results, Stop, and Continue work while the page and engine are open. Shareable recipe URLs and optional confirmed-match limits are available; persistent saved searches are planned. |
-| Bedrock | Part of the parity goal. A generation provider and fixture coverage remain open. |
+As of 17 December 2026, the [public app](https://seedscope-ahc.pages.dev/) searches Java 1.21.1 and 1.21.4 Overworld seeds in browser workers. The Rust CLI and loopback server provide the native reference. The static release was checked on desktop Chrome, mobile emulation and a Poco F5 running Fennec.
 
-### Public app delivery direction
+The [audited deployment](seed-finder-parity.md) requires huts. Local builds now offer [General mode](usage.md#general-searches) for target biomes, nearby biomes, diversity, village counts, structure counts and clusters. Publish the rebuilt ABI 9 bundle together and recheck the public app before marking it live.
 
-- **Decided long-term public app goal:** Ship SeedScope as a statically hosted web application (Cloudflare Pages as the primary public deployment target, while remaining compatible with GitHub Pages; Cloudflare Workers Static Assets as the current prototype preview host). Each visitor's CPU performs seed scans and computes coordinates locally in the browser via WebAssembly and Web Workers. The public app has **no hosted search API** and requires **no local installation**.
-- **Current evidence vs. target scope:** The live [Cloudflare WASM preview](https://seedscope-wasm-preview.rinlean.workers.dev/) is a single-recipe double-hut prototype verified on Windows desktop Chrome and desktop mobile emulation, with physical phone measurements still pending. The planned public static app (specified in the local OpenSpec change `static-browser-wasm-app`) graduates that prototype to full parity with the current native Java 1.21.1 / 1.21.4 Overworld double and quad witch-hut search, target/center/nearby biome filters, exact signed 64-bit seed handling, coordinate result inspection, CSV export, responsive progress, pause/continue, and cancellation, backed by testable static deployment checks and physical-device verification.
-- **Worker memory & hosting headers:** The default public app uses **independent Web Workers** (each with its own WASM linear memory and Cubiomes generator), which runs on standard static hosts (including Cloudflare Pages and GitHub Pages) without cross-origin isolation headers. Any **optional future shared-memory WASM threading** mode is separate, gated on `crossOriginIsolated`, and requires hosts to serve `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (supported through `_headers` on Cloudflare Pages and Workers Static Assets, unavailable on GitHub Pages). See [static hosting](static-hosting.md).
-- **Native reference & local paths:** Retain the native Rust CLI and loopback HTTP API as the reference oracle, performance baseline, and local execution path.
+### Composable conditions verified locally
+
+The CLI, loopback server and browser workers accept ordered [condition rows](architecture.md#ordered-conditions). The editor includes a villages-near-spawn preset and restores the last accepted settings. Local Chrome checks covered 22 parity scenarios, repeated rows through sharing and storage, and keyboard editing at desktop and mobile widths. The Rust tests compared all biome rules, shapes and spacings with scalar samples on both profiles. See [local verification](seed-finder-parity.md#local-verification).
+
+The production biome radius stays at 128 blocks. One full 2,048-block square took 8.2 seconds [natively](../spikes/nearby-biome/README.md) and 10.6 seconds [in WASM](../spikes/nearby-biome/wasm.md). Both measurements used step 1 and include all 16,785,409 samples.
 
 ## Next work in order
 
-### 1. Make the existing search controls accurate
+### 1. Measure connected biomes and islands
 
-**Status: Done** (branch `accurate-search-controls`). The web UI labels the target **Origin (0, 0)**, disables unsupported controls (`Version`, `Preset`, `Spawn`, `Custom`, `The Nether`, extra condition builders, and map zoom tools), removes the inert `flat` dropdown and remove-condition control, labels the map preview as a static placeholder, and requires valid hut and range inputs. `elapsedSeconds` now measures both Pass 1 geometry and Pass 2 Cubiomes checks, malformed API parameters return HTTP `400`, [architecture.md](architecture.md) is updated, and the 10,000-seed double-hut smoke test confirmed seed `2120` in both the CLI and HTTP API (a live rendered browser check remains optional before merge).
+Revise the earlier connected-area draft before implementation. The [reference guide](https://www.chunkbase.com/apps/seed-finder) distinguishes the component containing the target from any component intersecting a nearby area. Measure selected biome sets in chunk-area units. Use the search boundary to select patches and continue measuring beyond it. Specify connectivity, conversion, sampling and an explicit outcome for incomplete measurements.
 
-Start with one small PR. Label the current target **Origin (0, 0)**, mark version selection, other targets, presets, and additional conditions as unavailable, and explain that the map is a placeholder. Require the hut inputs for a search. Make completed timing include both geometry and Cubiomes checks, and update the API and docs together if the response contract changes.
+**Acceptance** — Test a patch with only one in-range block, a mixed-biome component, diagonal contact and an incomplete island. Label a biome-based island estimate and document treatment of rivers, oceans and limits. Keep surface terrain claims separate.
 
-**Done when** the 10,000-seed double-hut smoke test still finds seed `2120`, no active-looking control silently changes nothing, and the reported completion time accounts for both search passes.
+### 2. Expand feature and generation coverage
 
-### 2. Establish the correctness baseline and run a hosted preview
+Add feature-specific biome constraints and more verified starts. Establish a version capability table with vanilla fixtures before enabling newer Java profiles. Add actual Nether generation, then joint Overworld and Nether conditions with distances in each dimension's blocks. Investigate Bedrock providers independently, tracking biome, feature, spawn and terrain support separately.
 
-- **Search baseline.** Verified the Java 1.21.4 Overworld implementation against [representative vanilla structure starts](../tests/known_seeds/java-1.21.4.md). The native engine pins Cubiomes to that profile, checks valid clusters in deterministic order, and preserves signed 64-bit seeds through the loopback API, table, and CSV. In the 10,000-seed origin double-hut smoke run, the CLI, HTTP API, and bounded reference agreed on all 12 results and their hut coordinates, including seed `2120`. A two-worker Windows run took 47.76 ms in the CLI and 47.10 ms through HTTP. The pre-change CLI run took 46.53 ms with the same 12 matches.
-- **Hosting experiment.** The [WASM preview](https://seedscope-wasm-preview.rinlean.workers.dev/) is live. Public HTTPS checks passed on desktop Chrome and in mobile viewport and touch emulation. All six runs returned the known 672 matches. [Measurements and method](../spikes/wasm-double-hut/README.md#hosted-results)
+**Acceptance** — For every enabled combination, publish positive and rejected fixtures. Exercise a cross-dimension recipe where only one dimension passes. Keep unsupported controls unavailable and explain why.
 
-The recorded preview matrix covers Windows desktop Chrome and desktop mobile
-emulation for the single-recipe double-hut prototype. Physical phone
-measurements remain pending, and the native loopback path remains the local
-reference while the full-parity static browser bundle is built and verified
-against it.
+### 3. Verify terrain measurements
 
-### 3. Ship one complete Java search workflow
+Validate a surface-height provider per profile before adding point height, nearby median elevation or flatness. Publish the height convention, sampling grid and flatness formula.
+
+**Acceptance** — Compare coast, mountain and plain samples with generated worlds. Record errors and check thresholds on both sides of the boundary.
+
+## Path to parity
+
+These workflow improvements can ship alongside the engine milestones.
+
+- **Search continuity** — Extend a capped search with a fresh budget while retaining results and favorites. Verify no gaps or duplicates against one uninterrupted scan, including after restoration.
+- **Result inspection** — Add keyboard navigation, list copy, expanded map and layer controls. Add height and dimension selection as providers become available. Preserve the evaluated version and target when handing off to a larger map.
+- **Recovery** — Add a user-reviewed diagnostics export and targeted reset. Test with unavailable storage and malformed saved data.
+
+## Shipped behavior and engineering evidence
 
 - **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset. The native library, CLI, loopback API, and local web app now support custom X/Z and optional center biome sampling.
 - **Village count.** `VillageCountFilter` in `SearchFilters` requires `min_villages` (1–256) and `village_radius` (1–4096 whole Overworld blocks). It counts biome-confirmed villages whose chunk centers fall in the inclusive horizontal circle around the target, confirmed with Cubiomes `isViableStructurePos(Village, ...)`. Java 1.21.1 and 1.21.4 behavior is checked against vanilla fixtures; the loopback API accepts both values as query parameters.
+- **Overworld structure count & clusters.** `StructureCountFilter` generalizes the compatible village filter for `OverworldStructure` values `village`, `igloo`, and `pillager_outpost`, using `structure`, `min_structures` (1–256), and `structure_radius` (1–4096). `StructureClusterFilter` adds confirmed structure clusters (`cluster_structure`, `cluster_count` 2–32, `cluster_radius` 1–4096, and `cluster_search_radius` 1–4096) with a lower-48-bit geometry prefilter and enclosing cluster highlights on the inspection map. Local browser WASM uses ABI v9 with a 116-byte request header. `desert_pyramid` and `jungle_pyramid` remain excluded: vanilla's `SinglePieceStructure.findGenerationPoint` rejects starts whose lowest terrain is below sea level, while Cubiomes' `NP_DEPTH >= 0.48` terrain approximation can produce false positives (seed `28`, region `(1, -1)`, chunk `(49, -15)`). See the verified [Java 1.21.4](../tests/known_seeds/java-1.21.4.md#overworld-igloo-starts) and [Java 1.21.1](../tests/known_seeds/java-1.21.1.md#overworld-igloo-starts) fixtures.
 - **Biome diversity.** `BiomeDiversityFilter` requires `min_biomes` (2–32) and `biome_diversity_radius` (1–128 whole Overworld blocks). It counts distinct biomes at Y=64 inside the closed horizontal circle around the floored resolved target. The loopback API accepts both values as query parameters and batches up to 100 seeds for these searches.
 - **Job.** The loopback app processes bounded seed batches in Rust and shows progress and confirmed results as batches finish. Stop pauses at a completed batch boundary. Continue keeps the recipe and resumes at the next unchecked seed. Search starts a new job with the current settings.
 - **Result inspection.** The selected-result view plots the target, hut centers, and candidate AFK point at a shared block scale. It shows the evaluated edition, version, and recipe. Seed copy and CSV preserve exact signed digits.
 
-**Done when** adding the biome condition changes the expected fixture's result set, stop and continue match the uninterrupted result set with no skips or duplicates, and the complete workflow works on the chosen delivery target.
+### General mode verification
 
-### 4. Improve performance against the verified workflow
+The direct spawn reference checks village pins within 1,024 blocks for seeds 0-7 on both profiles. None qualifies for the default spawn double-hut search. The projected target fixture verifies seed 257 at (4000, 3920). Legacy coverage keeps all 12 default origin double matches over seeds 0 through 9,999, including seed 2120.
+
+On Windows, three release CLI runs of `search 1000 --mode general --threads 4 --min-villages 1 --village-radius 1024` on Java 1.21.4 produced the following measurements. Times are median engine times. Memory is the highest process peak working set reported by Windows across the runs.
+
+| Target | Matches | Time | Peak working set |
+| --- | ---: | ---: | ---: |
+| Origin | 887 | 30.92 ms | 5.86 MiB |
+| Estimated spawn (`--estimated-spawn`) | 915 | 789.28 ms | 6.39 MiB |
+
+The Chrome UI test ran the origin recipe with 500 seeds and one worker. WASM and loopback each returned 442 rows after pause and resume. Pause took 25.6 ms and 28.6 ms respectively. Cancellation through completion of a replacement query took 28.8 ms and 33.7 ms. These single-run UI measurements include 25 ms polling.
+
+### Native performance baseline
 
 Reusing neighboring quad placements reduced median end-to-end engine time from
 617.1 ms to 555.0 ms (10.1%) on Windows with a Ryzen 7 5700X. All 16 ordered
@@ -102,16 +114,6 @@ the per-seed estimate and report it with the result. This check covers the
 estimator's search geometry. Actual in-game spawn also depends on terrain.
 See the [prototype and reproduction commands](../spikes/estimated-spawn/README.md).
 
-## Path to parity
-
-| Area | Work after the first complete Java workflow |
-| --- | --- |
-| Java version and dimension coverage | Java 1.21.1 and 1.21.4 support estimated spawn and Nether-coordinate projection for Overworld searches. The official dimension data in both versions specifies a coordinate scale of 1 for the Overworld and 8 for the Nether. Add verified generation conditions in additional versions and dimensions over time. |
-| Recipe coverage | Target, cluster-center, and nearby biome filters sample at Y=64. Add structure counts and clusters, biome patches and diversity, island sizing, terrain height, and flatness. Record sampling step and model limits where they affect results. |
-| Exploration and repeat searches | Add generated biome layers, map navigation, highlighted matches, favorites, persistent sessions, and time limits. Optional confirmed-match limits and shareable recipe URLs are available. |
-| Bedrock | Investigate generation providers early. Treat biome, structure, spawn, and terrain coverage as separate milestones. Verify each supported combination against fixtures before exposing it. |
-
-The parity scope is the Seed Finder workflow and its map-based result inspection. Other standalone Chunk Base tools are outside this roadmap.
 
 The [nearby-biome probe](../spikes/nearby-biome/README.md) compares exact
 bulk and per-block sampling and provides a verified radius-boundary fixture.

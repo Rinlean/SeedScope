@@ -39,6 +39,57 @@ seeds `0`, `6`, `71`, `257`, `2120`, `54382`, and `-9007199254754573` matched
 every [Java 1.21.4 village start row](java-1.21.4.md#overworld-village-starts)
 and biome sample identically.
 
+## Overworld igloo starts
+
+The `igloos` structure set was checked in 12 regions across seeds `71`, `1`,
+`2`, `30`, `56`, and `2120`, covering `snowy_plains`, `snowy_taiga`,
+`snowy_slopes`, a generation point at Y=62 below sea level, and rejected
+biomes. All 12/12 vanilla starts matched Cubiomes in both Java 1.21.1 and
+1.21.4.
+
+| Case | Seed | Region (X, Z) | Candidate chunk (X, Z) | Biome | Start |
+| --- | ---: | --- | --- | --- | --- |
+| Origin-radius igloo | `2120` | (1, 3) | (40, 112) | `snowy_taiga` | Present |
+
+The igloo is at chunk center `(648, 1800)`: radius 1913 from origin excludes
+it, while radius 1914 includes it. Reproduce this row with
+`VanillaHutStarts1211 --structure-set igloos 2120 1 3`.
+
+## Overworld pillager outposts
+
+The `pillager_outposts` structure set uses linear random spread (spacing 32
+chunks, separation 8, salt `165745296`), `legacy_type_1` frequency `0.2`, and
+a 10-chunk village exclusion zone. Thirty-three checked regions across seeds
+`0`, `2`, `2120`, `257`, `71`, `54382`, `-9007199254754573`, `16`, `29`,
+`33`, and `45` covered standard biomes, mountain biomes `meadow`,
+`cherry_grove`, `grove`, `snowy_slopes`, and `stony_peaks`, frequency
+rejection, exclusion around both viable and non-viable candidate villages,
+and rejected biomes. All 33/33 matched Cubiomes in both Java versions.
+
+| Case | Seed | Region (X, Z) | Candidate chunk (X, Z) | Biome | Start |
+| --- | ---: | --- | --- | --- | --- |
+| Origin-radius outpost | `2120` | (-3, 1) | (-77, 46) | `taiga` | Present |
+
+The chunk center is `(-1224, 744)`. Attempts rejected by the 1/5 frequency
+check or village exclusion do not start an outpost. Reproduce this row with
+`VanillaHutStarts1211 --structure-set pillager_outposts 2120 -3 1`.
+
+## Excluded desert pyramids and jungle temples
+
+Both structures inherit `SinglePieceStructure.findGenerationPoint`, which
+rejects starts when `getLowestY` is below sea level. Cubiomes'
+`isViableStructureTerrain` approximation (`NP_DEPTH >= 0.48`) has verified
+false positives for seed `28`:
+
+| Structure set | Region (X, Z) | Candidate chunk (X, Z) | Cubiomes `isViableStructurePos` / `isViableStructureTerrain` | Vanilla start |
+| --- | --- | --- | --- | --- |
+| `desert_pyramids` | (1, -1) | (49, -15) | `1` / `1` (false positive) | Absent |
+| `desert_pyramids` | (0, 1) | (7, 38) | `1` / `0` | Absent |
+
+Desert pyramids and jungle temples are therefore excluded from the supported
+structure-count filter. Reproduce these candidates with
+`VanillaHutStarts1211 --structure-set desert_pyramids 28 1 -1 0 1`.
+
 ## Reproduce the vanilla checks
 
 Place the [official server jar][server] at `target/vanilla-1.21.1/server.jar`.
@@ -88,7 +139,10 @@ try {
         @('--villages', '6', '-2', '-1', '-1', '-1', '0', '0', '1', '1'),
         @('--villages', '54382', '-2', '-1', '-1', '-1', '0', '-1', '0', '0', '1', '0', '1', '1', '-1', '1', '0', '1'),
         @('--villages', '257', '6', '6', '6', '7', '7', '6', '7', '7', '8', '7', '6', '8', '7', '8', '8', '6', '8', '8', '7', '5', '5', '7'),
-        @('--villages', '-9007199254754573', '-2', '-1', '-1', '-1', '0', '-1', '0', '0', '1', '0', '1', '1', '-1', '0', '-1', '1', '0', '1')
+        @('--villages', '-9007199254754573', '-2', '-1', '-1', '-1', '0', '-1', '0', '0', '1', '0', '1', '1', '-1', '0', '-1', '1', '0', '1'),
+        @('--structure-set', 'igloos', '2120', '1', '3'),
+        @('--structure-set', 'pillager_outposts', '2120', '-3', '1'),
+        @('--structure-set', 'desert_pyramids', '28', '1', '-1', '0', '1')
     )
     foreach ($fixture in $fixtures) {
         java -cp $classpath VanillaHutStarts1211 @fixture

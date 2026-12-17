@@ -2,21 +2,46 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 3;
-export const REQUEST_HEADER_BYTES = 84;
+import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
+
+export const ABI_VERSION = 9;
+export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
+export const BIOME_REQUEST_BYTES = 28;
+export const BIOME_RESPONSE_HEADER_BYTES = 16;
+export const STRUCTURE_REQUEST_BYTES = 32;
+export const STRUCTURE_RESPONSE_HEADER_BYTES = 16;
+export const STRUCTURE_PIN_RECORD_BYTES = 12;
+export const ALL_STRUCTURES_MASK = (1 << 0) | (1 << 1) | (1 << 2);
 
 const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES = 1 << 1;
 const REQ_FLAG_HAS_VILLAGE_RADIUS = 1 << 2;
 const REQ_FLAG_HAS_MIN_BIOMES = 1 << 3;
 const REQ_FLAG_HAS_BIOME_DIVERSITY_RADIUS = 1 << 4;
+const REQ_FLAG_HAS_STRUCTURE_TYPE = 1 << 5;
+const REQ_FLAG_HAS_MIN_STRUCTURES = 1 << 6;
+const REQ_FLAG_HAS_STRUCTURE_RADIUS = 1 << 7;
+const REQ_FLAG2_HAS_CLUSTER_STRUCTURE = 1 << 0;
+const REQ_FLAG2_HAS_CLUSTER_COUNT = 1 << 1;
+const REQ_FLAG2_HAS_CLUSTER_RADIUS = 1 << 2;
+const REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS = 1 << 3;
 const RESP_FLAG_EXPLICIT_TARGET = 1 << 0;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
 
-const MODE_CODES = Object.freeze({ double: 0, quad: 1 });
+const MODE_CODES = Object.freeze({ double: 0, quad: 1, general: 2 });
 const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1 });
+export const STRUCTURE_CODES = Object.freeze({
+  village: 0,
+  igloo: 1,
+  pillager_outpost: 2,
+});
+export const STRUCTURE_NAMES_BY_CODE = Object.freeze({
+  0: "village",
+  1: "igloo",
+  2: "pillager_outpost",
+});
 export const TARGET_KINDS = Object.freeze({
   origin: 0,
   overworld: 1,
@@ -46,6 +71,19 @@ export const ERROR_CODES = Object.freeze({
   19: "InvalidBiomeDiversityRadius",
   20: "IncompleteBiomeDiversity",
   21: "InvalidBiomeDiversityArea",
+  22: "InvalidStructureType",
+  23: "InvalidMinStructures",
+  24: "InvalidStructureRadius",
+  25: "IncompleteStructureCount",
+  26: "InvalidStructureCountArea",
+  27: "InvalidBiomeMapRequest",
+  28: "InvalidStructureMapRequest",
+  29: "InvalidClusterStructure",
+  30: "InvalidClusterCount",
+  31: "InvalidClusterRadius",
+  32: "InvalidClusterSearchRadius",
+  33: "IncompleteStructureCluster",
+  34: "InvalidStructureClusterArea",
 });
 
 const textEncoder = new TextEncoder();
@@ -77,6 +115,110 @@ export function parseSignedI64(value, label = "value") {
   return parsed;
 }
 
+const biomeIds = new Map(Object.entries(OVERWORLD_BIOMES)
+  .filter(([, [name]]) => name !== "deep_warm_ocean")
+  .map(([id, [name]]) => [name, Number(id)]));
+const rules = ["any", "all", "only", "none"];
+const shapes = ["circle", "square"];
+const kinds = ["target", "nearby", "diversity", "count", "cluster"];
+
+export function supportsBiome(name, version) {
+  return biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
+}
+
+export function parseConditionsV1(json, version = "1.21.4") {
+  if (typeof json !== "string" || json.length > 4096 || encodeURIComponent(json).length > 4096) {
+    throw new RangeError("conditions_v1 must fit in 4096 encoded bytes.");
+  }
+  const rows = JSON.parse(json);
+  if (!Array.isArray(rows)) throw new TypeError("conditions_v1 must be an array.");
+  // Valid rows are flat objects. Count key tokens before JSON.parse's last-key-wins
+  // behavior can hide duplicates, including escaped spellings of the same key.
+  const keys = json.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? [];
+  const normalized = rows.map((row, index) => {
+    const fail = message => { throw new RangeError(`Row ${index + 1}: ${message}`); };
+    if (!row || !kinds.includes(row.kind)) fail("Unknown condition kind.");
+    const {kind, y = 64, step = 1, shape = "circle", radius, rule = "any", minimum,
+      structure, cluster_radius} = row;
+    const check = (name, value, min, max) => {
+      if (!Number.isInteger(value) || value < min || value > max) {
+        fail(`${name} must be an integer from ${min} to ${max}.`);
+      }
+    };
+    const out = {kind};
+    if (kind === "count" || kind === "cluster") {
+      if (typeof structure !== "string" || !Object.hasOwn(STRUCTURE_CODES, structure)) {
+        fail("Unsupported structure.");
+      }
+      check("radius", radius, 1, 4096);
+      check("minimum", minimum, kind === "count" ? 1 : 2, kind === "count" ? 256 : 32);
+      Object.assign(out, {structure, minimum, radius});
+      if (kind === "cluster") {
+        check("cluster_radius", cluster_radius, 1, 4096);
+        out.cluster_radius = cluster_radius;
+      }
+    } else {
+      check("Y", y, -64, 319);
+      out.y = y;
+      if (kind !== "target") {
+        check("radius", radius, 1, 128);
+        if (![1, 4, 16].includes(step)) fail("Step must be 1, 4 or 16.");
+        if (!shapes.includes(shape)) fail("Unknown grid shape.");
+        Object.assign(out, {radius, step, shape});
+      }
+      if (kind === "diversity") {
+        check("minimum", minimum, 2, 32);
+        out.minimum = minimum;
+      } else {
+        if (!rules.includes(rule)) fail("Unknown biome rule.");
+        if (!Array.isArray(row.biomes) || !row.biomes.length) fail("Select at least one biome.");
+        for (const name of row.biomes) {
+          if (!supportsBiome(name, version)) {
+            fail(`Unsupported biome for Java ${version}.`);
+          }
+        }
+        Object.assign(out, {rule, biomes: [...new Set(row.biomes)].sort()});
+      }
+    }
+    for (const key of Object.keys(row)) {
+      if (!Object.hasOwn(out, key)) fail(`Unknown field ${key}.`);
+    }
+    return out;
+  });
+  if (keys.length !== rows.reduce((n, row) => n + Object.keys(row).length, 0)) {
+    throw new TypeError("Duplicate conditions_v1 field.");
+  }
+  return normalized;
+}
+
+function encodeConditions(json, version) {
+  const rows = parseConditionsV1(json, version);
+  const bytes = [];
+  const word = n => bytes.push(n & 255, (n >> 8) & 255);
+  word(rows.length);
+  for (const row of rows) {
+    const offset = bytes.length;
+    word(0);
+    bytes.push(kinds.indexOf(row.kind));
+    if (row.structure) {
+      bytes.push(STRUCTURE_CODES[row.structure]);
+      word(row.minimum);
+      word(row.radius);
+      if (row.kind === "cluster") word(row.cluster_radius);
+    } else {
+      word(row.y);
+      if (row.kind !== "target") bytes.push(row.radius, row.step, shapes.indexOf(row.shape));
+      if (row.kind === "diversity") bytes.push(row.minimum);
+      else bytes.push(rules.indexOf(row.rule), row.biomes.length, ...row.biomes.map(n => biomeIds.get(n)));
+    }
+    // At most 256 distinct byte IDs, with the supported profiles using fewer than 64.
+    const length = bytes.length - offset - 2;
+    bytes[offset] = length & 255;
+    bytes[offset + 1] = length >> 8;
+  }
+  return bytes;
+}
+
 export function encodeRequest(params) {
   const modeCode = MODE_CODES[params.mode] ?? 255;
   const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
@@ -86,8 +228,14 @@ export function encodeRequest(params) {
   const count = parseSignedI64(params.count, "count");
   const targetX = Number(params.targetX ?? 0);
   const targetZ = Number(params.targetZ ?? 0);
-  const targetRadius = Number(params.targetRadius ?? params.spawnRadius ?? 512);
-  const hutRadius = Number(params.hutRadius ?? 128);
+  const general = params.mode === "general";
+  if (general && (params.targetRadius != null || params.spawnRadius != null ||
+                  params.hutRadius != null || params.centerBiome != null)) {
+    throw new RangeError("General searches cannot include hut radii or a center biome.");
+  }
+  // ABI 9 reserves the two unused radius slots as zero for general requests.
+  const targetRadius = general ? 0 : Number(params.targetRadius ?? params.spawnRadius ?? 512);
+  const hutRadius = general ? 0 : Number(params.hutRadius ?? 128);
 
   const targetBiome = textEncoder.encode(params.targetBiome ?? "");
   const centerBiome = textEncoder.encode(params.centerBiome ?? "");
@@ -170,8 +318,127 @@ export function encodeRequest(params) {
         : 0xffffffff;
   }
 
+  let structureType = 0;
+  if (
+    params.structure !== undefined &&
+    params.structure !== null &&
+    params.structure !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_STRUCTURE_TYPE;
+    if (typeof params.structure === "string" && Object.hasOwn(STRUCTURE_CODES, params.structure)) {
+      structureType = STRUCTURE_CODES[params.structure];
+    } else if (
+      typeof params.structure === "number" &&
+      Number.isInteger(params.structure) &&
+      params.structure >= 0 &&
+      params.structure <= 0xffffffff
+    ) {
+      structureType = params.structure;
+    } else {
+      structureType = 0xffffffff;
+    }
+  }
+
+  let minStructures = 0;
+  if (
+    params.minStructures !== undefined &&
+    params.minStructures !== null &&
+    params.minStructures !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_MIN_STRUCTURES;
+    const rawMin = Number(params.minStructures);
+    minStructures =
+      Number.isInteger(rawMin) && rawMin >= 0 && rawMin <= 0xffffffff ? rawMin : 0xffffffff;
+  }
+
+  let structureRadius = 0;
+  if (
+    params.structureRadius !== undefined &&
+    params.structureRadius !== null &&
+    params.structureRadius !== ""
+  ) {
+    flags |= REQ_FLAG_HAS_STRUCTURE_RADIUS;
+    const rawRadius = Number(params.structureRadius);
+    structureRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
+  let flags2 = 0;
+  let clusterStructure = 0;
+  if (
+    params.clusterStructure !== undefined &&
+    params.clusterStructure !== null &&
+    params.clusterStructure !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_STRUCTURE;
+    if (
+      typeof params.clusterStructure === "string" &&
+      Object.hasOwn(STRUCTURE_CODES, params.clusterStructure)
+    ) {
+      clusterStructure = STRUCTURE_CODES[params.clusterStructure];
+    } else if (
+      typeof params.clusterStructure === "number" &&
+      Number.isInteger(params.clusterStructure) &&
+      params.clusterStructure >= 0 &&
+      params.clusterStructure <= 0xffffffff
+    ) {
+      clusterStructure = params.clusterStructure;
+    } else {
+      clusterStructure = 0xffffffff;
+    }
+  }
+
+  let clusterCount = 0;
+  if (
+    params.clusterCount !== undefined &&
+    params.clusterCount !== null &&
+    params.clusterCount !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_COUNT;
+    const rawCount = Number(params.clusterCount);
+    clusterCount =
+      Number.isInteger(rawCount) && rawCount >= 0 && rawCount <= 0xffffffff
+        ? rawCount
+        : 0xffffffff;
+  }
+
+  let clusterRadius = 0;
+  if (
+    params.clusterRadius !== undefined &&
+    params.clusterRadius !== null &&
+    params.clusterRadius !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_RADIUS;
+    const rawRadius = Number(params.clusterRadius);
+    clusterRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
+  let clusterSearchRadius = 0;
+  if (
+    params.clusterSearchRadius !== undefined &&
+    params.clusterSearchRadius !== null &&
+    params.clusterSearchRadius !== ""
+  ) {
+    flags2 |= REQ_FLAG2_HAS_CLUSTER_SEARCH_RADIUS;
+    const rawRadius = Number(params.clusterSearchRadius);
+    clusterSearchRadius =
+      Number.isInteger(rawRadius) && rawRadius >= 0 && rawRadius <= 0xffffffff
+        ? rawRadius
+        : 0xffffffff;
+  }
+
+  const rows = params.conditions_v1 === undefined ? [] :
+    encodeConditions(params.conditions_v1, params.version);
+  if (rows.length && (flags || flags2 || params.targetBiome != null || params.nearbyBiome != null)) {
+    throw new RangeError("Cannot mix conditions_v1 with legacy filters.");
+  }
   const totalBytes =
-    REQUEST_HEADER_BYTES +
+    REQUEST_HEADER_BYTES + rows.length +
     targetBiome.byteLength +
     centerBiome.byteLength +
     nearbyBiome.byteLength;
@@ -194,18 +461,27 @@ export function encodeRequest(params) {
   view.setUint16(60, targetBiome.byteLength, true);
   view.setUint16(62, centerBiome.byteLength, true);
   view.setUint16(64, nearbyBiome.byteLength, true);
-  view.setUint16(66, 0, true);
+  view.setUint16(66, flags2, true);
   view.setUint32(68, minVillages, true);
   view.setUint32(72, villageRadius, true);
   view.setUint32(76, minBiomes, true);
   view.setUint32(80, biomeDiversityRadius, true);
+  view.setUint32(84, structureType, true);
+  view.setUint32(88, minStructures, true);
+  view.setUint32(92, structureRadius, true);
+  view.setUint32(96, clusterStructure, true);
+  view.setUint32(100, clusterCount, true);
+  view.setUint32(104, clusterRadius, true);
+  view.setUint32(108, clusterSearchRadius, true);
 
+  view.setUint32(112, rows.length, true);
   let cursor = REQUEST_HEADER_BYTES;
   bytes.set(targetBiome, cursor);
   cursor += targetBiome.byteLength;
   bytes.set(centerBiome, cursor);
   cursor += centerBiome.byteLength;
   bytes.set(nearbyBiome, cursor);
+  bytes.set(rows, cursor + nearbyBiome.byteLength);
   return bytes;
 }
 
@@ -241,10 +517,10 @@ export function decodeResponse(bytes) {
     };
   }
 
-  if (errorLen !== 0 || (hutCount !== 2 && hutCount !== 4)) {
+  if (errorLen !== 0 || ![0, 2, 4].includes(hutCount)) {
     throw new Error("Invalid WASM ABI Ok response header");
   }
-  const recordBytes = 8 + 16 + 16 + hutCount * 16;
+  const recordBytes = hutCount === 0 ? 24 : 40 + hutCount * 16;
   if (bytes.byteLength !== RESPONSE_HEADER_BYTES + matchCount * recordBytes) {
     throw new Error("WASM ABI Ok response payload length mismatch");
   }
@@ -255,6 +531,11 @@ export function decodeResponse(bytes) {
     const seedBigInt = view.getBigInt64(offset, true);
     const targetX = view.getFloat64(offset + 8, true);
     const targetZ = view.getFloat64(offset + 16, true);
+    if (hutCount === 0) {
+      results[i] = { seed: seedBigInt.toString(), seedBigInt, targetX, targetZ };
+      offset += recordBytes;
+      continue;
+    }
     const afkX = view.getFloat64(offset + 24, true);
     const afkZ = view.getFloat64(offset + 32, true);
     const huts = new Array(hutCount);
@@ -284,9 +565,223 @@ export function decodeResponse(bytes) {
   };
 }
 
+export function encodeBiomeRequest(params) {
+  const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
+  const seed = parseSignedI64(params.seed, "seed");
+  const scale = Number(params.scale ?? 4);
+  const x = Number(params.x ?? 0);
+  const z = Number(params.z ?? 0);
+  const width = Number(params.width ?? 0);
+  const height = Number(params.height ?? 0);
+  if (!Number.isInteger(scale) || scale < 0 || scale > 0xffff) {
+    throw new RangeError("scale must be a 16-bit unsigned integer");
+  }
+  if (!Number.isInteger(x) || x < -2147483648 || x > 2147483647) {
+    throw new RangeError("x must be a signed 32-bit integer");
+  }
+  if (!Number.isInteger(z) || z < -2147483648 || z > 2147483647) {
+    throw new RangeError("z must be a signed 32-bit integer");
+  }
+  if (!Number.isInteger(width) || width < 0 || width > 0xffff) {
+    throw new RangeError("width must be a 16-bit unsigned integer");
+  }
+  if (!Number.isInteger(height) || height < 0 || height > 0xffff) {
+    throw new RangeError("height must be a 16-bit unsigned integer");
+  }
+
+  const buffer = new ArrayBuffer(BIOME_REQUEST_BYTES);
+  const view = new DataView(buffer);
+  view.setUint32(0, ABI_VERSION, true);
+  view.setUint8(4, versionCode);
+  view.setUint8(5, 0);
+  view.setUint16(6, scale, true);
+  view.setBigInt64(8, seed, true);
+  view.setInt32(16, x, true);
+  view.setInt32(20, z, true);
+  view.setUint16(24, width, true);
+  view.setUint16(26, height, true);
+  return new Uint8Array(buffer);
+}
+
+export function decodeBiomeResponse(bytes) {
+  if (bytes.byteLength < BIOME_RESPONSE_HEADER_BYTES) {
+    throw new Error("WASM ABI biome response shorter than header");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const abiVersion = view.getUint32(0, true);
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`Unsupported WASM ABI biome response version: ${abiVersion}`);
+  }
+  const status = view.getUint32(4, true);
+  const width = view.getUint16(8, true);
+  const height = view.getUint16(10, true);
+  const scale = view.getUint16(12, true);
+  const errorLen = view.getUint16(14, true);
+
+  if (status !== 0) {
+    if (bytes.byteLength !== BIOME_RESPONSE_HEADER_BYTES + errorLen) {
+      throw new Error("WASM ABI biome error response length mismatch");
+    }
+    const error = textDecoder.decode(
+      bytes.subarray(BIOME_RESPONSE_HEADER_BYTES, BIOME_RESPONSE_HEADER_BYTES + errorLen),
+    );
+    return {
+      ok: false,
+      abiVersion,
+      errorCode: status,
+      errorName: ERROR_CODES[status] ?? "UnknownError",
+      error,
+    };
+  }
+
+  const expected = width * height;
+  if (errorLen !== 0 || expected === 0 || bytes.byteLength !== BIOME_RESPONSE_HEADER_BYTES + expected) {
+    throw new Error("WASM ABI biome Ok response payload length mismatch");
+  }
+  const biomes = bytes.slice(BIOME_RESPONSE_HEADER_BYTES);
+  return {
+    ok: true,
+    abiVersion,
+    width,
+    height,
+    scale,
+    biomes,
+  };
+}
+
+function resolveStructureMask(structures) {
+  if (structures === undefined || structures === null) {
+    return ALL_STRUCTURES_MASK;
+  }
+  if (typeof structures === "number") {
+    if (!Number.isInteger(structures) || structures < 0 || structures > 0xff) {
+      throw new RangeError("structures mask must be an 8-bit unsigned integer");
+    }
+    return structures;
+  }
+  if (Array.isArray(structures)) {
+    let mask = 0;
+    for (const name of structures) {
+      if (typeof name === "string" && Object.hasOwn(STRUCTURE_CODES, name)) {
+        mask |= 1 << STRUCTURE_CODES[name];
+      } else {
+        return 0xff;
+      }
+    }
+    return mask;
+  }
+  throw new TypeError("structures must be an array of structure names or an 8-bit mask");
+}
+
+export function encodeStructureRequest(params) {
+  const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
+  const structureMask = resolveStructureMask(params.structures ?? params.structureMask);
+  const seed = parseSignedI64(params.seed, "seed");
+  const minX = Number(params.minX ?? 0);
+  const maxX = Number(params.maxX ?? 0);
+  const minZ = Number(params.minZ ?? 0);
+  const maxZ = Number(params.maxZ ?? 0);
+  for (const [label, value] of [
+    ["minX", minX],
+    ["maxX", maxX],
+    ["minZ", minZ],
+    ["maxZ", maxZ],
+  ]) {
+    if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
+      throw new RangeError(`${label} must be a signed 32-bit integer`);
+    }
+  }
+
+  const buffer = new ArrayBuffer(STRUCTURE_REQUEST_BYTES);
+  const view = new DataView(buffer);
+  view.setUint32(0, ABI_VERSION, true);
+  view.setUint8(4, versionCode);
+  view.setUint8(5, structureMask);
+  view.setUint16(6, 0, true);
+  view.setBigInt64(8, seed, true);
+  view.setInt32(16, minX, true);
+  view.setInt32(20, maxX, true);
+  view.setInt32(24, minZ, true);
+  view.setInt32(28, maxZ, true);
+  return new Uint8Array(buffer);
+}
+
+export function decodeStructureResponse(bytes) {
+  if (bytes.byteLength < STRUCTURE_RESPONSE_HEADER_BYTES) {
+    throw new Error("WASM ABI structure response shorter than header");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const abiVersion = view.getUint32(0, true);
+  if (abiVersion !== ABI_VERSION) {
+    throw new Error(`Unsupported WASM ABI structure response version: ${abiVersion}`);
+  }
+  const status = view.getUint32(4, true);
+  const count = view.getUint32(8, true);
+  const reserved = view.getUint16(12, true);
+  const errorLen = view.getUint16(14, true);
+
+  if (status !== 0) {
+    if (bytes.byteLength !== STRUCTURE_RESPONSE_HEADER_BYTES + errorLen) {
+      throw new Error("WASM ABI structure error response length mismatch");
+    }
+    const error = textDecoder.decode(
+      bytes.subarray(STRUCTURE_RESPONSE_HEADER_BYTES, STRUCTURE_RESPONSE_HEADER_BYTES + errorLen),
+    );
+    return {
+      ok: false,
+      abiVersion,
+      errorCode: status,
+      errorName: ERROR_CODES[status] ?? "UnknownError",
+      error,
+    };
+  }
+
+  const expected = count * STRUCTURE_PIN_RECORD_BYTES;
+  if (
+    reserved !== 0 ||
+    errorLen !== 0 ||
+    bytes.byteLength !== STRUCTURE_RESPONSE_HEADER_BYTES + expected
+  ) {
+    throw new Error("WASM ABI structure Ok response payload length mismatch");
+  }
+  const structures = new Array(count);
+  let offset = STRUCTURE_RESPONSE_HEADER_BYTES;
+  for (let i = 0; i < count; i++) {
+    const code = view.getUint32(offset, true);
+    const kind = STRUCTURE_NAMES_BY_CODE[code];
+    if (!kind) {
+      throw new Error(`Unknown structure code in WASM response: ${code}`);
+    }
+    structures[i] = {
+      kind,
+      x: view.getInt32(offset + 4, true),
+      z: view.getInt32(offset + 8, true),
+    };
+    offset += STRUCTURE_PIN_RECORD_BYTES;
+  }
+  return {
+    ok: true,
+    abiVersion,
+    structures,
+  };
+}
+
 export function createWasiImports(getMemory) {
   return {
     wasi_snapshot_preview1: {
+      // WASI preview 1 returns a little-endian u64 timestamp in nanoseconds.
+      clock_time_get(clockId, _precision, timePtr) {
+        let nanos;
+        if (clockId === 0) { // Realtime, relative to the Unix epoch.
+          nanos = BigInt(Date.now()) * 1_000_000n;
+        } else if (clockId === 1) { // Monotonic, relative to the worker's time origin.
+          nanos = BigInt(Math.floor(performance.now() * 1_000_000));
+        } else {
+          return 28; // EINVAL: no process or thread CPU clocks in the browser.
+        }
+        new DataView(getMemory().buffer).setBigUint64(timePtr >>> 0, nanos, true);
+        return 0;
+      },
       environ_sizes_get(countPtr, bytesPtr) {
         const view = new DataView(getMemory().buffer);
         view.setUint32(countPtr, 0, true);
@@ -357,9 +852,7 @@ export async function instantiateWasmEngine(source) {
     throw new Error(`Expected WASM ABI version ${ABI_VERSION}, got ${abiVersion}`);
   }
 
-  function call(fn, paramsOrBytes) {
-    const reqBytes =
-      paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeRequest(paramsOrBytes);
+  function callRaw(fn, reqBytes) {
     const reqLen = reqBytes.byteLength;
     const reqPtr = reqLen > 0 ? exports.wasm_alloc(reqLen) : 0;
     if (reqLen > 0 && reqPtr === 0) {
@@ -377,11 +870,17 @@ export async function instantiateWasmEngine(source) {
       if (resLen > 0) {
         copy.set(new Uint8Array(exports.memory.buffer, resPtr, resLen));
       }
-      return decodeResponse(copy);
+      return copy;
     } finally {
       if (resHandle !== 0) exports.wasm_buffer_free(resHandle);
       if (reqLen > 0) exports.wasm_dealloc(reqPtr, reqLen);
     }
+  }
+
+  function call(fn, paramsOrBytes) {
+    const reqBytes =
+      paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeRequest(paramsOrBytes);
+    return decodeResponse(callRaw(fn, reqBytes));
   }
 
   return {
@@ -394,6 +893,18 @@ export async function instantiateWasmEngine(source) {
     },
     scan(paramsOrBytes) {
       return call(exports.wasm_scan, paramsOrBytes);
+    },
+    biomes(paramsOrBytes) {
+      const reqBytes =
+        paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeBiomeRequest(paramsOrBytes);
+      return decodeBiomeResponse(callRaw(exports.wasm_biomes, reqBytes));
+    },
+    structures(paramsOrBytes) {
+      const reqBytes =
+        paramsOrBytes instanceof Uint8Array
+          ? paramsOrBytes
+          : encodeStructureRequest(paramsOrBytes);
+      return decodeStructureResponse(callRaw(exports.wasm_structures, reqBytes));
     },
   };
 }
