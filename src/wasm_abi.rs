@@ -15,10 +15,10 @@ use crate::{
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
     structures::OverworldStructure,
-    HutSearchRecipe, SearchFilters,
+    GeneralRecipe, HutSearchRecipe, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 7;
+pub const ABI_VERSION: u32 = 8;
 pub const REQUEST_HEADER_BYTES: usize = 112;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 28;
@@ -187,7 +187,7 @@ pub struct ScanRequest {
 pub struct AbiMatch {
     pub seed: i64,
     pub target: (f64, f64),
-    pub afk: (f64, f64),
+    pub afk: Option<(f64, f64)>,
     pub huts: Vec<(f64, f64)>,
 }
 
@@ -242,13 +242,8 @@ pub struct StructureGridRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StructureGridResponse {
-    Ok {
-        pins: Vec<StructurePin>,
-    },
-    Err {
-        code: AbiErrorCode,
-        message: String,
-    },
+    Ok { pins: Vec<StructurePin> },
+    Err { code: AbiErrorCode, message: String },
 }
 
 struct ValidatedRequest {
@@ -273,6 +268,7 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     let mode_byte = match req.mode {
         JobMode::Double => 0_u8,
         JobMode::Quad => 1_u8,
+        JobMode::General => 2_u8,
     };
     let version_byte = match req.version {
         JavaVersion::V1_21_1 => 0_u8,
@@ -469,10 +465,14 @@ pub fn decode_response(raw: &[u8]) -> Result<AbiResponse, &'static str> {
         return Ok(AbiResponse::Err { code, message });
     }
 
-    if error_len != 0 || (hut_count != 2 && hut_count != 4) {
+    if error_len != 0 || !matches!(hut_count, 0 | 2 | 4) {
         return Err("invalid Ok response header");
     }
-    let record_bytes = 8 + 16 + 16 + hut_count * 16;
+    let record_bytes = if hut_count == 0 {
+        24
+    } else {
+        40 + hut_count * 16
+    };
     let expected_len = RESPONSE_HEADER_BYTES
         .checked_add(
             match_count
@@ -489,7 +489,8 @@ pub fn decode_response(raw: &[u8]) -> Result<AbiResponse, &'static str> {
     for _ in 0..match_count {
         let seed = read_i64(raw, offset);
         let target = (read_f64(raw, offset + 8), read_f64(raw, offset + 16));
-        let afk = (read_f64(raw, offset + 24), read_f64(raw, offset + 32));
+        let afk =
+            (hut_count != 0).then(|| (read_f64(raw, offset + 24), read_f64(raw, offset + 32)));
         let mut huts = Vec::with_capacity(hut_count);
         let mut hut_offset = offset + 40;
         for _ in 0..hut_count {
@@ -528,10 +529,11 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     let mode = match raw[4] {
         0 => JobMode::Double,
         1 => JobMode::Quad,
+        2 => JobMode::General,
         _ => {
             return Err((
                 AbiErrorCode::InvalidMode,
-                "search mode must be double (0) or quad (1)",
+                "search mode must be double (0), quad (1), or general (2)",
             ))
         }
     };
@@ -640,6 +642,15 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
     };
 
     let area_ok = match target_kind {
+        _ if matches!(mode, JobMode::General) => {
+            if target_radius != 0.0 || hut_radius != 0.0 || !center_biome_str.is_empty() {
+                return Err((
+                    AbiErrorCode::MalformedRequest,
+                    "general mode excludes hut radii and center biome",
+                ));
+            }
+            true
+        }
         AbiTargetKind::EstimatedSpawn => EstimatedSpawnRecipe {
             target_radius,
             hut_radius,
@@ -900,13 +911,9 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
                     AbiErrorCode::InvalidClusterSearchRadius,
                     "cluster search radius must be a whole number from 1 to 4096",
                 ))?;
-            let filter = StructureClusterFilter::new(
-                structure,
-                min_count,
-                cluster_radius,
-                search_radius,
-            )
-            .expect("validated structure cluster bounds");
+            let filter =
+                StructureClusterFilter::new(structure, min_count, cluster_radius, search_radius)
+                    .expect("validated structure cluster bounds");
             if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
             {
                 return Err((
@@ -924,7 +931,27 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         }
     };
 
+    let filters = SearchFilters {
+        nearby_biome,
+        village_count,
+        structure_count,
+        structure_cluster,
+        biome_diversity,
+    };
     let recipe = match target_kind {
+        _ if matches!(mode, JobMode::General) => {
+            let recipe = GeneralRecipe {
+                target: (target_kind != AbiTargetKind::EstimatedSpawn).then_some(fixed_target),
+                target_biome,
+            };
+            if !recipe.is_supported(filters) {
+                return Err((
+                    AbiErrorCode::InvalidSearchArea,
+                    "general mode requires a valid target and at least one condition",
+                ));
+            }
+            JobRecipe::General(recipe)
+        }
         AbiTargetKind::EstimatedSpawn => JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
             target_radius,
             hut_radius,
@@ -950,15 +977,9 @@ fn decode_and_validate(raw: &[u8]) -> Result<ValidatedRequest, (AbiErrorCode, &'
         start_seed,
         count,
         recipe,
-        filters: SearchFilters {
-            nearby_biome,
-            village_count,
-            structure_count,
-            structure_cluster,
-            biome_diversity,
-        },
+        filters,
         fixed_target,
-        has_explicit_target,
+        has_explicit_target: has_explicit_target || matches!(mode, JobMode::General),
     })
 }
 
@@ -1005,21 +1026,34 @@ fn encode_matches(
     matches: JobMatches,
 ) -> Vec<u8> {
     let hut_count = match mode {
+        JobMode::General => 0_usize,
         JobMode::Double => 2_usize,
         JobMode::Quad => 4_usize,
     };
     let match_count = match &matches {
+        JobMatches::General(hits) => hits.len(),
         JobMatches::Double(hits) => hits.len(),
         JobMatches::Quad(hits) => hits.len(),
         JobMatches::SpawnDouble(hits) => hits.len(),
         JobMatches::SpawnQuad(hits) => hits.len(),
     };
     let count_u32 = u32::try_from(match_count).expect("match count fits in u32");
-    let record_bytes = 8 + 16 + 16 + hut_count * 16;
+    let record_bytes = if hut_count == 0 {
+        24
+    } else {
+        40 + hut_count * 16
+    };
     let mut out = Vec::with_capacity(RESPONSE_HEADER_BYTES + match_count * record_bytes);
     write_ok_header(&mut out, scanned, count_u32, mode, has_explicit_target);
 
     match matches {
+        JobMatches::General(hits) => {
+            for hit in hits {
+                out.extend_from_slice(&hit.seed.to_le_bytes());
+                out.extend_from_slice(&hit.target.0.to_le_bytes());
+                out.extend_from_slice(&hit.target.1.to_le_bytes());
+            }
+        }
         JobMatches::Double(hits) => {
             for hit in hits {
                 write_record(
@@ -1078,6 +1112,7 @@ fn write_ok_header(
     has_explicit_target: bool,
 ) {
     let hut_count = match mode {
+        JobMode::General => 0_u8,
         JobMode::Double => 2_u8,
         JobMode::Quad => 4_u8,
     };
@@ -1304,8 +1339,9 @@ pub fn handle_structures(raw: &[u8]) -> Vec<u8> {
     let mut oracle = BiomeOracle::for_java_version(version);
     let pins = oracle.sample_structures(seed, request);
     let count = u32::try_from(pins.len()).expect("structure pin count fits in u32");
-    let mut out =
-        Vec::with_capacity(STRUCTURE_RESPONSE_HEADER_BYTES + pins.len() * STRUCTURE_PIN_RECORD_BYTES);
+    let mut out = Vec::with_capacity(
+        STRUCTURE_RESPONSE_HEADER_BYTES + pins.len() * STRUCTURE_PIN_RECORD_BYTES,
+    );
     out.extend_from_slice(&ABI_VERSION.to_le_bytes());
     out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(&count.to_le_bytes());
@@ -1343,10 +1379,7 @@ pub fn decode_structure_response(raw: &[u8]) -> Result<StructureGridResponse, &'
     let expected = count
         .checked_mul(STRUCTURE_PIN_RECORD_BYTES)
         .ok_or("structure pin count overflow")?;
-    if reserved != 0
-        || error_len != 0
-        || raw.len() != STRUCTURE_RESPONSE_HEADER_BYTES + expected
-    {
+    if reserved != 0 || error_len != 0 || raw.len() != STRUCTURE_RESPONSE_HEADER_BYTES + expected {
         return Err("structure Ok response payload length mismatch");
     }
     let mut pins = Vec::with_capacity(count);

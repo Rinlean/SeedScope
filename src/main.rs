@@ -29,6 +29,7 @@ fn main() {
             let elapsed_secs;
             let match_count;
             match mode {
+                Mode::General => unreachable!("bench accepts only hut modes"),
                 Mode::Double => {
                     let r = search::scan_geometry_from(start_seed, count, |seed| {
                         DOUBLE_HUT_CONDITION.evaluate(seed)
@@ -61,12 +62,49 @@ fn main() {
             area,
         } => {
             let last_seed = validate_interval(start_seed, count);
-            let (recipe, filters) = area.recipe(java_version).unwrap_or_else(|error| {
+            let (recipe, filters) = area.recipe(java_version, mode).unwrap_or_else(|error| {
                 eprintln!("error: {error}");
                 std::process::exit(2);
             });
+            if let SearchRecipe::General(recipe) = recipe {
+                configure_threads(threads);
+                println!("Minecraft Java Edition {java_version} Overworld general search over seeds {start_seed}..={last_seed}");
+                if recipe.target.is_none() {
+                    println!("Using estimated Overworld spawn. Actual world spawn also depends on terrain.");
+                }
+                let started = Instant::now();
+                let mut matched = 0;
+                let mut scanned = 0;
+                while scanned < count {
+                    let batch = (count - scanned).min(10_000);
+                    let hits = mc_seed_finder::find_general(
+                        start_seed + scanned,
+                        batch,
+                        recipe,
+                        java_version,
+                        filters,
+                        None,
+                    );
+                    for hit in hits {
+                        matched += 1_i64;
+                        if matched <= 10 {
+                            println!(
+                                "Match #{matched}: seed {}  Target: X: {}, Z: {}",
+                                hit.seed, hit.target.0, hit.target.1
+                            );
+                        }
+                    }
+                    scanned += batch;
+                }
+                println!(
+                    "{matched} of {count} seeds matched in {:.2?}",
+                    started.elapsed()
+                );
+                return;
+            }
             let estimated_spawn = matches!(recipe, SearchRecipe::EstimatedSpawn(_));
             let (center_biome, target_biome) = match &recipe {
+                SearchRecipe::General(_) => unreachable!("handled above"),
                 SearchRecipe::Fixed {
                     recipe,
                     target_biome,
@@ -141,6 +179,9 @@ fn main() {
                 }
             };
             match (mode, recipe) {
+                (Mode::General, _) | (_, SearchRecipe::General(_)) => {
+                    unreachable!("validated hut search")
+                }
                 (Mode::Double, SearchRecipe::Fixed { recipe, .. }) => {
                     let (pass1, confirmed) = find_confirmed_double_with_filters(
                         start_seed,

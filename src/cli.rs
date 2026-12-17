@@ -2,9 +2,12 @@
 //!
 //! Usage (from README):
 //!   mc-seed-finder bench [count] --mode <double|quad>
-//!   mc-seed-finder search [count] --mode <double|quad>
+//!   mc-seed-finder search [count] --mode <double|quad|general>
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{
+    builder::{PossibleValuesParser, TypedValueParser},
+    Args, Parser, Subcommand, ValueEnum,
+};
 use mc_seed_finder::{
     biome::{
         BiomeDiversityFilter, CenterBiome, JavaVersion, NearbyBiomeFilter, StructureClusterFilter,
@@ -13,15 +16,17 @@ use mc_seed_finder::{
     conditions::{supports_search_area, CoordinateDimension},
     spawn::EstimatedSpawnRecipe,
     structures::OverworldStructure,
-    HutSearchRecipe, SearchFilters, DOUBLE_HUT_CONDITION,
+    GeneralRecipe, HutSearchRecipe, SearchFilters, DOUBLE_HUT_CONDITION,
 };
 
 /// Default number of seeds to scan when `count` is omitted.
 const DEFAULT_COUNT: i64 = 10_000_000;
 
-/// Which hut-cluster condition to search for.
+/// Seed search mode.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
+    /// Apply target conditions without requiring witch huts (search only).
+    General,
     /// Adjacent pair of swamp huts.
     Double,
     /// All four corners of a 2x2 block of swamp huts.
@@ -31,8 +36,7 @@ pub enum Mode {
 #[derive(Parser, Debug)]
 #[command(
     name = "mc-seed-finder",
-    about = "Searches Minecraft seeds for swamp-hut AFK farm clusters, \
-             verified against real biome data.",
+    about = "Search Minecraft Java seeds by biome, structures or witch-hut geometry.",
     version
 )]
 pub struct Cli {
@@ -59,15 +63,15 @@ pub enum Command {
         threads: usize,
 
         /// Which hut-cluster condition to search for.
-        #[arg(long, value_enum, default_value_t = Mode::Double)]
+        #[arg(long, default_value = "double", value_parser = PossibleValuesParser::new(["double", "quad"])
+            .map(|s| if s == "double" { Mode::Double } else { Mode::Quad }))]
         mode: Mode,
     },
 
-    /// Pass-1 geometry scan, then a real biome check (via cubiomes) on the
-    /// survivors. Prints confirmed matches with block coordinates.
+    /// Search by witch-hut geometry or use --mode general with target filters.
     Search {
-        /// Number of seeds to scan. Defaults to 10,000 for estimated spawn.
-        #[arg(default_value_t = DEFAULT_COUNT, default_value_if("estimated_spawn", "true", "10000"))]
+        /// Number of seeds to scan. Defaults to 10,000 for estimated spawn or general mode.
+        #[arg(default_value_t = DEFAULT_COUNT, default_value_if("estimated_spawn", "true", "10000"), default_value_if("mode", "general", "10000"))]
         count: i64,
 
         /// First seed in the scanned interval.
@@ -78,7 +82,7 @@ pub enum Command {
         #[arg(long, default_value_t = default_threads(), value_parser = parse_threads)]
         threads: usize,
 
-        /// Which hut-cluster condition to search for.
+        /// Search mode. General requires at least one target condition.
         #[arg(long, value_enum, default_value_t = Mode::Double)]
         mode: Mode,
 
@@ -120,13 +124,13 @@ pub struct SearchAreaArgs {
     #[arg(long, requires_all = ["target_x", "target_z"])]
     target_dimension: Option<CoordinateDimension>,
 
-    /// Maximum horizontal AFK distance from the target in Overworld blocks.
-    #[arg(long, default_value_t = DOUBLE_HUT_CONDITION.max_spawn_dist)]
-    spawn_radius: f64,
+    /// Maximum horizontal AFK distance from the target in Overworld blocks (default 512).
+    #[arg(long)]
+    spawn_radius: Option<f64>,
 
-    /// Maximum horizontal distance from the AFK spot to each hut in Overworld blocks.
-    #[arg(long, default_value_t = DOUBLE_HUT_CONDITION.max_afk_radius)]
-    hut_radius: f64,
+    /// Maximum AFK distance to each hut in Overworld blocks (default 128).
+    #[arg(long)]
+    hut_radius: Option<f64>,
 
     /// Canonical Overworld biome name at the AFK spot, sampled at Y=64.
     #[arg(long)]
@@ -191,6 +195,7 @@ pub struct SearchAreaArgs {
 }
 
 pub enum SearchRecipe {
+    General(GeneralRecipe),
     Fixed {
         recipe: HutSearchRecipe,
         nether_target: Option<(f64, f64)>,
@@ -203,6 +208,7 @@ impl SearchAreaArgs {
     pub fn recipe(
         self,
         version: JavaVersion,
+        mode: Mode,
     ) -> Result<(SearchRecipe, SearchFilters), &'static str> {
         const INVALID_AREA: &str =
             "search area must fit within signed 32-bit block coordinates and use positive radii";
@@ -212,18 +218,33 @@ impl SearchAreaArgs {
             .target_dimension
             .unwrap_or(CoordinateDimension::Overworld);
         let target = dimension.project_to_overworld(input_target);
+        if mode == Mode::General
+            && (self.spawn_radius.is_some()
+                || self.hut_radius.is_some()
+                || self.center_biome.is_some())
+        {
+            return Err(
+                "general searches cannot use --spawn-radius, --hut-radius or --center-biome",
+            );
+        }
+        let spawn_radius = self
+            .spawn_radius
+            .unwrap_or(DOUBLE_HUT_CONDITION.max_spawn_dist);
+        let hut_radius = self
+            .hut_radius
+            .unwrap_or(DOUBLE_HUT_CONDITION.max_afk_radius);
         let mut spawn_recipe = EstimatedSpawnRecipe {
-            target_radius: self.spawn_radius,
-            hut_radius: self.hut_radius,
+            target_radius: spawn_radius,
+            hut_radius,
             center_biome: None,
             target_biome: None,
         };
         let supported = if self.estimated_spawn {
             spawn_recipe.is_supported()
         } else {
-            supports_search_area(target, self.spawn_radius, self.hut_radius)
+            supports_search_area(target, spawn_radius, hut_radius)
         };
-        if !supported {
+        if mode != Mode::General && !supported {
             return Err(INVALID_AREA);
         }
 
@@ -346,7 +367,23 @@ impl SearchAreaArgs {
             }
             _ => return Err("--min-biomes and --biome-diversity-radius must be used together"),
         };
-        let recipe = if self.estimated_spawn {
+        let filters = SearchFilters {
+            nearby_biome,
+            village_count,
+            structure_count,
+            structure_cluster,
+            biome_diversity,
+        };
+        let recipe = if mode == Mode::General {
+            let recipe = GeneralRecipe {
+                target: (!self.estimated_spawn).then_some(target),
+                target_biome,
+            };
+            if !recipe.is_supported(filters) {
+                return Err("general searches require a valid target and at least one biome or structure condition");
+            }
+            SearchRecipe::General(recipe)
+        } else if self.estimated_spawn {
             spawn_recipe.center_biome = center_biome;
             spawn_recipe.target_biome = target_biome;
             SearchRecipe::EstimatedSpawn(spawn_recipe)
@@ -354,8 +391,8 @@ impl SearchAreaArgs {
             SearchRecipe::Fixed {
                 recipe: HutSearchRecipe {
                     target,
-                    target_radius: self.spawn_radius,
-                    hut_radius: self.hut_radius,
+                    target_radius: spawn_radius,
+                    hut_radius,
                     center_biome,
                 },
                 nether_target: matches!(dimension, CoordinateDimension::Nether)
@@ -363,22 +400,63 @@ impl SearchAreaArgs {
                 target_biome,
             }
         };
-        Ok((
-            recipe,
-            SearchFilters {
-                nearby_biome,
-                village_count,
-                structure_count,
-                structure_cluster,
-                biome_diversity,
-            },
-        ))
+        Ok((recipe, filters))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn general_mode_requires_filters_and_rejects_explicit_hut_defaults() {
+        for (extra, valid) in [
+            (&[][..], false),
+            (&["--target-biome", "swamp"], true),
+            (&["--target-biome", "swamp", "--hut-radius", "128"], false),
+            (&["--target-biome", "swamp", "--spawn-radius", "512"], false),
+            (
+                &["--target-biome", "swamp", "--center-biome", "swamp"],
+                false,
+            ),
+            (
+                &[
+                    "--estimated-spawn",
+                    "--min-villages",
+                    "1",
+                    "--village-radius",
+                    "1024",
+                ],
+                true,
+            ),
+        ] {
+            let cli = Cli::try_parse_from(
+                ["mc", "search", "--mode", "general"]
+                    .into_iter()
+                    .chain(extra.iter().copied()),
+            )
+            .unwrap();
+            let Command::Search {
+                area,
+                count,
+                mode,
+                java_version,
+                ..
+            } = cli.command
+            else {
+                unreachable!()
+            };
+            assert_eq!(count, 10_000);
+            assert_eq!(
+                matches!(
+                    area.recipe(java_version, mode),
+                    Ok((SearchRecipe::General(_), _))
+                ),
+                valid,
+                "{extra:?}"
+            );
+        }
+    }
 
     #[test]
     fn nearby_biome_cli_validates_the_pair_profile_and_area() {
@@ -446,7 +524,7 @@ mod tests {
                 else {
                     panic!("expected Search")
                 };
-                area.recipe(java_version).is_ok()
+                area.recipe(java_version, Mode::Double).is_ok()
             });
             assert_eq!(accepted, valid, "{args:?}");
         }
@@ -472,7 +550,7 @@ mod tests {
             else {
                 panic!("expected Search");
             };
-            match (area.recipe(java_version), valid) {
+            match (area.recipe(java_version, Mode::Double), valid) {
                 (Ok((SearchRecipe::EstimatedSpawn(recipe), filters)), true)
                     if filters == SearchFilters::default() =>
                 {
@@ -513,7 +591,7 @@ mod tests {
                 panic!("expected Search");
             };
             assert_eq!(
-                area.recipe(java_version)
+                area.recipe(java_version, Mode::Double)
                     .ok()
                     .map(|(recipe, _)| match recipe {
                         SearchRecipe::Fixed {
@@ -527,7 +605,7 @@ mod tests {
                             );
                             recipe.target
                         }
-                        SearchRecipe::EstimatedSpawn(_) => panic!("expected fixed search target"),
+                        _ => panic!("expected fixed search target"),
                     }),
                 expected
             );
@@ -567,7 +645,7 @@ mod tests {
             };
             assert_eq!(count, expected_count);
             let (SearchRecipe::EstimatedSpawn(recipe), filters) =
-                area.recipe(java_version).unwrap()
+                area.recipe(java_version, Mode::Double).unwrap()
             else {
                 panic!("expected estimated-spawn search target");
             };
@@ -608,7 +686,7 @@ mod tests {
             else {
                 panic!("expected Search");
             };
-            assert!(area.recipe(java_version).is_err());
+            assert!(area.recipe(java_version, Mode::Double).is_err());
         }
     }
 
@@ -644,7 +722,7 @@ mod tests {
                 ..
             },
             filters,
-        ) = area.recipe(java_version).unwrap()
+        ) = area.recipe(java_version, Mode::Double).unwrap()
         else {
             panic!("expected fixed search target");
         };
@@ -679,7 +757,7 @@ mod tests {
                         target_biome: None,
                     },
                     filters,
-                ) = area.recipe(java_version).unwrap()
+                ) = area.recipe(java_version, Mode::Double).unwrap()
                 else {
                     panic!("expected fixed search target");
                 };
@@ -821,7 +899,7 @@ mod tests {
                 else {
                     panic!("expected Search")
                 };
-                area.recipe(java_version).is_ok()
+                area.recipe(java_version, Mode::Double).is_ok()
             });
             assert_eq!(accepted, valid, "{args:?}");
         }
@@ -890,7 +968,7 @@ mod tests {
                 else {
                     panic!("expected Search")
                 };
-                area.recipe(java_version).is_ok()
+                area.recipe(java_version, Mode::Double).is_ok()
             });
             assert_eq!(accepted, valid, "{args:?}");
         }
@@ -1039,7 +1117,7 @@ mod tests {
                 else {
                     panic!("expected Search")
                 };
-                area.recipe(java_version).is_ok()
+                area.recipe(java_version, Mode::Double).is_ok()
             });
             assert_eq!(accepted, valid, "{args:?}");
         }
@@ -1185,7 +1263,7 @@ mod tests {
                 else {
                     panic!("expected Search")
                 };
-                area.recipe(java_version).is_ok()
+                area.recipe(java_version, Mode::Double).is_ok()
             });
             assert_eq!(accepted, valid, "{args:?}");
         }

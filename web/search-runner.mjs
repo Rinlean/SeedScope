@@ -66,8 +66,10 @@ export function createHttpRunner(apiBase) {
         version: config.version,
         start_seed: config.startSeed,
         count: config.count,
-        spawn_radius: config.spawnRadius,
-        hut_radius: config.hutRadius,
+        ...(config.mode === "general" ? {} : {
+          spawn_radius: config.spawnRadius,
+          hut_radius: config.hutRadius,
+        }),
         threads: config.threads,
       });
       if (config.targetKind === "spawn") {
@@ -226,7 +228,7 @@ function wasmParams(config) {
 }
 
 function chunkLimits(config) {
-  if (config.nearbyBiome || config.minBiomes) {
+  if (config.mode === "general" || config.nearbyBiome || config.minBiomes) {
     return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
   }
   if (config.targetKind === "spawn") return { chunk: SPAWN_CHUNK, subChunk: SPAWN_SUBCHUNK };

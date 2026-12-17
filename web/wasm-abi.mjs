@@ -2,7 +2,7 @@
 // Keeps signed 64-bit seeds strictly in BigInt / decimal strings so IEEE-754 Numbers
 // never truncate seeds above 2^53 - 1 or below -(2^53 - 1).
 
-export const ABI_VERSION = 7;
+export const ABI_VERSION = 8;
 export const REQUEST_HEADER_BYTES = 112;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 28;
@@ -28,7 +28,7 @@ const RESP_FLAG_EXPLICIT_TARGET = 1 << 0;
 const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
 
-const MODE_CODES = Object.freeze({ double: 0, quad: 1 });
+const MODE_CODES = Object.freeze({ double: 0, quad: 1, general: 2 });
 const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1 });
 export const STRUCTURE_CODES = Object.freeze({
   village: 0,
@@ -122,8 +122,14 @@ export function encodeRequest(params) {
   const count = parseSignedI64(params.count, "count");
   const targetX = Number(params.targetX ?? 0);
   const targetZ = Number(params.targetZ ?? 0);
-  const targetRadius = Number(params.targetRadius ?? params.spawnRadius ?? 512);
-  const hutRadius = Number(params.hutRadius ?? 128);
+  const general = params.mode === "general";
+  if (general && (params.targetRadius != null || params.spawnRadius != null ||
+                  params.hutRadius != null || params.centerBiome != null)) {
+    throw new RangeError("General searches cannot include hut radii or a center biome.");
+  }
+  // ABI 8 reserves the two unused radius slots as zero for general requests.
+  const targetRadius = general ? 0 : Number(params.targetRadius ?? params.spawnRadius ?? 512);
+  const hutRadius = general ? 0 : Number(params.hutRadius ?? 128);
 
   const targetBiome = textEncoder.encode(params.targetBiome ?? "");
   const centerBiome = textEncoder.encode(params.centerBiome ?? "");
@@ -398,10 +404,10 @@ export function decodeResponse(bytes) {
     };
   }
 
-  if (errorLen !== 0 || (hutCount !== 2 && hutCount !== 4)) {
+  if (errorLen !== 0 || ![0, 2, 4].includes(hutCount)) {
     throw new Error("Invalid WASM ABI Ok response header");
   }
-  const recordBytes = 8 + 16 + 16 + hutCount * 16;
+  const recordBytes = hutCount === 0 ? 24 : 40 + hutCount * 16;
   if (bytes.byteLength !== RESPONSE_HEADER_BYTES + matchCount * recordBytes) {
     throw new Error("WASM ABI Ok response payload length mismatch");
   }
@@ -412,6 +418,11 @@ export function decodeResponse(bytes) {
     const seedBigInt = view.getBigInt64(offset, true);
     const targetX = view.getFloat64(offset + 8, true);
     const targetZ = view.getFloat64(offset + 16, true);
+    if (hutCount === 0) {
+      results[i] = { seed: seedBigInt.toString(), seedBigInt, targetX, targetZ };
+      offset += recordBytes;
+      continue;
+    }
     const afkX = view.getFloat64(offset + 24, true);
     const afkZ = view.getFloat64(offset + 32, true);
     const huts = new Array(hutCount);

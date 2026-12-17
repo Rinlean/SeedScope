@@ -119,6 +119,14 @@ const harnessHtml = `<!doctype html>
         },
       });
 
+      out.general = await runWorkerScan(worker1, {
+        jobId: "general",
+        params: {
+          mode: "general", version: "1.21.4", targetKind: "nether",
+          targetX: 500, targetZ: 490, targetBiome: "swamp", startSeed: "257", count: "1",
+        },
+      });
+
       // Exact negative 64-bit seed
       out.negativeSeed = await runWorkerScan(worker1, {
         jobId: "neg-64",
@@ -687,6 +695,8 @@ try {
   assert.ok(suite.readyByUrl.memoryBytes > 0, "worker must report positive WASM linear memory");
 
   // Verify incremental progress and confirmed matches on 0..10000
+  assert.equal(suite.general.terminal.type, "done");
+  assert.deepEqual(suite.general.matches, [{ seed: "257", targetX: 4000, targetZ: 3920 }]);
   const origin = suite.chunkedOrigin;
   assert.equal(origin.terminal.type, "done");
   assert.equal(origin.terminal.scanned, "10000");

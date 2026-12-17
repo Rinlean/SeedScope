@@ -26,10 +26,10 @@ cargo run --release --locked -- serve
 ```
 
 1. Open [the local UI](http://127.0.0.1:7878/app/).
-2. Choose Java **1.21.1** or **1.21.4**, then **Witch Hut ×2** or **Witch Hut ×4**. Enter the first seed, number of seeds, two radii, and thread count.
+2. Choose Java **1.21.1** or **1.21.4**, then **General (no huts required)** or a witch-hut mode. Enter the seed range and thread count. Set both radii for hut modes only.
 3. Start the search. Progress and confirmed results update after each batch. You can export the matches found so far at any time.
 4. Select **Stop** to pause after the current batch. Larger search radii can make that batch take longer. **Continue** resumes the same search and keeps its matches, even if you edited the form. Select **Search** to start a new run with the current settings. Keep the page and Rust server open while paused.
-5. Select **Inspect** on a matching row to open the interactive Overworld biome map with highlighted target/AFK radii, hut connectors, confirmed `village`/`igloo`/`pillager_outpost` structure pins, and exact coordinates. Drag or use arrow keys to pan, scroll or click **＋**/**−** to zoom, use **Highlight biome** to emphasize recipe or visible biomes, toggle **Pins** or individual structure chips to inspect nearby confirmed starts, and click any coordinate row or structure pin to inspect its coordinates and biome. Use **Copy seed** to copy the exact seed.
+5. Select **Inspect** on a matching row to open the interactive Overworld biome map with the resolved target, applicable hut and AFK overlays, confirmed `village`/`igloo`/`pillager_outpost` structure pins, and exact coordinates. Drag or use arrow keys to pan, scroll or click **＋**/**−** to zoom, use **Highlight biome** to emphasize recipe or visible biomes, toggle **Pins** or individual structure chips to inspect nearby confirmed starts, and click any coordinate row or structure pin to inspect its coordinates and biome. Use **Copy seed** to copy the exact seed.
 
 Choose **Estimated spawn** to evaluate a different target for each seed. The
 estimate is the center of the chunk selected by the climate search. Actual
@@ -42,7 +42,7 @@ Nether. For example, Nether `(500, 490)` sets the Overworld target to
 are in Overworld blocks. Inspection shows both the input and evaluated target.
 
 Use **Target biome** to require a biome at the evaluated target. It samples
-block Y=64. The **AFK center biome** field independently checks the center of
+block Y=64. In hut modes the **AFK center biome** field independently checks the center of
 the cluster. Fill both to require both conditions.
 
 Fill **Nearby biome** and **Nearby radius (Overworld blocks)** to require at
@@ -52,6 +52,21 @@ including the boundary of the circle. When a nearby filter is entered, the
 browser starts at 10,000 seeds if the count has never been edited. Stop waits
 for the current batch of up to 100 seeds. Continue and result inspection keep
 the original biome and radius.
+
+### General searches
+
+Choose **General (no huts required)** and at least one condition. Combine target biome, nearby biome, minimum distinct biomes, village count, structure count and structure cluster as needed. All enabled checks must pass. Results and CSV identify each seed and its evaluated Overworld target.
+
+Try a village within 1,024 blocks of estimated spawn, or check the biome at a projected Nether coordinate.
+
+```sh
+cargo run --release --locked -- search 8 --mode general --estimated-spawn --min-villages 1 --village-radius 1024
+cargo run --release --locked -- search 1 --mode general --start-seed=257 --target-dimension nether --target-x 500 --target-z 490 --target-biome swamp
+```
+
+On Java 1.21.4 the first example includes seed 0 at estimated spawn (-24, 8). The second finds seed 257 at (4000, 3920). Omit `--spawn-radius`, `--hut-radius` and `--center-biome` in General mode. Start with a small range or set **Max matches** in the browser, since common conditions can return almost every seed.
+
+### Witch-hut smoke test
 
 For a quick check, use double huts, start seed **0**, a count of **10,000**, and radii **512** and **128**. Look for seed **2120**, with AFK X/Z **(-96, -360)** and hut chunk centers **(-200, -392)** and **(8, -328)**.
 
@@ -68,11 +83,11 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 
 | Argument | Meaning |
 | --- | --- |
-| `search` | Runs geometry and Cubiomes biome checks and prints the first ten confirmed matches. |
+| `search` | Evaluates the selected conditions and prints the first ten confirmed matches. |
 | `bench` | Times geometry checks only. Use `search` for complete search timing. |
-| Count | Number of consecutive seeds including the start seed. Defaults to 10,000,000. |
+| Count | Number of consecutive seeds including the start seed. Defaults to 10,000 for general or estimated-spawn searches and 10,000,000 otherwise. |
 | `--start-seed` | First signed integer seed, defaulting to 0. Use `--start-seed=-50000` for a negative example. |
-| `--mode` | `double` or `quad`, defaulting to `double` in the CLI. |
+| `--mode` | `double`, `quad` or `general` (search only), defaulting to `double` in the CLI. |
 | `--threads` | Rayon worker count for geometry and estimated-spawn confirmation. Defaults to the detected logical CPU count. |
 | `--java-version` | Selects the Java 1.21.1 or 1.21.4 Overworld profile for `search`. Defaults to 1.21.4. |
 | `--estimated-spawn` | Search around a climate-based estimate for each seed. Omit `--target-x` and `--target-z`. Defaults to 10,000 seeds when count is omitted. |

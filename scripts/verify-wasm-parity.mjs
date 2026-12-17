@@ -72,8 +72,10 @@ function buildApiQuery(req) {
     version: req.version,
     start_seed: String(req.startSeed),
     count: String(req.count),
-    spawn_radius: String(req.targetRadius),
-    hut_radius: String(req.hutRadius),
+    ...(req.mode === "general" ? {} : {
+      spawn_radius: String(req.targetRadius),
+      hut_radius: String(req.hutRadius),
+    }),
     threads: "2",
   });
   if (req.targetKind === "estimated_spawn") {
@@ -188,7 +190,7 @@ function assertMatchesApi(label, wasmRes, apiJson, req) {
     assert.equal(w.afkX, a.afkX, `${label}[${i}]: afkX mismatch`);
     assert.equal(w.afkZ, a.afkZ, `${label}[${i}]: afkZ mismatch`);
     assert.deepEqual(w.huts, a.huts, `${label}[${i}]: huts mismatch`);
-    if (req.targetKind === "nether" || req.targetKind === "estimated_spawn") {
+    if (req.mode === "general" || req.targetKind === "nether" || req.targetKind === "estimated_spawn") {
       assert.equal(wasmRes.hasExplicitTarget, true, `${label}: hasExplicitTarget`);
       assert.equal(w.targetX, a.targetX, `${label}[${i}]: targetX mismatch`);
       assert.equal(w.targetZ, a.targetZ, `${label}[${i}]: targetZ mismatch`);
@@ -846,6 +848,31 @@ async function main() {
         },
       },
     ];
+
+    for (const version of ["1.21.1", "1.21.4"]) {
+      const general = { mode: "general", version, startSeed: "257", count: "1" };
+      cases.push({
+        label: "general projected target " + version,
+        req: { ...general, targetKind: "nether", targetX: 500, targetZ: 490, targetBiome: "swamp" },
+        check(res) {
+          assert.deepEqual(res.results, [{ seed: "257", seedBigInt: 257n, targetX: 4000, targetZ: 3920 }]);
+        },
+      }, {
+        label: "general village near estimated spawn " + version,
+        req: { ...general, targetKind: "estimated_spawn", minVillages: 1, villageRadius: 2048 },
+        check(res) { assert.equal(res.results.length, 1); },
+      }, {
+        label: "general exact signed origin " + version,
+        req: { ...general, targetKind: "origin", startSeed: "-9007199254754573", minVillages: 1, villageRadius: 2048 },
+        check(res) {
+          assert.deepEqual(res.results, [{
+            seed: "-9007199254754573", seedBigInt: -9007199254754573n, targetX: 0, targetZ: 0,
+          }]);
+        },
+      });
+      assert.equal(engine.validate(general).ok, false);
+      assert.throws(() => encodeRequest({ ...general, targetRadius: 0 }), /hut radii/);
+    }
 
     for (const testCase of cases) {
       const apiResp = await fetch(`${server.url}/api/search?${buildApiQuery(testCase.req)}`);

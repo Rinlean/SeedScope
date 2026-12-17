@@ -8,11 +8,19 @@
 | --- | --- |
 | Native CLI | `src/cli.rs` parses arguments and `src/main.rs` runs a geometry benchmark, a full search, or the API. |
 | Local web UI | `src/server.rs` serves the bundled HTML, CSS, and JavaScript at `/app/` on the same loopback address as the API. `web/app.js` requests bounded batches and renders confirmed results. |
-| WASM prototype | `spikes/wasm-double-hut/search.rs` compiles the existing double-hut evaluator and Cubiomes shim for the browser. Independent Web Workers each search a contiguous subrange with their own generator and WASM instance. |
+| Static browser | `web/search-runner.mjs` sends bounded batches to the Rust evaluator through `src/wasm_abi.rs`. Independent Web Workers each search a contiguous subrange with their own generator and WASM instance. |
 
 The Rust library in `src/lib.rs` connects the native search passes. The CLI and API share the evaluators. The API creates a dedicated Rayon pool per batch or one-shot search, while the CLI uses its configured global pool. Estimated spawn uses the same pool for geometry and confirmation, with an independent Cubiomes generator for each confirmation chunk. Fixed targets use one generator for sequential confirmation.
 
 ## Search pipeline
+
+### General mode
+
+`src/general.rs` scans each signed seed once per batch. It applies the seed to a worker-local oracle, resolves fixed coordinates or estimates spawn, checks the target biome and tests shared area conditions. Hut placement cannot safely eliminate a seed here. Rayon collects ordered matches on native builds. Browser workers scan contiguous subranges and the runner merges them in order.
+
+At least one target biome, nearby biome, diversity, village count, structure count or cluster condition is required. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI 8 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
+
+### Witch-hut modes
 
 1. **Place candidate huts.** `src/structures/` defines the swamp-hut spacing, chunk range, and placement salt. `src/placement/` mixes the seed, region coordinates, and salt. `src/rng/` supplies the Java-compatible 48-bit linear congruential generator. The modern swamp-hut salt is `14357620`, as defined by the vendored Cubiomes configuration.
 2. **Filter by geometry.** `src/conditions/` checks all unordered pairs of distinct regions for double huts and contiguous 2×2 region squares for quad huts. The midpoint or centroid must be within the target radius, and each hut chunk center must be within the hut radius of that point. Both squared-distance checks include equality. For double huts, the second hut can only lie within twice the hut radius of the first, so the evaluator narrows the second region range accordingly. `src/search/` evaluates the seed range in parallel.
@@ -90,7 +98,7 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-The browser WASM binary interface is ABI v7, with a 112-byte search request header
+The browser WASM binary interface is ABI v8, with a 112-byte search request header
 carrying the structure kind, count/radius, and structure-cluster values, a 28-byte biome-grid request
 (`wasm_biomes`), and a 32-byte structure-pin request (`wasm_structures`) for
 interactive result maps. `web/search-runner.mjs` passes these fields to the WASM
@@ -131,7 +139,7 @@ seeds.
 ### Bounded native jobs
 
 `jobs::SearchJob` holds one recipe, mode, seed interval, and batch size.
-Each `run_next_batch` call completes both search passes for that batch,
+Each `run_next_batch` call evaluates the selected mode for that batch,
 then returns matches, the total scanned, and the next unchecked seed.
 The browser requests one batch at a time from the loopback server. Stop lets
 the in-flight batch finish and applies its results before pausing. Continue
@@ -141,7 +149,7 @@ interval. Confirmed results stay available for CSV export while paused.
 ### Result inspection
 
 Each confirmed row opens an interactive Overworld inspection map plotting the
-evaluated target, hut chunk centers, and candidate AFK point over a
+evaluated target and, for hut searches, hut centers and the AFK point over a
 Cubiomes-generated biome layer sampled at Y=64 (supporting Java 1.21.1 and
 1.21.4). The map uses the same block scale on both axes with north toward
 decreasing Z, supports pointer drag-to-pan, scroll-wheel and button zoom
@@ -221,7 +229,7 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | --- | --- |
 | `start_seed` | Signed 64-bit start seed. Defaults to 0 when omitted. Malformed values and ranges whose last seed exceeds `i64::MAX` return HTTP 400. Negative values and zero are valid. |
 | `count` | Positive signed 64-bit count. Required. The last included seed is `start_seed + count - 1` and must fit in a signed 64-bit integer. |
-| `mode` | `double` selects pairs. Other values and omission select `quad`. |
+| `mode` | Choose `general`, `double` or `quad`. Omission selects `quad`. Unknown or duplicate modes return HTTP 400. |
 | `version` | Java Overworld version, either `1.21.1` or `1.21.4`. Defaults to `1.21.4`. An unsupported value returns HTTP 400. |
 | `target` | Optional `estimated_spawn` searches around an estimate for each seed. Omit `target_x` and `target_z` in this mode. The widened origin search area must fit within signed 32-bit block coordinates. |
 | `target_x`, `target_z` | Optional block coordinates for a custom target. Supply both with finite values and a search area within the signed block coordinate range. Omit both for origin. |
@@ -237,7 +245,7 @@ http://127.0.0.1:7878/api/search?start_seed=0&count=10000&mode=double&spawn_radi
 | `hut_radius` | Finite positive distance from the candidate AFK point to the hut centers, default 128 blocks. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 | `threads` | Positive thread count for the request's Rayon pool, default 1. Malformed or non-positive values return HTTP 400 instead of falling back to the default. |
 
-The response includes `startSeed`, `requested`, `scanned`, `elapsedSeconds`, and a `results` array. Each result contains `seed`, `afkX`, `afkZ`, and `huts` as two or four X/Z pairs. Both `startSeed` and `results[].seed` are canonical signed decimal strings. Clients should keep them as text to preserve all 64 bits. Counts and coordinates remain numbers.
+The response includes `startSeed`, `requested`, `scanned`, `elapsedSeconds`, and a `results` array. General results contain only `seed`, `targetX` and `targetZ`. Each hut result contains `seed`, `afkX`, `afkZ`, and `huts` as two or four X/Z pairs. Both `startSeed` and `results[].seed` are canonical signed decimal strings. Clients should keep them as text to preserve all 64 bits. Counts and coordinates remain numbers.
 Estimated-spawn and Nether-projected results also include numeric `targetX`
 and `targetZ` fields in evaluated Overworld blocks.
 
@@ -253,7 +261,7 @@ cumulative `scanned` count for the next offset. Each batch evaluates up to
 biome condition. The response reports `startSeed` for that batch, `requested` for the full
 interval, `elapsedSeconds` for that batch, and `nextSeed` as a decimal string
 or `null` at completion. Its `results` contain the matches from that batch.
-Nearby-biome and biome-diversity searches evaluate up to 100 seeds per batch.
+General, nearby-biome and biome-diversity jobs evaluate up to 100 seeds per batch. Prefer jobs for dense searches because the one-shot endpoint buffers its entire JSON response.
 If a response is lost, retry the same offset. The server replays its last
 completed batch, including the final one. Unknown jobs, other offsets, and
 requests to advance a completed job return HTTP 409.

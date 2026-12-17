@@ -12,4 +12,4 @@ The release executable bundles the UI files at `/app/`. The user guide also desc
 - [Host the static build](../docs/static-hosting.md)
 - [Build the standalone WASM prototype](../spikes/wasm-double-hut/README.md)
 
-The form wiring is in `app.js`. Keep new controls in sync with the fields the engine actually evaluates. The [roadmap](../docs/roadmap.md#1-make-the-existing-search-controls-accurate) tracks the current placeholder controls.
+The form wiring is in `app.js`. Keep new controls in sync with the fields the engine actually evaluates. The [roadmap](../docs/roadmap.md#next-work-in-order) tracks planned search controls and acceptance checks.

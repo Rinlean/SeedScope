@@ -9,7 +9,7 @@ use crate::{
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
     structures::OverworldStructure,
-    HutSearchRecipe, SearchFilters,
+    GeneralRecipe, HutSearchRecipe, SearchFilters,
 };
 use std::{
     io::{Read, Write},
@@ -21,6 +21,8 @@ use std::{
 const BATCH_SIZE: i64 = 50_000;
 const SPAWN_BATCH_SIZE: i64 = 5_000;
 const NEARBY_BIOME_BATCH_SIZE: i64 = 100;
+// No geometry prefilter. Even spawn estimates may run for every seed.
+const GENERAL_BATCH_SIZE: i64 = 100;
 
 pub fn run(port: u16) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
@@ -185,6 +187,7 @@ impl LoopbackJobs {
             };
         }
         let batch_size = match params.recipe {
+            JobRecipe::General(_) => self.batch_size.min(GENERAL_BATCH_SIZE),
             JobRecipe::Fixed { .. } => self.batch_size,
             JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
         };
@@ -278,7 +281,12 @@ fn structures_response(stream: &mut TcpStream, query: &str) -> std::io::Result<(
 }
 
 fn execute_structures_query(query: &str) -> (u16, String) {
-    let invalid = || (400, r#"{"error":"Invalid structure map parameters"}"#.into());
+    let invalid = || {
+        (
+            400,
+            r#"{"error":"Invalid structure map parameters"}"#.into(),
+        )
+    };
     let Some((seed, version, request)) = parse_structures_query(query) else {
         return invalid();
     };
@@ -416,17 +424,29 @@ fn execute_search_query(query: &str) -> (u16, String) {
     let Some(params) = parse_search(query) else {
         return invalid();
     };
-    let Ok(mut search) = params.job(params.count) else {
+    // General recipes can match every seed. Bound intermediate result vectors.
+    let batch_size = if params.mode == JobMode::General {
+        params.count.min(BATCH_SIZE)
+    } else {
+        params.count
+    };
+    let Ok(mut search) = params.job(batch_size) else {
         return invalid();
     };
 
     let total_start = Instant::now();
-    let batch = search.run_next_batch(Some(params.threads)).unwrap();
+    let mut results = String::new();
+    while let Some(batch) = search.run_next_batch(Some(params.threads)) {
+        let rows = format_results(batch.matches, params.projected_target);
+        if !rows.is_empty() && !results.is_empty() {
+            results.push(',');
+        }
+        results.push_str(&rows);
+    }
     let elapsed = total_start.elapsed().as_secs_f64();
-    let results = format_results(batch.matches, params.projected_target);
-    let start_seed = batch.start_seed;
-    let count = batch.progress.total;
-    let scanned = batch.progress.scanned;
+    let start_seed = params.start_seed;
+    let count = params.count;
+    let scanned = search.progress().scanned;
     let body = format!(
         r#"{{"startSeed":"{start_seed}","requested":{count},"scanned":{scanned},"elapsedSeconds":{elapsed},"results":[{results}]}}"#
     );
@@ -471,7 +491,13 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
     last_seed(start_seed, count)?;
     let threads = parse_optional_param(query, "threads", 1_usize)?;
     let version = parse_optional_param(query, "version", JavaVersion::default())?;
-    let (recipe, projected_target) = parse_recipe(query, version)?;
+    let mode = match single_query_value(query, "mode")? {
+        Some("general") => JobMode::General,
+        Some("double") => JobMode::Double,
+        Some("quad") | None => JobMode::Quad,
+        _ => return None,
+    };
+    let (recipe, projected_target) = parse_recipe(query, version, mode)?;
     let nearby_biome = match (
         single_query_value(query, "nearby_biome")?,
         single_query_value(query, "nearby_biome_radius")?,
@@ -480,11 +506,6 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         (Some(name), Some(radius)) => {
             let biome = CenterBiome::parse_for_java_version(name, version).ok()?;
             let filter = NearbyBiomeFilter::new(biome, radius.parse().ok()?)?;
-            if let JobRecipe::Fixed { recipe, .. } = recipe {
-                if !filter.supports_target(recipe.target) {
-                    return None;
-                }
-            }
             Some(filter)
         }
         _ => return None,
@@ -496,11 +517,6 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         (None, None) => None,
         (Some(min_count), Some(radius)) => {
             let filter = VillageCountFilter::new(min_count.parse().ok()?, radius.parse().ok()?)?;
-            if let JobRecipe::Fixed { recipe, .. } = recipe {
-                if !filter.supports_target(recipe.target) {
-                    return None;
-                }
-            }
             Some(filter)
         }
         _ => return None,
@@ -518,11 +534,6 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
                 min_count.parse().ok()?,
                 radius.parse().ok()?,
             )?;
-            if let JobRecipe::Fixed { recipe, .. } = recipe {
-                if !filter.supports_target(recipe.target) {
-                    return None;
-                }
-            }
             Some(filter)
         }
         _ => return None,
@@ -542,11 +553,6 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
                 cluster_radius.parse().ok()?,
                 search_radius.parse().ok()?,
             )?;
-            if let JobRecipe::Fixed { recipe, .. } = recipe {
-                if !filter.supports_target(recipe.target) {
-                    return None;
-                }
-            }
             Some(filter)
         }
         _ => return None,
@@ -558,31 +564,27 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
         (None, None) => None,
         (Some(min_biomes), Some(radius)) => {
             let filter = BiomeDiversityFilter::new(min_biomes.parse().ok()?, radius.parse().ok()?)?;
-            if let JobRecipe::Fixed { recipe, .. } = recipe {
-                if !filter.supports_target(recipe.target) {
-                    return None;
-                }
-            }
             Some(filter)
         }
         _ => return None,
     };
-    let mode = if query_value(query, "mode") == Some("double") {
-        JobMode::Double
-    } else {
-        JobMode::Quad
+    let filters = SearchFilters {
+        nearby_biome,
+        village_count,
+        structure_count,
+        structure_cluster,
+        biome_diversity,
     };
+    match recipe {
+        JobRecipe::Fixed { recipe, .. } if !filters.supports_target(recipe.target) => return None,
+        JobRecipe::General(recipe) if !recipe.is_supported(filters) => return None,
+        _ => {}
+    }
     (threads > 0).then_some(SearchParameters {
         start_seed,
         count,
         recipe,
-        filters: SearchFilters {
-            nearby_biome,
-            village_count,
-            structure_count,
-            structure_cluster,
-            biome_diversity,
-        },
+        filters,
         projected_target,
         threads,
         mode,
@@ -590,7 +592,18 @@ fn parse_search(query: &str) -> Option<SearchParameters> {
     })
 }
 
-fn parse_recipe(query: &str, version: JavaVersion) -> Option<(JobRecipe, Option<(f64, f64)>)> {
+fn parse_recipe(
+    query: &str,
+    version: JavaVersion,
+    mode: JobMode,
+) -> Option<(JobRecipe, Option<(f64, f64)>)> {
+    if mode == JobMode::General
+        && ["spawn_radius", "hut_radius", "center_biome"]
+            .iter()
+            .any(|key| query_value(query, key).is_some())
+    {
+        return None;
+    }
     let defaults = HutSearchRecipe::default();
     let target_radius = parse_optional_param(query, "spawn_radius", defaults.target_radius)?;
     let hut_radius = parse_optional_param(query, "hut_radius", defaults.hut_radius)?;
@@ -615,6 +628,13 @@ fn parse_recipe(query: &str, version: JavaVersion) -> Option<(JobRecipe, Option<
         target_z,
         dimension,
     ) {
+        (Some("estimated_spawn"), None, None, None) if mode == JobMode::General => Some((
+            JobRecipe::General(GeneralRecipe {
+                target: None,
+                target_biome,
+            }),
+            None,
+        )),
         (Some("estimated_spawn"), None, None, None) => Some((
             JobRecipe::EstimatedSpawn(EstimatedSpawnRecipe {
                 target_radius,
@@ -633,6 +653,15 @@ fn parse_recipe(query: &str, version: JavaVersion) -> Option<(JobRecipe, Option<
             let target = dimension.unwrap_or_default().project_to_overworld(input);
             let projected_target =
                 (dimension == Some(CoordinateDimension::Nether)).then_some(target);
+            if mode == JobMode::General {
+                return Some((
+                    JobRecipe::General(GeneralRecipe {
+                        target: Some(target),
+                        target_biome,
+                    }),
+                    projected_target,
+                ));
+            }
             supports_search_area(target, target_radius, hut_radius).then_some((
                 JobRecipe::Fixed {
                     recipe: HutSearchRecipe {
@@ -691,6 +720,15 @@ fn single_query_value<'a>(query: &'a str, key: &'a str) -> Option<Option<&'a str
 
 fn format_results(matches: JobMatches, projected_target: Option<(f64, f64)>) -> String {
     let rows: Vec<_> = match matches {
+        JobMatches::General(hits) => hits
+            .into_iter()
+            .map(|m| {
+                format!(
+                    r#"{{"seed":"{}","targetX":{},"targetZ":{}}}"#,
+                    m.seed, m.target.0, m.target.1
+                )
+            })
+            .collect(),
         JobMatches::Double(hits) => hits
             .into_iter()
             .map(|m| format_match(m.seed, m.afk_x, m.afk_z, &m.hut_coords(), projected_target))
@@ -783,6 +821,62 @@ mod tests {
     };
 
     const JOB: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn general_rejects_empty_incomplete_and_hut_only_requests() {
+        for extra in [
+            "",
+            "&nearby_biome=forest",
+            "&target_biome=forest&spawn_radius=512",
+            "&target_biome=forest&hut_radius=128",
+            "&target_biome=forest&center_biome=forest",
+            "&target_biome=forest&mode=double",
+            "&target_biome=forest&target_x=nan&target_z=0",
+            "&min_villages=1&village_radius=512&target_x=2147483647&target_z=0",
+        ] {
+            let query = format!("mode=general&count=1{extra}");
+            assert_eq!(execute_search_query(&query).0, 400, "{query}");
+            let mut jobs = LoopbackJobs::new(100);
+            assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn general_rows_keep_exact_seeds_and_resolved_targets_without_hut_data() {
+        for (query, expected) in [
+            ("start_seed=9223372036854775807&min_villages=1&village_radius=1024",
+             r#"{"seed":"9223372036854775807","targetX":0,"targetZ":0}"#),
+            ("start_seed=257&target_x=500&target_z=490&target_dimension=nether&target_biome=swamp",
+             r#"{"seed":"257","targetX":4000,"targetZ":3920}"#),
+            ("start_seed=0&target=estimated_spawn&min_villages=1&village_radius=1024",
+             r#"{"seed":"0","targetX":-24,"targetZ":8}"#),
+        ] {
+            let (status, body) = execute_search_query(&format!("count=1&mode=general&{query}"));
+            assert_eq!(status, 200);
+            assert!(body.contains(expected), "{body}");
+        }
+    }
+
+    #[test]
+    fn general_jobs_retry_and_continue_dense_batches_in_order() {
+        let query =
+            "mode=general&count=5&target=estimated_spawn&min_villages=1&village_radius=1024";
+        let mut jobs = LoopbackJobs::new(2);
+        assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+        let mut rows = Vec::new();
+        for offset in [0, 2, 4] {
+            let request = format!("job={JOB}&offset={offset}");
+            let response = jobs.batch(&request);
+            assert_eq!(response.0, 200);
+            assert_eq!(jobs.batch(&request), response);
+            let (_, results) = response.1.split_once(r#""results":["#).unwrap();
+            rows.push(results.strip_suffix("]}").unwrap().to_owned());
+        }
+        let (status, body) = execute_search_query(query);
+        assert_eq!(status, 200);
+        assert_eq!(body.matches(r#""seed":"#).count(), 5);
+        assert!(body.ends_with(&format!(r#""results":[{}]}}"#, rows.join(","))));
+    }
 
     #[test]
     fn nearby_biome_api_rejects_incomplete_or_invalid_pairs() {
@@ -1563,9 +1657,13 @@ mod tests {
     fn biomes_api_returns_exact_grid_bytes_and_validates_inputs() {
         use crate::biome::{BiomeMapRequest, BiomeOracle, JavaVersion};
 
-        for (version_str, version) in [("1.21.1", JavaVersion::V1_21_1), ("1.21.4", JavaVersion::V1_21_4)] {
+        for (version_str, version) in [
+            ("1.21.1", JavaVersion::V1_21_1),
+            ("1.21.4", JavaVersion::V1_21_4),
+        ] {
             let seed = -9_007_199_254_754_573_i64;
-            let query = format!("seed={seed}&version={version_str}&scale=4&x=-16&z=-12&width=24&height=20");
+            let query =
+                format!("seed={seed}&version={version_str}&scale=4&x=-16&z=-12&width=24&height=20");
             let (status, content_type, body) = execute_biomes_query(&query);
             assert_eq!(status, 200);
             assert_eq!(content_type, "application/octet-stream");
@@ -1576,8 +1674,12 @@ mod tests {
         }
 
         // Version difference on seed 257 (-4320, -11200) -> dark_forest (1.21.1) vs pale_garden (1.21.4)
-        let (s1, _, b1) = execute_biomes_query("seed=%2B257&version=1.21.1&scale=1&x=-4320&z=-11200&width=1&height=1");
-        let (s4, _, b4) = execute_biomes_query("seed=%2B257&version=1.21.4&scale=1&x=-4320&z=-11200&width=1&height=1");
+        let (s1, _, b1) = execute_biomes_query(
+            "seed=%2B257&version=1.21.1&scale=1&x=-4320&z=-11200&width=1&height=1",
+        );
+        let (s4, _, b4) = execute_biomes_query(
+            "seed=%2B257&version=1.21.4&scale=1&x=-4320&z=-11200&width=1&height=1",
+        );
         assert_eq!((s1, s4), (200, 200));
         assert_ne!(b1, b4);
 
@@ -1619,12 +1721,14 @@ mod tests {
         );
 
         // Omitting `structures` defaults to all verified structures.
-        let (status_all, body_all) = execute_structures_query(
-            "seed=2120&min_x=-1500&max_x=1500&min_z=-1500&max_z=1500",
-        );
+        let (status_all, body_all) =
+            execute_structures_query("seed=2120&min_x=-1500&max_x=1500&min_z=-1500&max_z=1500");
         assert_eq!(status_all, 200, "{body_all}");
         assert!(body_all.contains(r#""kind":"village""#), "{body_all}");
-        assert!(body_all.contains(r#""kind":"pillager_outpost""#), "{body_all}");
+        assert!(
+            body_all.contains(r#""kind":"pillager_outpost""#),
+            "{body_all}"
+        );
 
         for invalid in [
             "min_x=0&max_x=100&min_z=0&max_z=100",

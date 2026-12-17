@@ -347,8 +347,8 @@ function collectRecipeBiomeNames(recipe) {
 export function projectCoordinates({ target, afk, huts }) {
   const points = [
     { label: "Target", kind: "target", coordinates: target },
-    { label: "Candidate AFK", kind: "afk", coordinates: afk },
-    ...huts.map((coordinates, index) => ({ label: "Hut " + (index + 1), kind: "hut", coordinates })),
+    ...(afk ? [{ label: "Candidate AFK", kind: "afk", coordinates: afk }] : []),
+    ...(huts ?? []).map((coordinates, index) => ({ label: "Hut " + (index + 1), kind: "hut", coordinates })),
   ];
   const xs = points.map(({ coordinates }) => coordinates[0]);
   const zs = points.map(({ coordinates }) => coordinates[1]);
@@ -409,7 +409,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   const maxZ = Math.max(...zs);
   const initialCenterX = minX + halfDistance(minX, maxX);
   const initialCenterZ = minZ + halfDistance(minZ, maxZ);
-  const rawHalfSpan = Math.max(halfDistance(minX, maxX), halfDistance(minZ, maxZ), 4);
+  const rawHalfSpan = recipe?.mode === "general"
+    ? Math.max(64, recipe.nearbyRadius ?? 0, recipe.biomeDiversityRadius ?? 0, recipe.villageRadius ?? 0,
+        recipe.structureRadius ?? 0, recipe.clusterSearchRadius ?? 0)
+    : Math.max(halfDistance(minX, maxX), halfDistance(minZ, maxZ), 4);
   const initialHalfSpan = clamp(rawHalfSpan / 0.84, MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
 
   const view = {
@@ -743,8 +746,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const afkPt = points[1];
       const tx = toPercentX(targetPt.x);
       const tz = toPercentZ(targetPt.z);
-      const ax = toPercentX(afkPt.x);
-      const az = toPercentZ(afkPt.z);
+      const ax = afkPt && toPercentX(afkPt.x);
+      const az = afkPt && toPercentZ(afkPt.z);
 
       const addCircle = (cx, cy, radiusBlocks, cls) => {
         if (!Number.isFinite(radiusBlocks) || radiusBlocks <= 0) return;
@@ -783,7 +786,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
             );
           }
         }
-        addCircle(ax, az, recipe.hutRadius, "plot-ring plot-ring--afk");
+        if (afkPt) addCircle(ax, az, recipe.hutRadius, "plot-ring plot-ring--afk");
       }
 
       // Connect Candidate AFK to each confirmed Witch Hut so the cluster pops on top of biomes.

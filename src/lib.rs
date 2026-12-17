@@ -2,6 +2,8 @@
 
 pub mod biome;
 pub mod conditions;
+mod general;
+pub use general::{find_general, GeneralMatch, GeneralRecipe};
 pub mod jobs;
 pub mod placement;
 pub mod rng;
@@ -19,7 +21,7 @@ use biome::{
 use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMatch};
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
 
-/// Optional post-cluster filters evaluated around the resolved Overworld target.
+/// Optional filters evaluated around the resolved Overworld target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SearchFilters {
     pub nearby_biome: Option<NearbyBiomeFilter>,
@@ -30,6 +32,24 @@ pub struct SearchFilters {
 }
 
 impl SearchFilters {
+    /// Evaluate all area conditions after applying the seed and resolving the target.
+    fn matches(self, oracle: &mut BiomeOracle, seed: i64, target: (f64, f64)) -> bool {
+        self.village_count
+            .is_none_or(|filter| oracle.matches_village_count(seed, target, filter))
+            && self
+                .structure_count
+                .is_none_or(|filter| oracle.matches_structure_count(seed, target, filter))
+            && self
+                .structure_cluster
+                .is_none_or(|filter| oracle.matches_structure_cluster(seed, target, filter))
+            && self
+                .nearby_biome
+                .is_none_or(|filter| oracle.matches_nearby_biome(target, filter))
+            && self
+                .biome_diversity
+                .is_none_or(|filter| oracle.matches_biome_diversity(target, filter))
+    }
+
     pub fn supports_target(self, target: (f64, f64)) -> bool {
         self.nearby_biome
             .is_none_or(|filter| filter.supports_target(target))
@@ -362,29 +382,8 @@ pub fn find_confirmed_double_with_filters(
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
             })?;
-            if let Some(village_filter) = filters.village_count {
-                if !oracle.matches_village_count(first.seed, recipe.target, village_filter) {
-                    return None;
-                }
-            }
-            if let Some(structure_filter) = filters.structure_count {
-                if !oracle.matches_structure_count(first.seed, recipe.target, structure_filter) {
-                    return None;
-                }
-            }
-            if let Some(cluster_filter) = filters.structure_cluster {
-                if !oracle.matches_structure_cluster(first.seed, recipe.target, cluster_filter) {
-                    return None;
-                }
-            }
-            if let Some(filter) = filters.nearby_biome {
-                if !oracle.matches_nearby_biome(recipe.target, filter) {
-                    return None;
-                }
-            }
             filters
-                .biome_diversity
-                .is_none_or(|filter| oracle.matches_biome_diversity(recipe.target, filter))
+                .matches(&mut oracle, first.seed, recipe.target)
                 .then_some(hit)
         })
         .collect();
@@ -512,29 +511,8 @@ pub fn find_confirmed_quad_with_filters(
                 oracle.all_swamp(&m.hut_coords())
                     && recipe.accepts_center(&oracle, m.afk_x, m.afk_z)
             })?;
-            if let Some(village_filter) = filters.village_count {
-                if !oracle.matches_village_count(first.seed, recipe.target, village_filter) {
-                    return None;
-                }
-            }
-            if let Some(structure_filter) = filters.structure_count {
-                if !oracle.matches_structure_count(first.seed, recipe.target, structure_filter) {
-                    return None;
-                }
-            }
-            if let Some(cluster_filter) = filters.structure_cluster {
-                if !oracle.matches_structure_cluster(first.seed, recipe.target, cluster_filter) {
-                    return None;
-                }
-            }
-            if let Some(filter) = filters.nearby_biome {
-                if !oracle.matches_nearby_biome(recipe.target, filter) {
-                    return None;
-                }
-            }
             filters
-                .biome_diversity
-                .is_none_or(|filter| oracle.matches_biome_diversity(recipe.target, filter))
+                .matches(&mut oracle, first.seed, recipe.target)
                 .then_some(hit)
         })
         .collect();

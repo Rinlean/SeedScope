@@ -1,26 +1,28 @@
-//! Native hut searches advanced one bounded batch at a time by the caller.
+//! Native searches advanced one bounded batch at a time by the caller.
 
 use crate::{
     biome::{CenterBiome, JavaVersion, NearbyBiomeFilter},
     conditions::{DoubleHutMatch, QuadHutMatch},
-    find_confirmed_double_with_filters, find_confirmed_quad_with_filters,
+    find_confirmed_double_with_filters, find_confirmed_quad_with_filters, find_general,
     search::last_seed,
     spawn::{
         find_confirmed_double_near_spawn_with_filters, find_confirmed_quad_near_spawn_with_filters,
         EstimatedSpawnMatch, EstimatedSpawnRecipe,
     },
-    HutSearchRecipe, SearchFilters,
+    GeneralMatch, GeneralRecipe, HutSearchRecipe, SearchFilters,
 };
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobMode {
+    General,
     Double,
     Quad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobError {
+    InvalidRecipe,
     InvalidSeedInterval,
     InvalidBatchSize,
     InvalidEstimatedSpawnArea,
@@ -29,6 +31,7 @@ pub enum JobError {
 impl fmt::Display for JobError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
+            Self::InvalidRecipe => "invalid filters or recipe for the search mode",
             Self::InvalidSeedInterval => {
                 "seed count must be positive and the last seed must fit in i64"
             }
@@ -56,6 +59,7 @@ impl JobProgress {
 
 #[derive(Debug)]
 pub enum JobMatches {
+    General(Vec<GeneralMatch>),
     Double(Vec<DoubleHutMatch>),
     Quad(Vec<QuadHutMatch>),
     SpawnDouble(Vec<EstimatedSpawnMatch<DoubleHutMatch>>),
@@ -64,6 +68,7 @@ pub enum JobMatches {
 
 #[derive(Clone, Copy, Debug)]
 pub enum JobRecipe {
+    General(GeneralRecipe),
     Fixed {
         recipe: HutSearchRecipe,
         target_biome: Option<CenterBiome>,
@@ -169,10 +174,15 @@ impl SearchJob {
         if batch_size <= 0 {
             return Err(JobError::InvalidBatchSize);
         }
-        if let JobRecipe::EstimatedSpawn(recipe) = recipe {
-            if !recipe.is_supported() {
-                return Err(JobError::InvalidEstimatedSpawnArea);
+        match (mode, recipe) {
+            (JobMode::General, JobRecipe::General(recipe)) if recipe.is_supported(filters) => {}
+            (JobMode::General, _) | (_, JobRecipe::General(_)) => {
+                return Err(JobError::InvalidRecipe)
             }
+            (_, JobRecipe::EstimatedSpawn(recipe)) if !recipe.is_supported() => {
+                return Err(JobError::InvalidEstimatedSpawnArea)
+            }
+            _ => {}
         }
         Ok(Self {
             recipe,
@@ -192,7 +202,7 @@ impl SearchJob {
         self.progress
     }
 
-    /// Runs both search passes for one batch and advances after both return.
+    /// Runs one batch and advances after evaluation returns.
     /// `threads` is passed to the recipe scan. A completed job returns `None`.
     pub fn run_next_batch(&mut self, threads: Option<usize>) -> Option<JobBatch> {
         let start_seed = self.progress.next_seed?;
@@ -200,6 +210,17 @@ impl SearchJob {
             .batch_size
             .min(self.progress.total - self.progress.scanned);
         let matches = match (self.mode, self.recipe) {
+            (JobMode::General, JobRecipe::General(recipe)) => JobMatches::General(find_general(
+                start_seed,
+                count,
+                recipe,
+                self.version,
+                self.filters,
+                threads,
+            )),
+            (JobMode::General, _) | (_, JobRecipe::General(_)) => {
+                unreachable!("validated search recipe")
+            }
             (
                 JobMode::Double,
                 JobRecipe::Fixed {
