@@ -1,6 +1,7 @@
 name: Checks
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
   push:
@@ -28,3 +29,73 @@ jobs:
           node --check web/coordinate-plot.mjs
           node --check spikes/wasm-double-hut/worker.js
           node --check spikes/wasm-double-hut/verify.mjs
+
+  pages:
+    name: Verify static site and deploy main
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 25
+    concurrency:
+      group: seedscope-pages-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install WASI toolchain
+        run: |
+          rustup target add wasm32-wasip1
+          if ($LASTEXITCODE) { throw 'Could not install the Rust WASI target' }
+          $archive = Join-Path $env:RUNNER_TEMP 'wasi-sdk.tar.gz'
+          Invoke-WebRequest https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-windows.tar.gz -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne 'cccb5c323a9b34f0349a9b09e8804a0a7632c68c3310f4b5f437ed57d7e71d8f') {
+            throw 'Unexpected WASI SDK checksum'
+          }
+          New-Item -ItemType Directory -Path target -Force | Out-Null
+          tar -xzf $archive -C target
+      - name: Build and verify in Chrome
+        run: ./scripts/build-static-site.ps1 -Verify
+      - name: Check that this commit is still main
+        id: current
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'Rinlean/SeedScope'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
+          if ($LASTEXITCODE) { throw 'Could not resolve main' }
+          if ($head -eq $env:GITHUB_SHA) { 'deploy=true' >> $env:GITHUB_OUTPUT }
+          else { Write-Host 'Skipping superseded commit' }
+      - name: Publish to Cloudflare Pages
+        id: publish
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if (!$env:CLOUDFLARE_ACCOUNT_ID -or !$env:CLOUDFLARE_API_TOKEN) {
+            $message = 'Deployment skipped. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Actions secrets, then run Checks on main.'
+            Write-Host "::warning::$message"
+            $message >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          npx --yes wrangler@4.77.0 pages deploy target/static-site --project-name seedscope --branch main --commit-hash $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'Cloudflare Pages deployment failed' }
+          'published=true' >> $env:GITHUB_OUTPUT
+      - name: Verify production bundle and run smoke tests
+        if: steps.publish.outputs.published == 'true'
+        run: |
+          $site = 'https://seedscope-ahc.pages.dev/'
+          $expected = (Get-FileHash target/static-site/mc_seed_finder.wasm).Hash
+          $download = Join-Path $env:RUNNER_TEMP 'published.wasm'
+          foreach ($attempt in 1..12) {
+            Invoke-WebRequest "${site}mc_seed_finder.wasm?rev=$env:GITHUB_SHA" -OutFile $download
+            if ((Get-FileHash $download).Hash -eq $expected) { break }
+            if ($attempt -eq 12) { throw 'Production WASM differs from the verified build' }
+            Start-Sleep -Seconds 5
+          }
+          node scripts/verify-static-deployment.mjs $site desktop
+          if ($LASTEXITCODE) { throw 'Desktop verification failed' }
+          node scripts/verify-static-deployment.mjs $site mobile

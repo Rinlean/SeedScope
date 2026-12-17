@@ -90,13 +90,13 @@ fn roundtrips_exact_i64_seeds_and_double_matches_for_2120_negative_and_2_pow_53(
         for (actual, expect) in matches.iter().zip(&expected) {
             assert_eq!(actual.seed, expect.seed);
             assert_eq!(actual.target, (0.0, 0.0));
-            assert_eq!(actual.afk, (expect.afk_x, expect.afk_z));
+            assert_eq!(actual.afk, Some((expect.afk_x, expect.afk_z)));
             assert_eq!(actual.huts.as_slice(), &expect.hut_coords());
         }
         if start_seed == 0 {
             assert_eq!(matches.len(), 12);
             assert_eq!(matches[0].seed, 2120);
-            assert_eq!(matches[0].afk, (-96.0, -360.0));
+            assert_eq!(matches[0].afk, Some((-96.0, -360.0)));
             assert_eq!(matches[0].huts, vec![(-200.0, -392.0), (8.0, -328.0)]);
         }
         if start_seed == -9_007_199_254_754_573 {
@@ -153,7 +153,7 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
             if let Some(hit) = matches.first() {
                 assert_eq!(hit.seed, 257);
                 assert_eq!(hit.target, (4000.0, 3920.0));
-                assert_eq!(hit.afk, (4000.0, 3920.0));
+                assert_eq!(hit.afk, Some((4000.0, 3920.0)));
                 assert_eq!(hit.huts, vec![(3880.0, 3912.0), (4120.0, 3928.0)]);
             }
         }
@@ -216,7 +216,7 @@ fn matches_native_for_nether_projection_quad_and_all_biome_filters() {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].seed, expected[0].seed);
         assert_eq!(matches[0].target, (-184.5, 364.25));
-        assert_eq!(matches[0].afk, (expected[0].afk_x, expected[0].afk_z));
+        assert_eq!(matches[0].afk, Some((expected[0].afk_x, expected[0].afk_z)));
         assert_eq!(matches[0].huts.as_slice(), &expected[0].huts);
     }
 }
@@ -284,7 +284,7 @@ fn matches_native_for_estimated_spawn_double_and_quad() {
             actual.target,
             (f64::from(expect.target.0), f64::from(expect.target.1))
         );
-        assert_eq!(actual.afk, (expect.hit.afk_x, expect.hit.afk_z));
+        assert_eq!(actual.afk, Some((expect.hit.afk_x, expect.hit.afk_z)));
         assert_eq!(actual.huts.as_slice(), &expect.hit.hut_coords());
     }
 
@@ -614,7 +614,6 @@ fn reports_structured_validation_errors_without_panicking() {
         assert_eq!(matches.len(), expected);
     }
 
-
     // Biome diversity validation errors
     assert_err(
         &encode_request(&ScanRequest {
@@ -696,7 +695,6 @@ fn reports_structured_validation_errors_without_panicking() {
         };
         assert_eq!(matches.len(), expected);
     }
-
 
     // Generalized Overworld structure-count validation errors (ABI v4 codes 22..=26)
     assert_err(
@@ -817,7 +815,6 @@ fn reports_structured_validation_errors_without_panicking() {
         assert_eq!(matches.len(), expected);
     }
 
-
     // Structure cluster validation errors
     assert_err(
         &encode_request(&ScanRequest {
@@ -901,11 +898,41 @@ fn reports_structured_validation_errors_without_panicking() {
 
     // Structure cluster roundtrip boundaries on seed 2120.
     for (structure, count, cluster_r, search_r, expected) in [
-        (OverworldStructure::Village, 2_u32, 272_u32, 1601_u32, 0_usize),
-        (OverworldStructure::Village, 2_u32, 273_u32, 1600_u32, 0_usize),
-        (OverworldStructure::Village, 2_u32, 273_u32, 1601_u32, 1_usize),
-        (OverworldStructure::PillagerOutpost, 2_u32, 329_u32, 1500_u32, 0_usize),
-        (OverworldStructure::PillagerOutpost, 2_u32, 330_u32, 1500_u32, 1_usize),
+        (
+            OverworldStructure::Village,
+            2_u32,
+            272_u32,
+            1601_u32,
+            0_usize,
+        ),
+        (
+            OverworldStructure::Village,
+            2_u32,
+            273_u32,
+            1600_u32,
+            0_usize,
+        ),
+        (
+            OverworldStructure::Village,
+            2_u32,
+            273_u32,
+            1601_u32,
+            1_usize,
+        ),
+        (
+            OverworldStructure::PillagerOutpost,
+            2_u32,
+            329_u32,
+            1500_u32,
+            0_usize,
+        ),
+        (
+            OverworldStructure::PillagerOutpost,
+            2_u32,
+            330_u32,
+            1500_u32,
+            1_usize,
+        ),
     ] {
         let req = ScanRequest {
             cluster_structure: Some(structure.abi_code()),
@@ -1173,4 +1200,44 @@ fn structure_grid_abi_matches_oracle_and_validates_inputs() {
         }),
         AbiErrorCode::InvalidStructureMapRequest,
     );
+}
+
+#[test]
+fn general_records_omit_hut_geometry_and_require_a_valid_condition() {
+    let mut req = ScanRequest {
+        mode: JobMode::General,
+        target_kind: AbiTargetKind::CustomNether,
+        target_x: 500.,
+        target_z: 490.,
+        target_radius: 0.,
+        hut_radius: 0.,
+        ..base_request(257, 1)
+    };
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        req.version = version;
+        req.target_biome.clear();
+        let validate =
+            |req: &ScanRequest| decode_response(&handle_validate(&encode_request(req))).unwrap();
+        assert!(matches!(validate(&req), AbiResponse::Err { .. }));
+        req.target_biome = "swamp".into();
+        req.hut_radius = 1.;
+        assert!(matches!(validate(&req), AbiResponse::Err { .. }));
+        req.hut_radius = 0.;
+        let mut raw = handle_scan(&encode_request(&req));
+        let AbiResponse::Ok {
+            matches,
+            has_explicit_target,
+            ..
+        } = decode_response(&raw).unwrap()
+        else {
+            panic!("scan failed")
+        };
+        assert!(has_explicit_target);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].target, (4000., 3920.));
+        assert_eq!(matches[0].seed, 257);
+        assert!(matches[0].afk.is_none() && matches[0].huts.is_empty());
+        raw.pop();
+        assert!(decode_response(&raw).is_err());
+    }
 }

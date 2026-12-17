@@ -405,7 +405,24 @@ window.__testAbandonedInitIsolation = async () => {
 };
 `;
 
+const generalCfg = {
+  target: "custom", dimension: "nether", x: "-21", z: "19", mode: "general",
+  startSeed: "-9007199254754573", count: "1", minVillages: "1", villageRadius: "64", inspect: [0],
+};
 const scenarios = [
+  {
+    name: "general-village",
+    cfg: generalCfg,
+    expect(out) {
+      assert.equal(out.mode, "General");
+      assert.deepEqual(out.rows, [[generalCfg.startSeed, "-168", "152", "custom"]]);
+      assert.equal(out.csv.filename, "general-results.csv");
+      assert.ok(out.csv.text.startsWith("seed,target_x,target_z,recipe\n-9007199254754573,-168,152,"));
+      assert.doesNotMatch(out.inspections[0].plot, /Candidate AFK|Hut 1|NaN/);
+      assert.match(out.inspections[0].recipe, /General .*1 village within 64/);
+      assert.equal(out.inspections[0].copied, generalCfg.startSeed);
+    },
+  },
   {
     name: "double-origin",
     cfg: { target: "origin", mode: "double", startSeed: "0", count: "10000", inspect: [0, -1] },
@@ -716,6 +733,46 @@ try {
     assert.deepEqual(outputs["static-api"], outputs.wasm, `${scenario.name}: ?api= UI output differs from WASM UI`);
     seen.set(scenario.name, outputs.wasm);
     console.log(`ok ${scenario.name} (${outputs.wasm.rows.length} matches)`);
+  }
+
+  await openTarget("wasm");
+  const generalLink = await evalExpr("general-share", `(async () => {
+    const $ = (id) => document.getElementById(id);
+    window.__fillForm({ mode: "general", target: "origin", count: "1", startSeed: "0" });
+    $("start-search").click();
+    if (!$("engine-notice").textContent.includes("at least one")) throw new Error("Empty general search accepted");
+    await window.__driveSearch(${JSON.stringify(generalCfg)});
+    $("favorite-selected").click();
+    $("share-recipe").click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return window.__copied.at(-1);
+  })()`);
+  assert.match(generalLink, /mode=general/);
+  assert.doesNotMatch(generalLink, /spawn_radius|hut_radius|center_biome/);
+  await openTarget("wasm", { clearStorage: false });
+  const restoredGeneral = await evalExpr("general-restore", `(() => {
+    const $ = (id) => document.getElementById(id);
+    return ["results-body", "favorites-body"].map(id => [...$(id).rows[0].cells].slice(0, 3).map(cell => cell.textContent));
+  })()`);
+  for (const row of restoredGeneral) assert.deepEqual(row, [generalCfg.startSeed, "-168", "152"]);
+  await navigateUrl(generalLink);
+  assert.equal(await evalExpr("general-hydrate", `document.getElementById("hut-fields").hidden &&
+    document.getElementById("village-radius").value === "64"`), true);
+
+  const denseCfg = { mode: "general", target: "origin", threads: 1, startSeed: "0", count: "500",
+    minVillages: "1", villageRadius: "1024" };
+  const dense = JSON.stringify(denseCfg);
+  const denseReference = await evaluateOnTarget("wasm", "dense-general", `window.__driveSearch(${dense})`);
+  assert.ok(denseReference.rows.length >= 250);
+  for (const target of ["wasm", "native"]) {
+    const paused = await evaluateOnTarget(target, "dense-general-pause", `window.__drivePauseContinue(${dense}, 1)`);
+    assert.ok(paused.pauses[0].pausedScanned > 0 && paused.pauses[0].pausedScanned < 500);
+    assert.deepEqual(paused.out.rows, denseReference.rows);
+    const replaced = await evaluateOnTarget(target, "dense-general-cancel",
+      `window.__driveCancelWithNewSearch(${dense}, ${JSON.stringify(generalCfg)})`);
+    assert.deepEqual(replaced.out.rows, seen.get("general-village").rows);
+    assert.ok(replaced.secondElapsedMs < 5000);
+    console.log(`ok dense-general-${target} (${paused.out.rows.length} rows, pause ${paused.pauses[0].pauseMs.toFixed(1)} ms, cancel through replacement completion ${replaced.secondElapsedMs.toFixed(1)} ms)`);
   }
 
   // Pausing a larger range at any batch boundary must not change results: 60000 is a prefix of 120000.

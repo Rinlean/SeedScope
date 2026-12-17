@@ -2,9 +2,9 @@
 
 SeedScope is a Minecraft seed search tool that began as a school project demo based on [Furina-star/mc-seed-finder](https://github.com/Furina-star/mc-seed-finder).
 
-SeedScope currently searches Minecraft Java Edition seeds for double and quad witch-hut clusters. Rust and Rayon scan candidate placements, and Cubiomes checks whether the hut locations are biome-viable. A match provides a seed, hut coordinates, and a candidate AFK point.
+Search Minecraft Java 1.21.1 and 1.21.4 Overworld seeds by biome, village count or structure cluster with [General mode](docs/usage.md#general-searches). The double and quad witch-hut modes also report hut coordinates and a candidate AFK point. General mode is available in local builds pending deployment.
 
-The public browser app is live at [seedscope-ahc.pages.dev](https://seedscope-ahc.pages.dev/) and runs full-parity searches entirely in your browser via WebAssembly and Web Workers (no hosted search API or local install). The native executable also serves the same browser UI and API on loopback. The project aims for the search and result-inspection capabilities of [Chunk Base Seed Finder](https://www.chunkbase.com/apps/seed-finder), including support for both editions over time.
+The public browser app is live at [seedscope-ahc.pages.dev](https://seedscope-ahc.pages.dev/) and runs the supported Java witch-hut searches entirely in your browser via WebAssembly and Web Workers (no hosted search API or local install). The native executable also serves the same browser UI and API on loopback. The project aims for the search and result-inspection capabilities of [Chunk Base Seed Finder](https://www.chunkbase.com/apps/seed-finder), including support for both editions over time.
 
 ## Quick start
 
@@ -26,7 +26,7 @@ For the CLI alone, run `cargo run --release --locked -- search 10000 --mode doub
 | --- | --- |
 | [User guide](docs/usage.md) | Install, run, verify, and troubleshoot the CLI and local web app |
 | [Architecture and API](docs/architecture.md) | Search geometry, biome validation, code map, API behavior, and accuracy limits |
-| [Roadmap](docs/roadmap.md) | Recommended implementation order, acceptance checks, and remaining parity work |
+| [Roadmap](docs/roadmap.md) · [Feature comparison](docs/seed-finder-parity.md) | Recommended implementation order, acceptance checks, and remaining parity work |
 | [Contributing](CONTRIBUTING.md) | Branch workflow, checks, and how to report bugs or benchmarks |
 | [Static hosting](docs/static-hosting.md) | Host requirements for the static browser app, subpath redirects, and optional shared-memory headers |
 | [Browser prototype and benchmarks](spikes/wasm-double-hut/README.md) | Rebuild the WASM prototype, reproduce the benchmarks, and verify a static preview |

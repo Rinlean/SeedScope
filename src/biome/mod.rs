@@ -477,7 +477,11 @@ impl StructureClusterFilter {
         }
         let mut candidates = Vec::new();
         self.collect_candidate_centers(seed, target, &mut candidates);
-        has_cluster_of_points(&candidates, usize::from(self.min_count), self.cluster_radius)
+        has_cluster_of_points(
+            &candidates,
+            usize::from(self.min_count),
+            self.cluster_radius,
+        )
     }
 }
 
@@ -706,13 +710,7 @@ impl StructureMapRequest {
         1_u8 << (structure.abi_code() as u8)
     }
 
-    pub fn new(
-        structure_mask: u8,
-        min_x: i32,
-        max_x: i32,
-        min_z: i32,
-        max_z: i32,
-    ) -> Option<Self> {
+    pub fn new(structure_mask: u8, min_x: i32, max_x: i32, min_z: i32, max_z: i32) -> Option<Self> {
         if structure_mask == 0 || (structure_mask & !Self::ALL_STRUCTURES_MASK) != 0 {
             return None;
         }
@@ -1526,7 +1524,8 @@ mod tests {
 
         // Signed 64-bit seed > 2^53 preserves exact biome grid across scales.
         let big = -9_007_199_254_754_573_i64;
-        let big_grid = oracle.sample_biome_grid(big, BiomeMapRequest::new(16, -4, -4, 8, 8).unwrap());
+        let big_grid =
+            oracle.sample_biome_grid(big, BiomeMapRequest::new(16, -4, -4, 8, 8).unwrap());
         assert_eq!(big_grid.len(), 64);
     }
 
@@ -1600,8 +1599,7 @@ mod tests {
                 .iter()
                 .filter(|pin| {
                     pin.structure == OverworldStructure::PillagerOutpost
-                        && i64::from(pin.x) * i64::from(pin.x)
-                            + i64::from(pin.z) * i64::from(pin.z)
+                        && i64::from(pin.x) * i64::from(pin.x) + i64::from(pin.z) * i64::from(pin.z)
                             <= 1494_i64 * 1494_i64
                 })
                 .count();

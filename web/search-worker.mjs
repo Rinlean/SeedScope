@@ -48,9 +48,7 @@ function serializeMatch(match) {
     seed: match.seed,
     targetX: match.targetX,
     targetZ: match.targetZ,
-    afkX: match.afkX,
-    afkZ: match.afkZ,
-    huts: match.huts,
+    ...(match.huts ? { afkX: match.afkX, afkZ: match.afkZ, huts: match.huts } : {}),
   };
 }
 

@@ -254,29 +254,8 @@ fn find_near_spawn<M: Send + Sync>(
                         }
                     }
                     let hit = find_at(seed, exact, Some(&oracle))?;
-                    if let Some(village_filter) = filters.village_count {
-                        if !oracle.matches_village_count(seed, exact.target, village_filter) {
-                            return None;
-                        }
-                    }
-                    if let Some(structure_filter) = filters.structure_count {
-                        if !oracle.matches_structure_count(seed, exact.target, structure_filter) {
-                            return None;
-                        }
-                    }
-                    if let Some(cluster_filter) = filters.structure_cluster {
-                        if !oracle.matches_structure_cluster(seed, exact.target, cluster_filter) {
-                            return None;
-                        }
-                    }
-                    if let Some(filter) = filters.nearby_biome {
-                        if !oracle.matches_nearby_biome(exact.target, filter) {
-                            return None;
-                        }
-                    }
                     filters
-                        .biome_diversity
-                        .is_none_or(|filter| oracle.matches_biome_diversity(exact.target, filter))
+                        .matches(&mut oracle, seed, exact.target)
                         .then_some(EstimatedSpawnMatch { target, hit })
                 })
                 .collect()

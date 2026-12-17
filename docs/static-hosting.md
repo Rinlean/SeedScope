@@ -78,7 +78,15 @@ Each run starts with a fresh Chrome profile and disables the browser cache. It c
 
 `coldLoadMs` measures navigation through WASM readiness. SeedScope compiles when the verifier first clicks Search, so this includes the page load and first-click setup. `wasmCompileMs` measures the streaming compile call, including any remaining download time. The mobile mode emulates a phone viewport and touch in desktop Chrome. Record physical-device measurements separately.
 
-### Deploy to Cloudflare Pages
+### Automatic Cloudflare Pages deployment
+
+[Checks](../.github/workflows/checks.yml) builds and verifies the static site on Windows after the Linux and Windows tests pass. Pull requests run the build without Cloudflare credentials. Only the current tip of `Rinlean/SeedScope` main can publish to the existing `seedscope` Pages project. Production runs are serialized.
+
+Configure [repository Actions secrets](https://github.com/Rinlean/SeedScope/settings/secrets/actions) once. Set `CLOUDFLARE_ACCOUNT_ID` to the account hosting the project and `CLOUDFLARE_API_TOKEN` to a [Cloudflare API token](https://dash.cloudflare.com/profile/api-tokens) with **Account / Cloudflare Pages / Edit** restricted to that account. See the [Cloudflare Direct Upload guide](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/).
+
+Missing credentials produce a warning and a deployment skip in the run summary. After adding or rotating a secret, open [Checks](https://github.com/Rinlean/SeedScope/actions/workflows/checks.yml), choose **Run workflow** on **main**, and confirm that the production verification step ran. Subsequent pushes to main deploy automatically. The workflow compares the published WASM hash with the build and runs desktop and mobile smoke tests. A post-upload failure requires investigation because the upload has already occurred.
+
+### Manual Cloudflare Pages deployment
 
 Publish a verified `target/static-site/` build to the `seedscope` Cloudflare Pages project (`https://seedscope-ahc.pages.dev/`):
 
