@@ -1,5 +1,7 @@
 # SeedScope — Cartographer’s Workshop
 
+**Approved on 2026-12-17.**
+
 Technical Minecraft players need to tell whether a layout works at a glance. Give the map the most room and let players adjust conditions while checking distances and exact coordinates. Open directly into the tool.
 
 ## Workspace
