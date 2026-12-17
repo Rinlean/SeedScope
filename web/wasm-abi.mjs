@@ -656,6 +656,19 @@ export function decodeStructureResponse(bytes) {
 export function createWasiImports(getMemory) {
   return {
     wasi_snapshot_preview1: {
+      // WASI preview 1 returns a little-endian u64 timestamp in nanoseconds.
+      clock_time_get(clockId, _precision, timePtr) {
+        let nanos;
+        if (clockId === 0) { // Realtime, relative to the Unix epoch.
+          nanos = BigInt(Date.now()) * 1_000_000n;
+        } else if (clockId === 1) { // Monotonic, relative to the worker's time origin.
+          nanos = BigInt(Math.floor(performance.now() * 1_000_000));
+        } else {
+          return 28; // EINVAL: no process or thread CPU clocks in the browser.
+        }
+        new DataView(getMemory().buffer).setBigUint64(timePtr >>> 0, nanos, true);
+        return 0;
+      },
       environ_sizes_get(countPtr, bytesPtr) {
         const view = new DataView(getMemory().buffer);
         view.setUint32(countPtr, 0, true);
