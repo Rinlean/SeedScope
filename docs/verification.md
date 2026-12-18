@@ -24,7 +24,16 @@ These examples record observations from 18 December 2026 on the [public app](htt
 
 For each release, record the date, deployed build if known, browser and actual results. These checks exercise the deployed UI. They do not establish which commit was deployed or verify actual in-game spawn.
 
+## Workshop checks
+
+1. Open a fresh browser profile. Verify that the Java 1.21.4 example shows seed 2120 with no matches counted. Switch themes and open About. Check the project credits and source link.
+2. Search 10,000 seeds from 0 in Witch Hut ×2 at Origin with radii 512 and 128. Inspect 2120 and pin it. Inspect 2142 and check that its farthest hut is 8.6 blocks closer to its own candidate AFK point.
+3. Filter by seed digits and sort by farthest hut. Step through the visible results. Export CSV and compare with the original 12 matches in scan order. Switching map styles should preserve marker coordinates.
+4. Start another run. Check that the comparison pin clears and that the example is absent from the new results. Repeat at a phone width with the recipe panel collapsed.
+
 ## Local verification
+
+On 18 December 2026, 139 release tests passed with one ignored. The Workshop UI passed 22 comparison scenarios across browser workers, the native app and a static page using the loopback API. The static verifier checked all 12 files, including the MPL text, source link and embedded icon notice, under root and subpath hosting. These results describe the local build.
 
 On 17 December 2026 the local ABI v9 build passed the locked Rust suites in debug and release. The WASM parity script matched 53 API cases, 6 CLI cases, 5 biome grids, 5 sets of structure pins and 36 validation failures. Positive and negative recipes covered General, double and quad on both Java profiles.
 

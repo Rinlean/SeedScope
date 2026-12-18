@@ -31,6 +31,8 @@ const EXPECTED_FILES = [
   "search-worker.mjs",
   "styles.css",
   "wasm-abi.mjs",
+  "workshop-art.js",
+  "workshop.js",
 ];
 
 const MIME_BY_EXT = {
@@ -79,6 +81,8 @@ assert.equal(clock_time_get(99, 1n, 8), 28);
 const indexHtml = files.get("index.html").toString("utf8");
 assert.deepEqual(files.get("LICENSE.txt"), await readFile(new URL("../LICENSE", import.meta.url)));
 assert.ok(indexHtml.includes('href="./LICENSE.txt"'));
+const icons = await readFile(new URL("../docs/design-references/pixelarticons/LICENSE", import.meta.url), "utf8");
+assert.ok(indexHtml.replace(/\r/g, "").includes(icons.trim().replace(/\r/g, "")), "Missing Pixelarticons MIT notice");
 assert.match(indexHtml, /href="https:\/\/github\.com\/Rinlean\/SeedScope\/tree\/[a-f0-9]{40}"/);
 assert.doesNotMatch(indexHtml, /\b(?:src|href)\s*=\s*["']\//i, "index.html must not contain root-absolute asset URLs");
 

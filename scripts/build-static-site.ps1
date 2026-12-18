@@ -123,6 +123,8 @@ if ($bytesRead -ne 4 -or $wasmHeader[0] -ne 0x00 -or $wasmHeader[1] -ne 0x61 -or
 $webAssets = @(
     'index.html',
     'styles.css',
+    'workshop-art.js',
+    'workshop.js',
     'app.js',
     'coordinate-plot.mjs',
     'search-runner.mjs',
@@ -155,9 +157,12 @@ try {
     $revision = git -C $repo rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the source revision.' }
     $index = Join-Path $stagingDir 'index.html'
-    $links = ' <span>·</span> <a href="./LICENSE.txt">MPL-2.0</a> <a href="https://github.com/Rinlean/SeedScope/tree/{0}">Source</a>' -f $revision
     $html = [System.IO.File]::ReadAllText($index)
-    [System.IO.File]::WriteAllText($index, $html.Replace('</footer>', $links + '</footer>'))
+    $project = 'https://github.com/Rinlean/SeedScope'
+    $html = $html.Replace("$project/blob/main/LICENSE", './LICENSE.txt')
+    $html = $html.Replace("$project/blob/main/", "$project/blob/$revision/")
+    $html = $html.Replace('href="' + $project + '"', 'href="' + $project + '/tree/' + $revision + '"')
+    [System.IO.File]::WriteAllText($index, $html)
     Copy-Item -LiteralPath $cubiomesLicense -Destination (Join-Path $stagingDir 'Cubiomes-LICENSE.txt')
     Copy-Item -LiteralPath $wasmSource -Destination (Join-Path $stagingDir 'mc_seed_finder.wasm')
 

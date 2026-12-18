@@ -10,9 +10,10 @@ try {
     cargo build --release --locked --target $target
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed (exit $LASTEXITCODE)." }
 
-    $metadata = cargo metadata --format-version 1 --no-deps --locked
+    $metadata = cargo metadata --format-version 1 --filter-platform $target --locked
     if ($LASTEXITCODE -ne 0) { throw "Cargo metadata failed (exit $LASTEXITCODE)." }
-    $buildDir = ($metadata | ConvertFrom-Json).target_directory
+    $manifest = $metadata | ConvertFrom-Json
+    $buildDir = $manifest.target_directory
 } finally {
     [Environment]::SetEnvironmentVariable('CARGO_ENCODED_RUSTFLAGS', $originalFlags, 'Process')
     Pop-Location
@@ -41,7 +42,9 @@ Seed 2120 should appear with AFK X/Z (-96, -360).
 
 SeedScope software is licensed under MPL-2.0. See LICENSE.txt.
 Source code: https://github.com/Rinlean/SeedScope/tree/{0}
-See Cubiomes-LICENSE.txt for the Cubiomes MIT license.
+Cubiomes by Cubitect and Pixelarticons by Gerrit Halfmann are MIT licensed.
+See Cubiomes-LICENSE.txt, Pixelarticons-LICENSE.txt and the licenses folder
+for third-party notices.
 '@
 
 Add-Type -AssemblyName System.IO.Compression
@@ -54,6 +57,18 @@ try {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $executable, 'SeedScope.exe')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $license, 'Cubiomes-LICENSE.txt')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $repo 'LICENSE'), 'LICENSE.txt')
+        $icons = Join-Path $repo 'docs/design-references/pixelarticons/LICENSE'
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $icons, 'Pixelarticons-LICENSE.txt')
+        foreach ($package in $manifest.packages) {
+            if (-not $package.source) { continue }
+            $dir = Split-Path -Parent $package.manifest_path
+            $notices = Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^(LICENSE|NOTICE)([.-]|$)' }
+            if (-not $notices) { throw "Missing license for $($package.name)" }
+            foreach ($file in $notices) {
+                $entry = "licenses/$($package.name)-$($package.version)/$($file.Name)"
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entry)
+            }
+        }
         $writer = [System.IO.StreamWriter]::new($zip.CreateEntry('README.txt').Open())
         try {
             $writer.WriteLine(($readme -f $revision))

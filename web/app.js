@@ -9,6 +9,7 @@ const MIN_SEED = -(2n ** 63n);
 const MAX_SEED = 2n ** 63n - 1n;
 const FAVORITES_STORAGE_KEY = "seedscope.favorites.v2";
 const SESSIONS_STORAGE_KEY = "seedscope.sessions.v2";
+const WORKSPACE_KEY = "seedscope.workspace.v1";
 const MAX_SAVED_SESSIONS = 8;
 const SESSION_SAVE_INTERVAL_MS = 500;
 const URL_RECIPE_PARAMS = [
@@ -46,7 +47,7 @@ function protectStorage(key) {
 
 function readStorage(key, legacyKey) {
   try {
-    const raw = window.localStorage?.getItem(key) ?? window.localStorage?.getItem(legacyKey);
+    const raw = window.localStorage?.getItem(key) ?? (legacyKey && window.localStorage?.getItem(legacyKey));
     if (raw == null) return null;
     const data = JSON.parse(raw);
     if (data == null) protectStorage(key);
@@ -391,6 +392,7 @@ function applyConfigToForm(config) {
   setRows(config.conditions);
   $("max-results").value = config.maxResults ? String(config.maxResults) : "";
   $("max-time").value = config.maxTimeSeconds ? String(config.maxTimeSeconds) : "";
+  document.querySelector(".limits").open = Boolean(config.maxTimeSeconds || config.maxResults);
   selectTarget(config.targetKind);
   if (config.targetKind === "custom" && config.target) {
     $("target-x").value = String(config.target.x);
@@ -504,7 +506,7 @@ function syncResultFavoriteButtons() {
     button.textContent = starred ? "★" : "☆";
     button.setAttribute("aria-label", `${starred ? "Remove favorite" : "Favorite"} seed ${result.seed}`);
   }
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 }
 
 function filteredFavorites() {
@@ -893,6 +895,7 @@ function restoreSession(session, { fromLoad = false } = {}) {
   }
   syncSearchButtons();
   renderSavedSessions();
+  if (!fromLoad) saveWorkspace();
 }
 
 function deleteSavedSession(sessionId) {
@@ -968,6 +971,7 @@ function syncConditionCount() {
     row.querySelector(".sample-warning").textContent = row.querySelector('[data-key="step"]')?.value > 1
       ? "Sampled grid. Larger steps can miss biomes, including excluded ones." : "";
   });
+  $("overworld-count").hidden = rows.length === 0;
   $("overworld-count").textContent = `${rows.length} condition${rows.length === 1 ? "" : "s"}`;
   $("condition-prompt").hidden = rows.length > 0 || $("mode").value !== "general";
   $("restore-run").disabled = !state.lastRun;
@@ -1004,19 +1008,139 @@ function setProgress(scanned, total, rate = null) {
   if (rate !== null) $("rate-label").textContent = `${Math.round(rate).toLocaleString()} seeds/sec`;
 }
 
-function applyResultsFavoriteFilter() {
+// Keep a run-local reference. Row order and exact seed strings come from the ledger.
+let pinnedMatch = null;
+let visibleMatches = [];
+
+function maxHutDistance(result) {
+  return Math.max(...result.huts.map(([x, z]) => Math.hypot(x - result.afkX, z - result.afkZ)));
+}
+
+function updateMatchTools() {
+  const selected = state.selectedButton;
+  const active = selected?.classList.contains("inspect-result");
+  $("match-tools").hidden = !active;
+  $("comparison").hidden = !active || !pinnedMatch;
+  if (!active) return;
+  const result = state.inspected.result;
+  const idx = visibleMatches.indexOf(Number(selected.dataset.resultIndex));
+  $("match-position").textContent = idx < 0 ? "Filtered out" : (idx + 1) + " / " + visibleMatches.length;
+  $("previous-match").disabled = idx <= 0;
+  $("next-match").disabled = idx + 1 >= visibleMatches.length;
+  const same = pinnedMatch === result;
+  $("pin-seed").setAttribute("aria-pressed", String(same));
+  $("pin-seed").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
+  if (!pinnedMatch) return;
+  $("pinned-label").textContent = "Pinned seed " + pinnedMatch.seed;
+  if (state.resultConfig.mode === "general") {
+    $("comparison-detail").textContent = "Target X " + pinnedMatch.targetX + ", Z " + pinnedMatch.targetZ;
+  } else {
+    const base = maxHutDistance(pinnedMatch);
+    const delta = maxHutDistance(result) - base;
+    const difference = Math.abs(delta) < .05 ? "same distance" :
+      Math.abs(delta).toFixed(1) + " blocks " + (delta < 0 ? "closer" : "farther");
+    $("comparison-detail").textContent = "Farthest hut " + base.toFixed(1) + " blocks from AFK" +
+      (same ? "" : " · Current seed: " + difference);
+  }
+}
+
+function stepMatch(direction) {
+  const position = visibleMatches.indexOf(Number(state.selectedButton?.dataset.resultIndex));
+  const index = visibleMatches[position + direction];
+  if (index === undefined) return;
+  const button = $("inspect-seed-" + index);
+  inspectEntry(state.results[index], state.resultConfig, button, { focus: false });
+  saveWorkspace();
+  const wrap = $("results-table-wrap");
+  const row = button.closest("tr");
+  wrap.scrollTop += row.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 44;
+  if ($(direction > 0 ? "next-match" : "previous-match").disabled) {
+    $(direction > 0 ? "previous-match" : "next-match").focus({ preventScroll: true });
+  }
+}
+
+$("previous-match").onclick = () => stepMatch(-1);
+$("next-match").onclick = () => stepMatch(1);
+$("pin-seed").onclick = () => {
+  pinnedMatch = pinnedMatch === state.inspected.result ? null : state.inspected.result;
+  updateMatchTools();
+};
+$("unpin").onclick = () => {
+  pinnedMatch = null;
+  updateMatchTools();
+  $("pin-seed").focus();
+};
+
+// Sort the displayed rows only. Sessions, result IDs and CSV retain scan order.
+let ledgerSort = null;
+const sortButtons = document.querySelectorAll("#results [data-sort]");
+function orderLedger(firstNew = 0) {
+  const body = $("results-body");
+  const rows = Array.from(body.rows);
+  const key = ledgerSort?.key;
+  const direction = ledgerSort?.descending ? -1 : 1;
+  const keys = key ? state.results.map(result => key === "seed" ? BigInt(result.seed) : maxHutDistance(result)) : [];
+  rows.sort((left, right) => {
+    const a = Number(left.dataset.index), b = Number(right.dataset.index);
+    if (!key) return a - b;
+    const x = keys[a], y = keys[b];
+    return x === y ? a - b : (x < y ? -direction : direction);
+  });
+  // Only move incoming rows during a live scan so existing controls retain focus.
+  let next = null;
+  for (const row of rows.reverse()) {
+    if (Number(row.dataset.index) >= firstNew && row.nextElementSibling !== next) {
+      body.insertBefore(row, next);
+    }
+    next = row;
+  }
+}
+
+function setLedgerSort(sort) {
+  ledgerSort = sort;
+  for (const button of sortButtons) {
+    const th = button.closest("th");
+    if (button.dataset.sort === sort?.key) {
+      th.setAttribute("aria-sort", sort.descending ? "descending" : "ascending");
+    } else th.removeAttribute("aria-sort");
+  }
+}
+
+for (const button of sortButtons) {
+  button.addEventListener("click", () => {
+    const key = button.dataset.sort;
+    const repeat = key === ledgerSort?.key;
+    setLedgerSort(repeat && ledgerSort.descending ? null : { key, descending: repeat });
+    orderLedger();
+    applyResultFilters();
+    $("results-table-wrap").scrollTop = 0;
+  });
+}
+$("match-query").addEventListener("input", () => {
+  applyResultFilters();
+  $("results-table-wrap").scrollTop = 0;
+});
+
+function applyResultFilters() {
   const filterButton = $("filter-favorites");
   filterButton.setAttribute("aria-pressed", String(state.filterResultsFavorites));
   filterButton.textContent = state.filterResultsFavorites ? "★ Starred only" : "☆ Starred only";
 
-  let visible = 0;
+  const query = $("match-query").value.trim();
+  const visible = [];
   for (const row of $("results-body").rows) {
     const btn = row.querySelector(".favorite-result");
     const starred = btn?.getAttribute("aria-pressed") === "true";
-    const hide = state.filterResultsFavorites && !starred;
+    const hide = (state.filterResultsFavorites && !starred) ||
+      (query !== "" && !String(state.results[row.dataset.index].seed).includes(query));
     row.hidden = hide;
-    if (!hide) visible += 1;
+    if (!hide) visible.push(Number(btn.dataset.resultIndex));
   }
+  const total = state.results.length.toLocaleString();
+  $("result-count").textContent = query || state.filterResultsFavorites
+    ? visible.length.toLocaleString() + " of " + total : total;
+  visibleMatches = visible;
+  updateMatchTools();
 
   if (state.results.length === 0) {
     $("empty-state").hidden = false;
@@ -1026,11 +1150,11 @@ function applyResultsFavoriteFilter() {
     return;
   }
 
-  if (state.filterResultsFavorites && visible === 0) {
+  if (visible.length === 0) {
     $("empty-state").hidden = false;
     $("results-table-wrap").hidden = true;
-    $("empty-title").textContent = "No starred matches in this run";
-    $("empty-detail").textContent = "Star a result or disable Starred only to see all confirmed matches.";
+    $("empty-title").textContent = query ? "No matching seed numbers" : "No starred matches in this run";
+    $("empty-detail").textContent = query ? "Try fewer digits or clear the seed filter." : "Star a result or disable Starred only to see all confirmed matches.";
   } else {
     $("empty-state").hidden = true;
     $("results-table-wrap").hidden = false;
@@ -1053,7 +1177,16 @@ function appendResults(results) {
     for (const value of resultCells(result, state.resultConfig)) {
       row.insertCell().textContent = value;
     }
+    if (state.resultConfig.mode !== "general") {
+      const distance = maxHutDistance(result);
+      row.dataset.distance = String(distance);
+      const cell = row.insertCell();
+      cell.className = "distance-cell";
+      cell.textContent = distance.toFixed(1) + " blocks";
+      cell.style.setProperty("--fraction", Math.min(100, 100 * distance / state.resultConfig.hutRadius) + "%");
+    }
     const resultIndex = state.results.length + index;
+    row.dataset.index = String(resultIndex);
     const actions = document.createElement("div");
     actions.className = "row-actions";
 
@@ -1082,15 +1215,19 @@ function appendResults(results) {
   }
   $("results-body").append(rows);
   for (const result of results) state.results.push(result);
+  if (ledgerSort) orderLedger(state.results.length - results.length);
   updateResultCount();
 }
 
-function inspectEntry(result, config, button) {
+function inspectEntry(result, config, button, { focus = true, example = false } = {}) {
   if (!result || !config) return;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button?.setAttribute("aria-pressed", "true");
   state.inspected = { result, config };
+  $("result-inspection-heading").textContent = example ? "Example seed" : "Selected result";
+  $("inspection-back").hidden = example;
+  $("favorite-selected").hidden = example;
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
@@ -1123,7 +1260,11 @@ function inspectEntry(result, config, button) {
   syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
-  $("result-inspection-heading").focus();
+  updateMatchTools();
+  if (focus) {
+    saveWorkspace();
+    $("result-inspection-heading").focus();
+  }
 }
 
 function inspectResult(button) {
@@ -1152,10 +1293,10 @@ async function copySelectedSeed() {
 
 function updateResultCount() {
   $("matches-label").textContent = state.results.length.toLocaleString();
-  $("result-count").textContent = state.results.length.toLocaleString();
+  for (const button of sortButtons) button.disabled = state.results.length < 2;
   $("export-results").disabled = state.results.length === 0;
   $("filter-favorites").disabled = state.results.length === 0;
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 }
 
 function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
@@ -1164,7 +1305,7 @@ function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
   $("results-status").textContent = resultsStatus;
   $("empty-title").textContent = emptyTitle;
   $("empty-detail").textContent = emptyDetail;
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 }
 
 function syncSearchButtons() {
@@ -1187,7 +1328,14 @@ function clearResults(config) {
   state.resultConfig = config;
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
+  pinnedMatch = null;
+  setLedgerSort(null);
+  $("match-query").value = "";
+  $("distance-header").hidden = config?.mode === "general";
+  $("results-table-wrap").classList.toggle("general-ledger", config?.mode === "general");
+  $("ledger-toggle").setAttribute("aria-expanded", "true");
   state.inspected = null;
+  $("result-inspection-heading").textContent = "Selected result";
   state.filterResultsFavorites = false;
   $("results-body").replaceChildren();
   disposeCoordinatePlot($("coordinate-plot"));
@@ -1312,6 +1460,7 @@ async function runSearch() {
       job.previousJob = null;
       state.currentSessionId = job.id;
       clearResults(job.config);
+      saveWorkspace();
       persistCurrentSession({ status: "running", force: true, scannedOverride: 0, elapsedOverride: 0 });
     } else {
       state.currentSessionId = job.id;
@@ -1698,7 +1847,7 @@ $("results-body").addEventListener("click", (event) => {
 });
 $("filter-favorites").addEventListener("click", () => {
   state.filterResultsFavorites = !state.filterResultsFavorites;
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 });
 $("copy-seed").addEventListener("click", copySelectedSeed);
 $("favorite-selected").addEventListener("click", () => {
@@ -1749,6 +1898,53 @@ window.addEventListener("pagehide", () => {
   }
 });
 
+// Sessions own the ledger. Only keep a reference to the selected row, and
+// never replace a usable draft with a partially edited condition.
+let lastValidDraft = null;
+function saveWorkspace() {
+  try {
+    lastValidDraft = readConfig();
+  } catch {
+    if (!lastValidDraft) return;
+  }
+  writeStorage(WORKSPACE_KEY, {
+    draft: lastValidDraft,
+    sessionId: state.currentSessionId,
+    seed: state.selectedButton?.classList.contains("inspect-result") ? state.inspected.result.seed : null,
+  });
+}
+
+function restoreWorkspace() {
+  const session = state.sessions.items.find(item => item.id === state.sessions.activeId);
+  if (session) restoreSession(session, { fromLoad: true });
+  else reset({ clearActivePointer: false });
+
+  const saved = readStorage(WORKSPACE_KEY);
+  const draft = sanitizeConfig(saved?.draft);
+  if (saved !== null && !draft) protectStorage(WORKSPACE_KEY);
+  if (draft && saved.sessionId === state.currentSessionId) {
+    lastValidDraft = draft;
+    applyConfigToForm(draft);
+    const index = state.results.findIndex(result => result.seed === saved.seed);
+    if (index >= 0) {
+      inspectEntry(state.results[index], state.resultConfig, $("inspect-seed-" + index), { focus: false });
+    }
+    return;
+  }
+  if (session) return;
+
+  // Show verified geometry with live terrain, without creating a job or a result.
+  const example = {
+    version: "1.21.4", mode: "double", targetKind: "origin", target: null,
+    startSeed: "0", count: 10000, spawnRadius: 512, hutRadius: 128, centerBiome: "",
+    threads: Number($("threads").value), conditions: [], maxResults: 0, maxTimeSeconds: 0,
+  };
+  applyConfigToForm(example);
+  inspectEntry({
+    seed: "2120", afkX: -96, afkZ: -360, huts: [[-200, -392], [8, -328]],
+  }, example, null, { focus: false, example: true });
+}
+
 state.favorites = loadFavorites();
 state.sessions = loadSessions();
 renderFavorites();
@@ -1763,10 +1959,11 @@ if (hasUrlRecipeParams()) {
     $("recipe-error").textContent = state.linkError;
   }
 } else {
-  const activeSession = state.sessions.items.find((item) => item.id === state.sessions.activeId);
-  if (activeSession) {
-    restoreSession(activeSession, { fromLoad: true });
-  } else {
-    reset({ clearActivePointer: false });
-  }
+  restoreWorkspace();
 }
+
+$("search-form").addEventListener("input", saveWorkspace);
+$("search-form").addEventListener("change", saveWorkspace);
+$("search-form").addEventListener("click", event => {
+  if (event.target.closest("button[type=button]")) saveWorkspace();
+});

@@ -190,6 +190,10 @@ interval. Confirmed results stay available for CSV export while paused.
 
 ### Result inspection
 
+The Workshop UI separates the search results from their presentation. A first visit can display seed 2120 without inserting it into the result set. Filtering and sorting change the visible rows and inspection order. CSV retains every match in scan order. A comparison pin lasts for the current run and page. Favorites are stored separately.
+
+`web/workshop.js` manages navigation, panels and theme. `web/workshop-art.js` draws the header and About artwork. The Field atlas and Cubiomes colors styles share the same Y=64 samples. Decorative marks do not predict individual trees or blocks. See [credits](../CREDITS.md).
+
 Each confirmed row opens an interactive Overworld inspection map plotting the
 evaluated target and, for hut searches, hut centers and the AFK point over a
 Cubiomes-generated biome layer sampled at Y=64 (supporting Java 1.21.1 and

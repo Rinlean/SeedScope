@@ -8,6 +8,10 @@ As of 17 December 2026, the [public app](https://seedscope-ahc.pages.dev/) searc
 
 On 18 December 2026 the [public browser check](verification.md#public-browser-checks) confirmed that [General mode](usage.md#general-searches) runs without huts. The Java 1.21.4 village preset returned seeds 2 and 3 in the range 0–7. The check also covered double-hut inspection on seed 2120.
 
+### Cartographer’s Workshop
+
+The [Workshop](usage.md#cartographers-workshop) includes a first-visit example, Daylight and Candlelight themes, two map styles, rulers, seed filtering and sorting, previous/next inspection and temporary comparison pins. [Workshop checks](verification.md#workshop-checks) cover the distinction between a displayed example and actual matches.
+
 ### Composable conditions verified locally
 
 The CLI, loopback server and browser workers accept ordered [condition rows](architecture.md#ordered-conditions). The editor includes a villages-near-spawn preset and restores the last accepted settings. Local Chrome checks covered 22 browser scenarios, repeated rows through sharing and storage, and keyboard editing at desktop and mobile widths. The Rust tests compared all biome rules, shapes and spacings with scalar samples on both profiles. See [local verification](verification.md#local-verification).
@@ -41,7 +45,7 @@ Validate a surface-height provider per profile before adding point height, nearb
 Players should be able to pause a long scan, return to promising seeds and understand the results even after editing a recipe. These improvements can ship alongside the engine milestones.
 
 - **Search continuity** — Extend a capped search with a fresh budget while retaining results and favorites. Verify no gaps or duplicates against one uninterrupted scan, including after restoration.
-- **Result inspection** — Add keyboard navigation, list copy, expanded map and layer controls. Add height and dimension selection as providers become available. Preserve the evaluated version and target when handing off to a larger map.
+- **Result inspection** — Extend the existing previous/next controls with keyboard shortcuts, copy the filtered list and expand the map without losing the selected seed. Add height and dimension selection as providers become available. Preserve the evaluated version and target when handing off to a larger map.
 - **Explain a result** — For a single seed, show which conditions passed, the resolved target, distances to eligible structures and any sampling limits. Check a village just inside and just outside the radius.
 - **Recovery** — Add a user-reviewed diagnostics export and targeted reset. Test with unavailable storage and malformed saved data.
 

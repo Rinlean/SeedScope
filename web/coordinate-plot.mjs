@@ -262,6 +262,55 @@ function lookupTileBiome(tile, worldX, worldZ) {
   return tile.biomes[gz * tile.width + gx];
 }
 
+// Display-only inks. Sampling, matching, biome names and coordinates always use raw IDs.
+const ATLAS_INK = {
+  0:0x376080, 1:0xc6c57b, 2:0xe5b96c, 3:0x928a78, 4:0x487854, 5:0x3a695d,
+  6:0x79ad91, 7:0x548eb1, 10:0x96bed0, 11:0xafd9e4, 12:0xeeeadd, 14:0xae7184,
+  16:0xecd591, 21:0x647737, 23:0x8c9f54, 24:0x254965, 25:0xa69984, 26:0xddd5b7,
+  27:0x79a361, 29:0x345340, 30:0x769883, 32:0x567662, 34:0x50694e, 35:0xc4aa56,
+  36:0xb69547, 37:0xc46a48, 38:0xa7774c, 44:0x368da2, 45:0x3c7e98, 46:0x486888,
+  47:0x246779, 48:0x2a5974, 49:0x324763, 50:0x527b99, 129:0xd9cc62, 131:0xaca69c,
+  132:0x739c69, 140:0xb7dee4, 155:0x80a27c, 160:0x5f8171, 163:0xd5bc6a,
+  165:0xd48655, 168:0x84923f, 174:0x855b3c, 175:0x789446, 177:0xa6b962,
+  178:0x649888, 179:0xcccabb, 180:0xe2ddc6, 181:0xbfcbd5, 182:0x969d88,
+  183:0x20304a, 184:0x438c73, 185:0xdb94a3, 186:0x9691a1,
+};
+let atlasMode = true;
+try { atlasMode = localStorage.getItem("seedscope.palette") !== "canonical"; } catch {}
+
+// Small world-aligned engraving marks stay fixed while panning. Never draw over an edge.
+function inkSymbols(tile) {
+  const {offscreenCtx: ctx, width, height, biomes, originX, originZ} = tile;
+  for (let z = 3; z < height - 3; z++) {
+    for (let x = 3; x < width - 3; x++) {
+      const wx = x + originX, wz = z + originZ;
+      // One lightly offset motif per 19×17 sample cell, independent of tile boundaries.
+      const col = Math.floor(wx / 19), row = Math.floor(wz / 17);
+      const hash = Math.imul(col, 73856093) ^ Math.imul(row, 19349663);
+      if (wx - col * 19 !== 5 + (hash & 7) || wz - row * 17 !== 5 + ((hash >>> 8) & 7)) continue;
+      const i = z * width + x, id = biomes[i];
+      if ([i-3,i+3,i-3*width,i+3*width].some(j => biomes[j] !== id)) continue;
+      ctx.fillStyle = "#1435262b";
+      if ([6,184,0,7,24,44,45,46].includes(id)) {
+        ctx.fillRect(x-2,z,4,1);
+        ctx.fillRect(x,z+2,3,1);
+        if (id === 6 || id === 184) {
+          ctx.fillRect(x-1,z-2,1,2);
+          ctx.fillRect(x+1,z-3,1,3);
+        }
+      } else if ([4,5,27,29,30,32,34,160].includes(id)) {
+        ctx.fillRect(x,z-3,1,6);
+        ctx.fillRect(x-1,z-2,3,2);
+        ctx.fillRect(x-2,z,5,1);
+      } else if (id === 1 || id === 177) {
+        ctx.fillRect(x,z-1,1,2);
+        ctx.fillRect(x-2,z,1,1);
+        ctx.fillRect(x+2,z,1,1);
+      }
+    }
+  }
+}
+
 function paintTileOffscreen(tile, highlightIds) {
   const { width, height, biomes } = tile;
   if (!tile.offscreen) {
@@ -284,6 +333,14 @@ function paintTileOffscreen(tile, highlightIds) {
       let g = BIOME_RGB[id * 3 + 1];
       let b = BIOME_RGB[id * 3 + 2];
 
+      const ink = ATLAS_INK[id];
+      if (atlasMode && ink !== undefined) {
+        const edge = (gx && biomes[idx-1] !== id) || (gz && biomes[idx-width] !== id);
+        const shade = edge ? -26 : 0;
+        r = (ink >> 16) + shade;
+        g = ((ink >> 8) & 255) + shade;
+        b = (ink & 255) + shade;
+      }
       if (hasHighlight) {
         if (highlightIds.has(id)) {
           const isEdge =
@@ -312,6 +369,7 @@ function paintTileOffscreen(tile, highlightIds) {
     }
   }
   tile.offscreenCtx.putImageData(tile.imageData, 0, 0);
+  if (atlasMode && !hasHighlight) inkSymbols(tile);
 }
 
 function collectRecipeBiomeNames(recipe) {
@@ -553,9 +611,41 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   readoutEl.className = "plot-readout";
   footer.append(scaleEl, readoutEl);
 
-  field.append(toolbar, grid, highlightBar, structureBar, footer);
+  const retry = doc.createElement("button");
+  retry.type = "button";
+  retry.className = "button small retry-terrain";
+  retry.textContent = "Retry terrain";
+  retry.addEventListener("click", () => scheduleBiomeFetch(true));
+  const frame = doc.createElement("div");
+  frame.className = "survey-frame";
+  const rulers = doc.createElement("div");
+  rulers.className = "survey-rulers";
+  rulers.setAttribute("aria-hidden", "true");
+  frame.append(grid, rulers);
+  field.append(toolbar, frame, footer, retry);
+  const layers = doc.createElement("div");
+  layers.className = "map-layers";
+  const palette = doc.createElement("select");
+  palette.className = "plot-palette";
+  palette.id = "palette";
+  palette.add(new Option("Field atlas", "atlas"));
+  palette.add(new Option("Cubiomes colors", "canonical"));
+  palette.value = atlasMode ? "atlas" : "canonical";
+  const paletteLabel = doc.createElement("label");
+  paletteLabel.className = "plot-highlight-label";
+  paletteLabel.append("Map style", palette);
+  palette.addEventListener("change", () => {
+    atlasMode = palette.value === "atlas";
+    try { localStorage.setItem("seedscope.palette", palette.value); } catch {}
+    if (mapState.tile) {
+      paintTileOffscreen(mapState.tile, activeHighlightIds());
+      drawBiomeCanvas();
+    }
+  });
+  layers.append(paletteLabel, highlightBar, structureBar);
 
   const legend = doc.createElement("ul");
+  legend.id = "coordinates";
   legend.className = "plot-coordinates";
   legend.setAttribute("role", "list");
   legend.setAttribute("aria-label", "Exact coordinates");
@@ -595,6 +685,22 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     biomeBadge.hidden = true;
 
     rowBtn.append(symbol, name, " ", value, biomeBadge);
+    const afk = points.find(p => p.kind === "afk");
+    if (afk && point.kind === "hut") {
+      const distance = doc.createElement("small");
+      const blocks = Math.hypot(point.x - afk.x, point.z - afk.z);
+      distance.className = "hut-distance";
+      distance.textContent = blocks.toFixed(1) + " blocks from AFK";
+      if (recipe?.hutRadius > 0) {
+        distance.textContent = blocks.toFixed(1) + " / " + recipe.hutRadius + " blocks from AFK";
+        const scale = doc.createElement("span");
+        scale.className = "radius-scale";
+        scale.style.setProperty("--used", Math.min(100, 100 * blocks / recipe.hutRadius) + "%");
+        scale.title = "Hut radius: " + recipe.hutRadius + " blocks";
+        distance.append(scale);
+      }
+      rowBtn.append(distance);
+    }
     item.append(rowBtn);
     legend.append(item);
 
@@ -697,10 +803,22 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const viewMinZ = view.centerZ - view.halfSpan;
     const viewMaxZ = view.centerZ + view.halfSpan;
 
+    const ticks = doc.createDocumentFragment();
+    function tick(axis, value, percent) {
+      // Align labels with alternate grid lines and leave space for both corners.
+      if (percent < 7 || percent > 93 || value % (2 * scaleBlocks)) return;
+      const label = doc.createElement("span");
+      label.className = "tick-" + axis;
+      label.style.setProperty("--offset", percent.toFixed(3) + "%");
+      label.textContent = value;
+      ticks.append(label);
+    }
+
     // World-aligned subtle coordinate grid lines at scaleBlocks intervals.
     const firstX = Math.ceil(viewMinX / scaleBlocks) * scaleBlocks;
     for (let x = firstX; x <= viewMaxX; x += scaleBlocks) {
       const px = toPercentX(x);
+      tick("x", x, px);
       const line = doc.createElementNS(SVG_NS, "line");
       line.setAttribute("class", x === 0 ? "plot-grid-axis" : "plot-grid-line");
       line.setAttribute("x1", px.toFixed(3));
@@ -712,6 +830,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const firstZ = Math.ceil(viewMinZ / scaleBlocks) * scaleBlocks;
     for (let z = firstZ; z <= viewMaxZ; z += scaleBlocks) {
       const pz = toPercentZ(z);
+      tick("z", z, pz);
       const line = doc.createElementNS(SVG_NS, "line");
       line.setAttribute("class", z === 0 ? "plot-grid-axis" : "plot-grid-line");
       line.setAttribute("x1", "0");
@@ -780,6 +899,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       }
     }
 
+    rulers.replaceChildren(ticks);
     overlay.replaceChildren(fragment);
   }
 
@@ -1369,7 +1489,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   populateHighlightOptions();
   renderStructurePins();
   syncView();
-  mount.replaceChildren(field, legend);
+  mount.replaceChildren(field, legend, layers);
   if (mapState.showBiomes) {
     scheduleBiomeFetch(true);
   }

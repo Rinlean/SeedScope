@@ -143,6 +143,8 @@ fn bundled_asset(path: &str) -> Option<(&'static str, &'static str)> {
         ),
         "/app/styles.css" => ("text/css; charset=utf-8", include_str!("../web/styles.css")),
         "/app/wasm-abi.mjs" => (JAVASCRIPT, include_str!("../web/wasm-abi.mjs")),
+        "/app/workshop-art.js" => (JAVASCRIPT, include_str!("../web/workshop-art.js")),
+        "/app/workshop.js" => (JAVASCRIPT, include_str!("../web/workshop.js")),
         "/app/app.js" => (JAVASCRIPT, include_str!("../web/app.js")),
         "/app/coordinate-plot.mjs" => (JAVASCRIPT, include_str!("../web/coordinate-plot.mjs")),
         "/app/search-runner.mjs" => (JAVASCRIPT, include_str!("../web/search-runner.mjs")),
