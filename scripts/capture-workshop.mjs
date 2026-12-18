@@ -66,6 +66,18 @@ try {
   }
   await waitFor("document.documentElement.dataset.theme === 'dark'");
   await capture("dark");
+  await evaluate(`{
+    const palette = document.getElementById("palette");
+    const image = () => document.querySelector(".plot-biome-canvas").toDataURL();
+    const atlas = image();
+    const coordinates = document.getElementById("coordinates").textContent;
+    for (const choice of ["canonical","atlas"]) {
+      palette.value = choice;
+      palette.dispatchEvent(new Event("change"));
+      if ((choice === "atlas") !== (atlas === image())) throw Error("Map palette did not round trip");
+      if (coordinates !== document.getElementById("coordinates").textContent) throw Error("Map style changed coordinates");
+    }
+  }`);
   // A long recipe must never push the primary action below a short viewport.
   for (const [width, height] of [[1280, 720], [390, 740], [320, 640]]) {
     await resize(width, height);
@@ -101,6 +113,38 @@ try {
   await waitFor("document.getElementById('results').ariaBusy === 'false' && document.querySelectorAll('.inspect-result').length > 0");
   await evaluate("document.getElementById('results').scrollIntoView({block:'center'})");
   await capture("results");
+  await evaluate(`{
+    const $ = id => document.getElementById(id);
+    $("inspect-seed-0").click();
+    $("pin-seed").click();
+    $("next-match").click();
+    if ($("inspection-seed").textContent !== "2142" || !$("pinned-label").textContent.includes("2120") ||
+        !$("comparison-detail").textContent.includes("closer")) throw Error("Comparison mismatch");
+    $("ledger-toggle").click();
+    if ($("results-table-wrap").offsetHeight) throw Error("Open drawer after collapse");
+    $("result-inspection").scrollIntoView();
+  }`);
+  await waitFor(mapReady);
+  await evaluate("document.getElementById('theme').click()");
+  await capture("comparison");
+  await resize(390, 844);
+  await capture("comparison-phone");
+  await evaluate("document.getElementById('theme').click()");
+  await resize(1440, 1000);
+  await evaluate(`{
+    const $ = id => document.getElementById(id);
+    $("ledger-toggle").click();
+    $("previous-match").click();
+    if ($("inspection-seed").textContent !== "2120") throw Error("Cannot return to pinned seed");
+    $("unpin").click();
+    $("inspect-seed-0").closest("tr").querySelector(".favorite-result").click();
+    $("inspect-seed-2").closest("tr").querySelector(".favorite-result").click();
+    $("filter-favorites").click();
+    $("next-match").click();
+    if ($("inspection-seed").textContent !== "2260") throw Error("Filtered match was not skipped");
+    $("filter-favorites").click();
+    document.querySelectorAll(".favorite-result[aria-pressed=true]").forEach(button => button.click());
+  }`);
 
   // Use a larger range so a fast machine can still capture real worker progress.
   await evaluate(`{

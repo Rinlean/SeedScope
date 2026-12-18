@@ -1008,19 +1008,84 @@ function setProgress(scanned, total, rate = null) {
   if (rate !== null) $("rate-label").textContent = `${Math.round(rate).toLocaleString()} seeds/sec`;
 }
 
+// Keep a run-local reference. Row order and exact seed strings come from the ledger.
+let pinnedMatch = null;
+let visibleMatches = [];
+
+function maxHutDistance(result) {
+  return Math.max(...result.huts.map(([x, z]) => Math.hypot(x - result.afkX, z - result.afkZ)));
+}
+
+function updateMatchTools() {
+  const selected = state.selectedButton;
+  const active = selected?.classList.contains("inspect-result");
+  $("match-tools").hidden = !active;
+  $("comparison").hidden = !active || !pinnedMatch;
+  if (!active) return;
+  const result = state.inspected.result;
+  const idx = visibleMatches.indexOf(Number(selected.dataset.resultIndex));
+  $("match-position").textContent = idx < 0 ? "Filtered out" : (idx + 1) + " / " + visibleMatches.length;
+  $("previous-match").disabled = idx <= 0;
+  $("next-match").disabled = idx + 1 >= visibleMatches.length;
+  const same = pinnedMatch === result;
+  $("pin-seed").setAttribute("aria-pressed", String(same));
+  $("pin-seed").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
+  if (!pinnedMatch) return;
+  $("pinned-label").textContent = "Pinned seed " + pinnedMatch.seed;
+  if (state.resultConfig.mode === "general") {
+    $("comparison-detail").textContent = "Target X " + pinnedMatch.targetX + ", Z " + pinnedMatch.targetZ;
+  } else {
+    const base = maxHutDistance(pinnedMatch);
+    const delta = maxHutDistance(result) - base;
+    const difference = Math.abs(delta) < .05 ? "same distance" :
+      Math.abs(delta).toFixed(1) + " blocks " + (delta < 0 ? "closer" : "farther");
+    $("comparison-detail").textContent = "Farthest hut " + base.toFixed(1) + " blocks from AFK" +
+      (same ? "" : " · Current seed: " + difference);
+  }
+}
+
+function stepMatch(direction) {
+  const position = visibleMatches.indexOf(Number(state.selectedButton?.dataset.resultIndex));
+  const index = visibleMatches[position + direction];
+  if (index === undefined) return;
+  const button = $("inspect-seed-" + index);
+  inspectEntry(state.results[index], state.resultConfig, button, { focus: false });
+  saveWorkspace();
+  const wrap = $("results-table-wrap");
+  const row = button.closest("tr");
+  wrap.scrollTop += row.getBoundingClientRect().top - wrap.getBoundingClientRect().top - 44;
+  if ($(direction > 0 ? "next-match" : "previous-match").disabled) {
+    $(direction > 0 ? "previous-match" : "next-match").focus({ preventScroll: true });
+  }
+}
+
+$("previous-match").onclick = () => stepMatch(-1);
+$("next-match").onclick = () => stepMatch(1);
+$("pin-seed").onclick = () => {
+  pinnedMatch = pinnedMatch === state.inspected.result ? null : state.inspected.result;
+  updateMatchTools();
+};
+$("unpin").onclick = () => {
+  pinnedMatch = null;
+  updateMatchTools();
+  $("pin-seed").focus();
+};
+
 function applyResultsFavoriteFilter() {
   const filterButton = $("filter-favorites");
   filterButton.setAttribute("aria-pressed", String(state.filterResultsFavorites));
   filterButton.textContent = state.filterResultsFavorites ? "★ Starred only" : "☆ Starred only";
 
-  let visible = 0;
+  const visible = [];
   for (const row of $("results-body").rows) {
     const btn = row.querySelector(".favorite-result");
     const starred = btn?.getAttribute("aria-pressed") === "true";
     const hide = state.filterResultsFavorites && !starred;
     row.hidden = hide;
-    if (!hide) visible += 1;
+    if (!hide) visible.push(Number(btn.dataset.resultIndex));
   }
+  visibleMatches = visible;
+  updateMatchTools();
 
   if (state.results.length === 0) {
     $("empty-state").hidden = false;
@@ -1030,7 +1095,7 @@ function applyResultsFavoriteFilter() {
     return;
   }
 
-  if (state.filterResultsFavorites && visible === 0) {
+  if (state.filterResultsFavorites && visible.length === 0) {
     $("empty-state").hidden = false;
     $("results-table-wrap").hidden = true;
     $("empty-title").textContent = "No starred matches in this run";
@@ -1056,6 +1121,9 @@ function appendResults(results) {
     const row = document.createElement("tr");
     for (const value of resultCells(result, state.resultConfig)) {
       row.insertCell().textContent = value;
+    }
+    if (state.resultConfig.mode !== "general") {
+      row.insertCell().textContent = maxHutDistance(result).toFixed(1) + " blocks";
     }
     const resultIndex = state.results.length + index;
     const actions = document.createElement("div");
@@ -1130,6 +1198,7 @@ function inspectEntry(result, config, button, { focus = true, example = false } 
   syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
+  updateMatchTools();
   if (focus) {
     saveWorkspace();
     $("result-inspection-heading").focus();
@@ -1197,6 +1266,9 @@ function clearResults(config) {
   state.resultConfig = config;
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
+  pinnedMatch = null;
+  $("distance-header").hidden = config?.mode === "general";
+  $("ledger-toggle").setAttribute("aria-expanded", "true");
   state.inspected = null;
   $("result-inspection-heading").textContent = "Selected result";
   state.filterResultsFavorites = false;

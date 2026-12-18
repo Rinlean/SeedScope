@@ -24,6 +24,12 @@ Open [the local web app](http://127.0.0.1:7878/app/), select **Witch Hut ×2** u
 
 For the CLI alone, run `cargo run --release --locked -- search 10000 --mode double --threads 2`.
 
+## Compare two seeds
+
+Inspect a match, pin it, then step through the results with the arrows. In the default 10,000-seed search, seed **2142** has a farthest hut 8.6 blocks closer to its candidate AFK point than seed **2120** does.
+
+![Daylight map with seed 2142 and pinned comparison against seed 2120](brag-output/composition/assets/captures/comparison.png)
+
 ## Showcase
 
 These captures show the Cartographer’s Workshop redesign on this branch. The live site may look different. [Watch the 20-second walkthrough](brag-output/brag.mp4).

@@ -4,9 +4,15 @@
 
 ## Cartographer’s Workshop
 
-The first visit opens a verified example for Java 1.21.4. Seed **2120** shows two witch huts and a candidate AFK point. Select **Coordinates** to inspect the exact positions. Each hut’s bar compares its horizontal distance from the candidate AFK point with your hut radius. For seed 2120, each hut center is 108.8 blocks away within a 128-block radius. The example does not start a scan or count as a search result. Open **Search recipe** on smaller screens to edit the conditions and run the search.
+The first visit opens a verified example for Java 1.21.4. Seed **2120** shows two witch huts and a candidate AFK point. Select **Inspector** to inspect the exact positions. Each hut’s bar compares its horizontal distance from the candidate AFK point with your hut radius. For seed 2120, each hut center is 108.8 blocks away within a 128-block radius. The example does not start a scan or count as a search result. Open **Search recipe** on smaller screens to edit the conditions and run the search.
 
 Choose **Daylight** or **Candlelight** in the header. The browser remembers your choice, the last valid recipe and the selected result when its saved session is available. Opening **About** keeps the current search running. Return to the finder to check progress.
+
+### Compare search results
+
+Select **Inspect** in Matching seeds, then **Pin seed**. The arrows move through visible matches in result order, including when **Starred only** is active. For hut searches, the comparison uses the farthest hut center from each seed’s own candidate AFK point. For General searches the pinned target coordinates stay visible. A pin lasts until you unpin, replace it, start a new run or reload. Use favorites to save seeds for later.
+
+Choose **Map style** under Map layers to switch between **Field atlas** and **Cubiomes colors**. Field atlas is the default. Its reeds, trees and grass marks represent biome types, not individual blocks or structures. Both styles use the same samples and coordinates. Rulers follow the map as you zoom and pan. Collapse **Matching seeds** to put the table away without losing the current selection.
 
 ## Prerequisites
 

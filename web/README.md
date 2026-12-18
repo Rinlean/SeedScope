@@ -13,3 +13,5 @@ The release executable bundles the UI files at `/app/`. The user guide also desc
 - [Build the standalone WASM prototype](../spikes/wasm-double-hut/README.md)
 
 The form wiring is in `app.js`. Keep new controls in sync with the fields the engine actually evaluates. The [roadmap](../docs/roadmap.md#next-work-in-order) tracks planned search controls and acceptance checks.
+
+See the [design reference library](../docs/design-references/index.html) for the source studies and icon previews. The recipe, copy, inspector, search and ledger icons use [Pixelarticons 2.4.2](../docs/design-references/pixelarticons/LICENSE) by Gerrit Halfmann. The license is included in the application HTML.

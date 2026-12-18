@@ -21,6 +21,6 @@ The second command copies the new stills and three original canvas exports into 
 
 ## Credits
 
-The SeedScope UI, sprites, wordmark and workshop scene come from the project. The renderer synthesizes an original 20-second bell and bass score from the notes in `score()`. The new cut uses no recorded samples or voiceover. The legacy draft references an older track whose distribution rights have not been verified.
+The sprites, wordmark and workshop scene come from SeedScope. UI captures include [Pixelarticons by Gerrit Halfmann](../docs/design-references/pixelarticons/LICENSE). The renderer synthesizes an original 20-second bell and bass score from the notes in `score()`. The new cut uses no recorded samples or voiceover. The legacy draft references an older track whose distribution rights have not been verified.
 
 The original HyperFrames [draft](composition/draft.html), scene fragments, background and unused sound effects remain available for reference. The current cut uses [render.py](composition/render.py) and FFmpeg instead of rendering that older timeline.

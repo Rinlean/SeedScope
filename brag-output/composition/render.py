@@ -149,7 +149,7 @@ def movie(music):
         ("dark", "Candlelight", "Two huts.\nOne seed.", "Explore seed 2120 on the\nJava 1.21.4 biome map."),
         ("scan", "Search", "Scan the\nrange.", "A 1,000,000-seed scan\nin progress."),
         ("results", "Results", "Check the\nmatches.", "A separate run across\n10,000 seeds."),
-        ("light", "Daylight", "Measure the\ndistance.", "Seed 2120  /  AFK candidate\nX −96    Z −360"),
+        ("comparison", "Compare", "Keep 2120\nin view.", "Seed 2142’s farthest hut\nis 8.6 blocks closer to AFK."),
         ("about", "SeedScope", "Find your\nnext world.", "Workshop preview build"),
     ]
     frames = []
@@ -191,7 +191,7 @@ def movie(music):
 if __name__ == "__main__":
     SHOTS.mkdir(exist_ok=True)
     shots = {}
-    for key in ("dark","light","scan","results","about","scene","wordmark","spyglass"):
+    for key in ("dark","light","scan","results","comparison","comparison-phone","about","scene","wordmark","spyglass"):
         path = SHOTS / (key+".png")
         if len(sys.argv) > 1:
             shutil.copyfile(Path(sys.argv[1]) / path.name, path)

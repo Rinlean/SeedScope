@@ -103,7 +103,7 @@ h1 { margin: 0 0 8px; font-size: clamp(32px, 5vw, 54px); letter-spacing: -.055em
 
 .plot-highlight-bar { margin-top: 8px; }
 .plot-highlight-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; font-weight: 600; }
-.plot-highlight-select { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; color: var(--text); background: var(--panel-2); font: 500 11px/1.3 Inter, ui-sans-serif, system-ui, sans-serif; }
+:is(.plot-highlight-select,.plot-palette) { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; color: var(--text); background: var(--panel-2); font: 500 11px/1.3 Inter, ui-sans-serif, system-ui, sans-serif; }
 .plot-highlight-select:disabled { opacity: .45; cursor: not-allowed; }
 .plot-structure-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .plot-structure-bar[hidden] { display: none; }
@@ -239,7 +239,7 @@ body {background:var(--wood);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
 .recipe-rail .card {box-shadow:none;background:none;border:0;padding:16px 20px;margin:0}
 .finder-top,.radii,.finder-footer,.limit-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .field {font-size:13px;gap:5px;min-width:0;color:var(--text);font-weight:600}
-.field select,.field input,.favorites-filter,.plot-highlight-select {
+.field select,.field input,.favorites-filter,:is(.plot-highlight-select,.plot-palette) {
   height:37px;padding:6px 9px;border-radius:5px;border-color:var(--control-edge);font:400 14px "Segoe UI",sans-serif;
 }
 .field input {font-family:Consolas,monospace}
@@ -304,7 +304,7 @@ button:active:not(:disabled) {translate:0 1px}
 #coordinate-plot {grid-template-columns:minmax(0,1fr) minmax(212px,27%);gap:20px}
 .plot-field {max-width:700px;margin:auto;min-width:0}
 #inspector[aria-expanded=false] + #coordinate-plot {grid-template-columns:1fr}
-#inspector[aria-expanded=false] + #coordinate-plot .plot-coordinates,.plot-field:not([data-biome-state=error]) .retry-terrain {display:none}
+.plot-field:not([data-biome-state=error]) .retry-terrain {display:none}
 .plot-toolbar {margin-bottom:12px}
 .plot-tool-btn {min-height:32px;font:600 13px "Segoe UI",sans-serif;padding:4px 10px}
 .plot-nav-group {gap:6px}
@@ -383,4 +383,160 @@ code,td,.seed-range input {font-family:Consolas,monospace}
   .thread-field {grid-column:1/-1}
   .plot-coordinates {grid-template-columns:1fr}
   .row-toolbar .field {min-width:120px}
+}
+
+/* The map and ledger share a work surface. Keep the terrain square at every zoom. */
+:root {
+  --wood:#e4ded0; --panel:#fcf8ef; --panel-2:#fffdf8;
+  --survey:#1a3936; --survey-ink:#eff1dc; --survey-line:#51716a;
+  --survey-gold:#f4c97b; --paper-edge:#bba784;
+}
+:root[data-theme=dark] {
+  --wood:#151b19; --panel:#242a26; --panel-2:#1b201e; --border:#414941;
+  --control-edge:#56615a; --wash:#323b34; --paper-edge:#515b50;
+  --survey:#122824; --survey-line:#39544c;
+}
+.topbar {background:#192a26; border-bottom:1px solid #b88b51; height:66px}
+.topbar nav a.active {box-shadow:inset 0 -1px #efbb69}
+#theme {background:transparent;border-color:#716548}
+.shell {width:100%;max-width:1840px;padding:0;gap:0;grid-template-columns:clamp(330px,26vw,410px) minmax(0,1fr)}
+.recipe-rail {border:0;border-right:1px solid var(--paper-edge);border-radius:0;box-shadow:none}
+.recipe-rail .card {border-radius:0}
+#recipe-toggle {display:flex;align-items:center;gap:10px;padding-block:17px}
+#recipe-toggle::after {margin-left:auto}
+#recipe-toggle[aria-expanded=false]::after {margin-left:auto}
+.tool-symbol {width:20px;height:20px;vertical-align:middle;flex-shrink:0}
+.button .tool-symbol {width:16px;height:16px;margin-right:6px}
+#start-search .tool-symbol {width:20px;height:20px}
+#theme .tool-symbol {margin-right:4px}
+#result-inspection {padding:0;gap:0 12px;border:0;border-radius:0;margin:0;box-shadow:none}
+#result-inspection>.card-heading {padding:15px 0 15px 22px}
+#result-inspection-heading {font:600 14px "Segoe UI",sans-serif;text-transform:none;color:var(--muted)}
+.inspection-seed code {font-size:23px}
+#inspector {margin-right:18px}
+#inspection-recipe,#inspection-target {padding:0 22px 12px;color:var(--muted);border:none}
+#inspection-empty {padding:16px 22px;margin:0;border:0;border-top:1px solid var(--border);border-radius:0}
+#coordinate-plot {
+  display:grid;gap:0;align-items:stretch;background:var(--survey);
+  grid-template-columns:minmax(0,1fr) clamp(240px,20vw,320px);
+  grid-template-rows:1fr auto;
+}
+#coordinate-plot:empty {display:none}
+.plot-field {
+  grid-column:1;grid-row:1/3;align-self:start;max-width:none;margin:0;
+  color:var(--survey-ink);padding:14px 22px 12px;
+  background-image:linear-gradient(#d9f8c807 1px,transparent 1px),linear-gradient(90deg,#d9f8c807 1px,transparent 1px);
+  background-size:24px 24px;
+}
+.plot-toolbar,.survey-frame,.plot-footer {width:min(100%,max(380px,100dvh - 348px),800px);margin-inline:auto}
+.plot-toolbar {margin-bottom:12px}
+.plot-tool-btn {background:var(--survey);color:var(--survey-ink);border-color:var(--survey-line);border-radius:4px}
+.plot-toolbar .plot-tool-btn:hover:not(:disabled) {background:#34574d}
+.plot-toolbar .plot-tool-btn[aria-pressed=true] {background:#34574d;color:#fff1c8;border-color:#739083}
+.plot-direction,.plot-scale,.plot-readout {color:#c5d7cd}
+.survey-frame {position:relative;padding:22px;background:#10231f;border:1px solid var(--survey-line);box-shadow:0 6px 15px #07191455}
+.survey-frame::before,.survey-frame::after {position:absolute;color:var(--survey-gold);font:600 12px Consolas,monospace}
+.survey-frame::before {content:'X';top:3px;right:6px}
+.survey-frame::after {content:'Z';bottom:4px;left:6px}
+.survey-rulers {position:absolute;inset:22px;pointer-events:none;font:11px Consolas,monospace;color:#d3dfd1}
+.survey-rulers span {position:absolute}
+.tick-x {left:var(--offset);top:-19px;transform:translateX(-50%)}
+.tick-z {top:var(--offset);left:-12px;transform:translate(-50%,-50%) rotate(-90deg)}
+.plot-grid {border-radius:0;outline:1px solid #b7ceae70}
+.plot-grid-line {stroke:#15362c55;stroke-width:.16}
+.plot-grid-axis {stroke:#f6efc777;stroke-width:.32}
+.plot-match-link {stroke:#1c3b31;stroke-width:1.6}
+.plot-ring--afk {stroke:#fff4bd;stroke-width:1.6}
+.plot-footer {display:grid;grid-template-columns:1fr;padding:0 23px;align-items:center;min-height:28px}
+.plot-scale,.plot-readout {grid-area:1/1}
+.plot-readout {margin-left:32%}
+.plot-scale {width:100%;color:var(--survey-gold)}
+.plot-scale::before {width:var(--scale-size)}
+.plot-readout {text-align:right;overflow-wrap:anywhere}
+.plot-coordinates,.map-layers {grid-column:2;background:var(--panel);padding:0 18px;min-width:0}
+.plot-coordinates {border-top:1px solid var(--border);padding-top:16px}
+.plot-coordinates::before,.map-layers::before {
+  display:block;font:normal 17px Survey,monospace;color:var(--brass);margin:0 0 6px;
+}
+.plot-coordinates::before {content:'COORDINATES'}
+.map-layers::before {content:'MAP LAYERS'}
+.plot-coordinate-btn {padding:12px 4px;gap:4px 8px}
+.plot-coordinate-btn code {font-size:14px}
+.plot-coordinate-btn .plot-point-biome {color:var(--green)}
+.map-layers {padding-block:16px;border-top:1px solid var(--border)}
+.plot-highlight-label {display:block;font-size:12px}
+:is(.plot-highlight-select,.plot-palette) {display:block;width:100%;margin-top:5px}
+.plot-structure-chip {border-radius:4px;min-height:30px}
+#inspector[aria-expanded=false] + #coordinate-plot .plot-coordinates {display:none}
+#inspector[aria-expanded=false] + #coordinate-plot .map-layers {grid-column:1;grid-row:3;display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:8px 16px}
+#inspector[aria-expanded=false] + #coordinate-plot .map-layers::before {display:none}
+#inspector[aria-expanded=false] + #coordinate-plot .plot-highlight-label {display:flex}
+#inspector[aria-expanded=false] + #coordinate-plot .plot-highlight-bar {margin:0;min-width:0;flex:1 1 240px}
+#inspector[aria-expanded=false] + #coordinate-plot :is(.plot-highlight-select,.plot-palette) {margin:0}
+#match-tools {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#match-position {font:13px Consolas,monospace;padding:0 4px}
+#comparison {order:2;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;width:100%;background:var(--selection);padding:8px 22px;font-size:13px;margin:0 0 10px}
+#pinned-label {font:600 14px Consolas,monospace;overflow-wrap:anywhere}
+#unpin {margin-left:auto}
+#pin-seed[aria-pressed=true] {color:var(--green);background:var(--selection)}
+.inspection-back {padding:5px 20px;font-size:13px}
+.stats-grid {display:flex;flex-wrap:wrap;gap:0;background:var(--panel);border-block:1px solid var(--border)}
+.stat-card {display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex:1 1 auto;padding:10px 20px;box-shadow:none;border:0;border-radius:0}
+.stat-card strong {font-size:14px;margin:0;font-variant-numeric:tabular-nums}
+.stat-card span,.stat-card small {font-size:12px}
+.progress-track {flex:1;min-width:42px;background:var(--border)}
+#results,#favorites {border-radius:0;margin:0;padding:16px 22px;border:0;border-bottom:1px solid var(--border);box-shadow:none}
+#ledger-toggle {display:flex;align-items:center;gap:8px;text-transform:uppercase;font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+#ledger-toggle::after {content:' −';color:var(--brass)}
+#ledger-toggle[aria-expanded=false]::after {content:' +'}
+#results:has(#ledger-toggle[aria-expanded=false]) :is(.table-wrap,.empty-state) {display:none}
+#results:has(#ledger-toggle[aria-expanded=false]) .results-heading {margin:0}
+#results-table-wrap {max-height:clamp(210px,30dvh,430px);scrollbar-width:thin}
+#results th {position:sticky;top:0;background:var(--panel);z-index:1}
+#results tr:has(.inspect-result[aria-pressed=true]) {background:var(--selection)}
+#results tr:hover {background:var(--wash)}
+#results td {padding:7px 8px;font-size:13px}
+#results td:first-child {font-weight:bold}
+.atlas .empty-state {padding:14px;border:none;border-top:1px solid var(--border);border-radius:0}
+@media(min-width:901px) {
+  .recipe-rail {position:sticky;top:0;max-height:calc(100dvh - 66px);overflow:auto;scrollbar-width:thin}
+  .recipe-rail .finder {padding-top:12px}
+  .recipe-rail:has(#recipe-toggle[aria-expanded=false]) .controls {display:none}
+}
+@media(max-width:1150px) {
+  #coordinate-plot {grid-template-columns:1fr}
+  .plot-coordinates,.map-layers {grid-column:1;grid-row:auto}
+  .plot-coordinates::before {grid-column:1/-1}
+  .map-layers {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+}
+@media(max-width:900px) {
+  .topbar {height:auto}
+  .shell {grid-template-columns:minmax(0,1fr)}
+  .recipe-rail {border-right:0}
+  #recipe-toggle {padding:12px 16px}
+  .plot-field {padding:10px}
+  #result-inspection {gap:8px;padding:12px 0 0}
+  #result-inspection>.card-heading {padding:0 0 0 14px}
+  #inspection-recipe,#inspection-target {padding:0 14px 4px;font-size:12px}
+  #match-tools {padding-left:14px}
+  #inspector {margin:0 12px 0 auto}
+  #results,#favorites {padding:16px}
+  .plot-coordinates {padding:12px 14px}
+  .map-layers {padding:12px 14px}
+  .plot-nav-group {gap:4px}
+  .stat-card {padding:8px 14px}
+  .plot-toolbar,.survey-frame,.plot-footer {width:min(100%,600px)}
+  .inspection-seed {max-width:calc(100% - 30px);margin-left:8px}
+  #copy-seed,#favorite-selected {margin-left:8px}
+}
+@media(max-width:520px) {
+  .plot-direction {display:none}
+  #comparison {display:grid;grid-template-columns:1fr auto;gap:6px}
+  #comparison-detail {grid-column:1/-1}
+  #unpin {grid-column:2;grid-row:1}
+  .plot-nav-group {width:100%;justify-content:space-between}
+  .plot-tool-btn {padding:3px 5px;font-size:12px;min-width:32px}
+  .survey-rulers {font-size:10px}
+  .plot-footer {flex-wrap:wrap}
+  #comparison {padding:10px 14px}
 }

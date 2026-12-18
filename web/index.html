@@ -8,6 +8,29 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <!-- Pixelarticons 2.4.2
+MIT License
+
+Copyright (c) 2019 Gerrit Halfmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+    -->
     <header class="topbar">
       <a class="brand" href="#finder" aria-label="SeedScope home">
         <canvas id="spyglass" aria-hidden="true"></canvas>
@@ -15,7 +38,7 @@
       </a>
       <canvas id="panorama" aria-hidden="true"></canvas>
       <nav aria-label="Main navigation">
-        <a class="active" href="#finder">Seed finder</a>
+        <a class="active" href="#finder">Workspace</a>
         <a href="#results">Results</a>
         <a href="#favorites">Favorites</a>
         <a href="#about">About</a>
@@ -26,7 +49,7 @@
 
     <main class="shell" id="finder">
       <div class="recipe-rail">
-        <h1><button id="recipe-toggle" aria-controls="search-form" aria-expanded="true">Search recipe</button></h1>
+        <h1><button id="recipe-toggle" aria-controls="search-form" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M17 18h5v2h-5v2h-2v-6h2v2Zm-4 2H2v-2h11v2Zm-4-5H7v-2H2v-2h5V9h2v6Zm13-2H11v-2h11v2Zm-7-9h7v2h-7v2h-2V2h2v2Zm-4 2H2V4h9v2Z"/></svg>Search recipe</button></h1>
         <form class="finder card" id="search-form" novalidate>
           <div class="finder-top">
             <label class="field"><span>Version</span><select id="version"><option value="1.21.4">Java 1.21.4</option><option value="1.21.1">Java 1.21.1</option></select></label>
@@ -92,7 +115,9 @@
           </div>
           <div class="search-actions">
             <button type="button" class="button" id="toggle-search" hidden>Stop</button>
-            <button type="submit" class="button primary search-button" id="start-search">Search seeds</button>
+            <button type="submit" class="button primary search-button" id="start-search"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+  <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
+</svg>Search seeds</button>
           </div>
           <p class="row-error" id="storage-warning" role="alert"></p>
           <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
@@ -125,28 +150,48 @@
           <div id="inspection-details" hidden>
             <div class="inspection-seed-row">
               <div class="inspection-seed"><code id="inspection-seed" aria-label="Seed number"></code></div>
-              <button type="button" class="button small" id="copy-seed">Copy seed</button>
+              <button type="button" class="button small" id="copy-seed"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+  <path d="M8 6h12v2H8zM4 2h12v2H4zm2 6h2v12H6zM2 4h2v12H2zm6 16h12v2H8zM20 8h2v12h-2zm-4-4h2v2h-2zM4 16h2v2H4z"/>
+</svg>Copy seed</button>
               <button type="button" class="button small" id="favorite-selected" aria-pressed="false">☆ Favorite</button>
               <span id="copy-seed-status" role="status"></span>
             </div>
+            <div id="match-tools" hidden>
+              <button class="button small" id="pin-seed" aria-pressed="false">Pin seed</button>
+              <button class="button small" id="previous-match" aria-label="Previous visible match">←</button>
+              <span id="match-position" aria-live="polite"></span>
+              <button class="button small" id="next-match" aria-label="Next visible match">→</button>
+            </div>
+            <div id="comparison" hidden>
+              <span id="pinned-label"></span>
+              <span id="comparison-detail"></span>
+              <button id="unpin" class="button small">Unpin</button>
+            </div>
             <p id="inspection-recipe"></p>
             <p id="inspection-target" hidden></p>
-            <button class="button small" id="inspector" aria-controls="coordinates" aria-expanded="true">Coordinates</button>
+            <button class="button small" id="inspector" aria-controls="coordinates" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+  <path d="M7 2h10v2H7zM5 4h2v2H5zm14 0h-2v2h2zM7 17h2v2H7zm2 2h2v2H9zm6-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zm-6-7h2v3H5zm12 0h2v3h-2zM3 6h2v8H3zm18 0h-2v8h2zM10 6h4v2h-4zM8 8h2v4H8zm2 4h4v2h-4zm4-4h2v4h-2z"/>
+</svg>Inspector</button>
             <div id="coordinate-plot"></div>
             <a class="inspection-back" id="inspection-back" href="#results">Back to selected result</a>
           </div>
         </section>
 
+      <section class="stats-grid" aria-label="Search statistics">
+        <article class="stat-card"><span>Search progress</span><strong id="progress-label">0%</strong><div class="progress-track"><div id="progress-bar"></div></div></article>
+        <article class="stat-card"><span>Seeds scanned</span><strong id="scanned-label">0</strong><small id="rate-label">Waiting to start</small></article>
+        <article class="stat-card"><span>Search mode</span><strong id="mode-label">Quad hut</strong><small>Biome-confirmed results</small></article>
+      </section>
       <section class="results card" id="results">
         <div class="results-heading">
           <div class="card-heading">
-            <div><h2>Matching seeds</h2><p id="results-status">Confirmed matches from the current search</p></div>
+            <div><h2><button id="ledger-toggle" aria-expanded="true" aria-controls="results-table-wrap empty-state"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M4 20h2v2H2V6h2v14Zm12 0h2v2h-4v-2h-2v-2h2V8h-2V6h4v14Zm-8 0H6v-2h2v2Zm12 0h-2v-2h2v2ZM10 4h2v2h-2v10h2v2H8V4H6V2h4v2Zm12 14h-2V4h-2V2h4v16ZM6 6H4V4h2v2Zm12 0h-2V4h2v2Z"/></svg>Matching seeds</button></h2><p id="results-status">Confirmed matches from the current search</p></div>
           </div>
           <div class="results-actions"><span class="result-count"><strong id="result-count">0</strong> found</span><button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button><button type="button" class="button small" id="export-results" disabled>↓ Export CSV</button></div>
         </div>
         <div class="empty-state" id="empty-state"><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
         <div class="table-wrap" hidden id="results-table-wrap">
-          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th>Actions</th></tr></thead><tbody id="results-body"></tbody></table>
+          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th id="distance-header">Farthest hut</th><th>Actions</th></tr></thead><tbody id="results-body"></tbody></table>
         </div>
       </section>
 
@@ -170,11 +215,7 @@
         </div>
       </section>
 
-      <section class="stats-grid" aria-label="Search statistics">
-        <article class="stat-card"><span>Search progress</span><strong id="progress-label">0%</strong><div class="progress-track"><div id="progress-bar"></div></div></article>
-        <article class="stat-card"><span>Seeds scanned</span><strong id="scanned-label">0</strong><small id="rate-label">Waiting to start</small></article>
-        <article class="stat-card"><span>Search mode</span><strong id="mode-label">Quad hut</strong><small>Biome-confirmed results</small></article>
-      </section>
+
       <span id="matches-label" hidden></span>
       </div>
     </main>

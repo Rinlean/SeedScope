@@ -24,6 +24,12 @@
     button.onclick = () => button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
   }
   const wide = !matchMedia("(max-width: 900px)").matches;
+  disclosure("ledger-toggle", true);
+  function expandLedger() {
+    byId("ledger-toggle").setAttribute("aria-expanded", "true");
+  }
+  document.querySelector('nav a[href="#results"]').addEventListener("click", expandLedger);
+  byId("inspection-back").addEventListener("click", expandLedger);
   disclosure("inspector", wide);
   disclosure("recipe-toggle", wide);
   const finder = byId("finder");
@@ -31,6 +37,7 @@
   let previousFocus;
   function navigate() {
     const hash = location.hash || "#finder";
+    if (hash === "#results" || hash.startsWith("#inspect-seed-")) expandLedger();
     const showAbout = hash === "#about";
     document.querySelectorAll("nav a").forEach(link => link.classList.toggle("active", link.hash === hash));
     if (showAbout) previousFocus = document.activeElement;
