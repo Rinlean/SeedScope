@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="docs/assets/hero-banner.png" alt="SeedScope — Find biome-confirmed witch-hut clusters for Minecraft Java 1.21.1 and 1.21.4" width="100%" />
+  <img src="docs/assets/hero-banner.png" alt="SeedScope — Find your next world" width="100%" />
 </p>
 
 # SeedScope
 
-SeedScope is a Minecraft seed search tool that began as a school project demo based on [Furina-star/mc-seed-finder](https://github.com/Furina-star/mc-seed-finder).
+[Open SeedScope](https://seedscope-ahc.pages.dev/) to search Minecraft Java 1.21.1 and 1.21.4 Overworld seeds. Searches run locally in your browser using WebAssembly and Web Workers.
 
-Search Minecraft Java 1.21.1 and 1.21.4 Overworld seeds by biome, village count or structure cluster with [General mode](docs/usage.md#general-searches). The double and quad witch-hut modes also report hut coordinates and a candidate AFK point. General mode is available in local builds pending deployment.
+Use [General mode](docs/usage.md#general-searches) to combine biome, village count and structure conditions. For a witch farm, search for two or four huts and inspect their distances from a candidate AFK point.
 
-The public browser app is live at [seedscope-ahc.pages.dev](https://seedscope-ahc.pages.dev/) and runs the supported Java witch-hut searches entirely in your browser via WebAssembly and Web Workers (no hosted search API or local install). The native executable also serves the same browser UI and API on loopback. The project aims for the search and result-inspection capabilities of [Chunk Base Seed Finder](https://www.chunkbase.com/apps/seed-finder), including support for both editions over time.
+SeedScope began as a school project based on [Furina-star/mc-seed-finder](https://github.com/Furina-star/mc-seed-finder).
 
 ## Quick start
 
@@ -26,22 +26,22 @@ For the CLI alone, run `cargo run --release --locked -- search 10000 --mode doub
 
 ## Showcase
 
-These draft visuals show an earlier version of the local witch-hut search. [Watch the walkthrough with audio](brag-output/brag.mp4).
+These captures show the Cartographer’s Workshop redesign on this branch. The live site may look different. [Watch the 20-second walkthrough](brag-output/brag.mp4).
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="SeedScope animated product walkthrough: recipe setup, parallel scan, and Seed 54382 quad witch-hut coordinate plot" width="100%" />
+  <img src="docs/assets/demo.gif" alt="A live million-seed search and the results of a separate 10,000-seed run" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/ui-showcase.png" alt="SeedScope local web app inspecting verified quad witch-hut Seed 54382 with its equal-scale coordinate plot and matching seeds table" width="100%" />
+  <img src="docs/assets/ui-showcase.png" alt="Seed 2120 in Daylight with both witch huts marked on the biome map" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/features-bento.png" alt="SeedScope feature overview: double and quad clusters, biome and village filters, flexible targets, 64-bit seed precision, shareable recipes, and CLI/Web/WASM runtimes" width="100%" />
+  <img src="docs/assets/features-bento.png" alt="Field guide to seed 2120 and its double hut layout" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/pipeline-architecture.png" alt="SeedScope 4-stage search pipeline: Candidate Placement, Parallel Geometry Filter, Cubiomes Biome Validation, and Confirmed Output" width="100%" />
+  <img src="docs/assets/pipeline-architecture.png" alt="Browser, native web and CLI searches share the Rust evaluator" width="100%" />
 </p>
 
 ## Documentation
