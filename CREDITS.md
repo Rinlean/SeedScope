@@ -21,6 +21,6 @@ The native app uses [Rayon](https://github.com/rayon-rs/rayon) for parallel work
 
 ## Screenshots and walkthrough
 
-The [capture script](scripts/capture-workshop.mjs) records SeedScope’s interface. The [renderer](brag-output/composition/render.py) uses [Pillow](https://python-pillow.org/) and [FFmpeg](https://ffmpeg.org/) to create the README graphics and video. It draws text using locally installed Georgia, Calibri and Consolas and synthesizes the soundtrack. The repository does not bundle those font files. See the [production notes](brag-output/brag-plan.md) for the separate HyperFrames draft and its GSAP dependency.
+The [capture script](scripts/capture-workshop.mjs) records SeedScope’s interface. The [renderer](scripts/render-media.py) uses [Pillow](https://python-pillow.org/) and [FFmpeg](https://ffmpeg.org/) to create the README graphics and video. It draws text using locally installed Georgia, Calibri and Consolas and synthesizes the soundtrack. The repository does not bundle those font files. See [Rebuilding the showcase](docs/media.md) for the capture and rendering steps.
 
 SeedScope is an independent Minecraft utility. Mojang and Microsoft do not sponsor or endorse it.

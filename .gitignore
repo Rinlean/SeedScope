@@ -1,8 +1,5 @@
 /target
 /.wrangler
 
-# OpenSpec-generated assistant skills
-/.agents/skills/.openspec-target
-/.agents/skills/openspec/
-/.agents/skills/openspec-*/
+/.agents/
 /openspec

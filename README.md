@@ -30,11 +30,11 @@ For the CLI alone, run `cargo run --release --locked -- search 10000 --mode doub
 
 Inspect a match, pin it, then step through the results with the arrows. In the default 10,000-seed search, seed **2142** has a farthest hut 8.6 blocks closer to its candidate AFK point than seed **2120** does.
 
-![Daylight map with seed 2142 and pinned comparison against seed 2120](brag-output/composition/assets/captures/comparison.png)
+![Daylight map with seed 2142 and pinned comparison against seed 2120](docs/assets/comparison.png)
 
 ## Showcase
 
-Cartographer’s Workshop opens with seed **2120**. Use **Find seed** to filter matches, sort by farthest hut and pin one result for comparison. [Watch the 20-second walkthrough](brag-output/brag.mp4).
+Cartographer’s Workshop opens with seed **2120**. Use **Find seed** to filter matches, sort by farthest hut and pin one result for comparison. [Watch the 20-second walkthrough](docs/assets/walkthrough.mp4).
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="A live million-seed search and the results of a separate 10,000-seed run" width="100%" />

@@ -1,4 +1,4 @@
-"""Render the README plates and workshop film. See ../brag-plan.md."""
+"""Render the README images and walkthrough. See ../docs/media.md."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -8,13 +8,10 @@ import wave
 from array import array
 import shutil
 import subprocess
-import sys
 
-HERE = Path(__file__).resolve().parent
-OUT = HERE.parent
-DOCS = OUT.parent / "docs" / "assets"
-ASSETS = HERE / "assets"
-SHOTS = ASSETS / "captures"
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs" / "assets"
+SHOTS = ROOT / "target" / "captures"
 
 GOLD, PAPER, INK, MOSS = "#efbb69", "#fff0cd", "#1d1916", "#a5ceb0"
 LINE = "#705239"
@@ -150,7 +147,7 @@ def movie(music):
         ("scan", "Search", "Scan the\nrange.", "A 1,000,000-seed scan\nin progress."),
         ("results", "Results", "Check the\nmatches.", "A separate run across\n10,000 seeds."),
         ("comparison", "Compare", "Keep 2120\nin view.", "Seed 2142’s farthest hut\nis 8.6 blocks closer to AFK."),
-        ("about", "SeedScope", "Find your\nnext world.", "Workshop preview build"),
+        ("about", "SeedScope", "Find your\nnext world.", "Java 1.21.1 and 1.21.4"),
     ]
     frames = []
     for i,(key,chapter,title,copy) in enumerate(chapters):
@@ -164,14 +161,13 @@ def movie(music):
             label(im,78,708+j*59,line,39)
         frame(im,shots[key],(590,95,1872,985))
         frames.append(im)
-    frames[0].save(OUT / "brag.jpg",quality=95,subsampling=0)
     tiny = [f.resize((960,540),Image.Resampling.LANCZOS).quantize(256) for f in frames]
     tiny[0].save(DOCS / "demo.gif", save_all=True, append_images=tiny[1:], duration=3500, loop=0, disposal=2)
 
     cmd = ["ffmpeg","-hide_banner","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgb24",
            "-s","1920x1080","-r","30","-i","pipe:0","-i",str(music),"-af",
            "volume=0.28,afade=t=in:d=0.5,afade=t=out:st=18:d=2","-t","20","-c:a","aac",
-           "-c:v","libx264","-threads","4","-crf","17","-pix_fmt","yuv420p","-movflags","+faststart",str(OUT/"brag.mp4")]
+           "-c:v","libx264","-threads","4","-crf","17","-pix_fmt","yuv420p","-movflags","+faststart",str(DOCS / "walkthrough.mp4")]
     with subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
         for i,im in enumerate(frames):
             for n in range(120):
@@ -189,13 +185,12 @@ def movie(music):
 
 
 if __name__ == "__main__":
-    SHOTS.mkdir(exist_ok=True)
-    shots = {}
-    for key in ("dark","light","scan","results","results-phone","comparison","comparison-phone","about","scene","wordmark","spyglass"):
-        path = SHOTS / (key+".png")
-        if len(sys.argv) > 1:
-            shutil.copyfile(Path(sys.argv[1]) / path.name, path)
-        shots[key] = Image.open(path)
+    if not SHOTS.is_dir():
+        raise SystemExit("Run node scripts/capture-workshop.mjs first.")
+    DOCS.mkdir(parents=True, exist_ok=True)
+    keys = ("dark", "light", "scan", "results", "comparison", "about", "scene", "wordmark", "spyglass")
+    shots = {key: Image.open(SHOTS / f"{key}.png") for key in keys}
+    shutil.copyfile(SHOTS / "comparison.png", DOCS / "comparison.png")
     graphics()
     with tempfile.TemporaryDirectory() as folder:
         music = Path(folder) / "workshop.wav"

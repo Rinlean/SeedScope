@@ -1,3 +1,0 @@
-Two witch huts, one Java 1.21.4 seed. Explore seed 2120 in SeedScope’s Cartographer’s Workshop preview and compare the hut centers with the candidate AFK point at X −96, Z −360.
-
-Try the public seed finder at https://seedscope-ahc.pages.dev/
