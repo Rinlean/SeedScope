@@ -1,24 +1,26 @@
 # Roadmap
 
-[Feature comparison](seed-finder-parity.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md)
+[Verification guide](verification.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md)
 
 ## Status
 
 As of 17 December 2026, the [public app](https://seedscope-ahc.pages.dev/) searches Java 1.21.1 and 1.21.4 Overworld seeds in browser workers. The Rust CLI and loopback server provide the native reference. The static release was checked on desktop Chrome, mobile emulation and a Poco F5 running Fennec.
 
-The [audited deployment](seed-finder-parity.md) requires huts. Local builds now offer [General mode](usage.md#general-searches) for target biomes, nearby biomes, diversity, village counts, structure counts and clusters. Publish the rebuilt ABI 9 bundle together and recheck the public app before marking it live.
+On 18 December 2026 the [public browser check](verification.md#public-browser-checks) confirmed that [General mode](usage.md#general-searches) runs without huts. The Java 1.21.4 village preset returned seeds 2 and 3 in the range 0–7. The check also covered double-hut inspection on seed 2120.
 
 ### Composable conditions verified locally
 
-The CLI, loopback server and browser workers accept ordered [condition rows](architecture.md#ordered-conditions). The editor includes a villages-near-spawn preset and restores the last accepted settings. Local Chrome checks covered 22 parity scenarios, repeated rows through sharing and storage, and keyboard editing at desktop and mobile widths. The Rust tests compared all biome rules, shapes and spacings with scalar samples on both profiles. See [local verification](seed-finder-parity.md#local-verification).
+The CLI, loopback server and browser workers accept ordered [condition rows](architecture.md#ordered-conditions). The editor includes a villages-near-spawn preset and restores the last accepted settings. Local Chrome checks covered 22 browser scenarios, repeated rows through sharing and storage, and keyboard editing at desktop and mobile widths. The Rust tests compared all biome rules, shapes and spacings with scalar samples on both profiles. See [local verification](verification.md#local-verification).
 
 The production biome radius stays at 128 blocks. One full 2,048-block square took 8.2 seconds [natively](../spikes/nearby-biome/README.md) and 10.6 seconds [in WASM](../spikes/nearby-biome/wasm.md). Both measurements used step 1 and include all 16,785,409 samples.
 
 ## Next work in order
 
+Prioritize questions players can answer about a world. For each new search rule, define what counts as a match, show the measurement in the inspector and provide a reproducible example. Use [versioned Minecraft fixtures](verification.md#verify-a-search-rule) to check generation and compare native and browser results to catch implementation differences.
+
 ### 1. Measure connected biomes and islands
 
-Revise the earlier connected-area draft before implementation. The [reference guide](https://www.chunkbase.com/apps/seed-finder) distinguishes the component containing the target from any component intersecting a nearby area. Measure selected biome sets in chunk-area units. Use the search boundary to select patches and continue measuring beyond it. Specify connectivity, conversion, sampling and an explicit outcome for incomplete measurements.
+A player choosing a base site may want a large forest underfoot or a large forest within walking distance. Let them choose whether the patch must contain the target or just intersect the search area. Measure selected biome sets in chunk-area units. Use the search boundary to select patches and continue measuring beyond it. Specify connectivity, conversion, sampling and an explicit outcome for incomplete measurements.
 
 **Acceptance** — Test a patch with only one in-range block, a mixed-biome component, diagonal contact and an incomplete island. Label a biome-based island estimate and document treatment of rivers, oceans and limits. Keep surface terrain claims separate.
 
@@ -34,12 +36,13 @@ Validate a surface-height provider per profile before adding point height, nearb
 
 **Acceptance** — Compare coast, mountain and plain samples with generated worlds. Record errors and check thresholds on both sides of the boundary.
 
-## Path to parity
+## Continue a search and compare results
 
-These workflow improvements can ship alongside the engine milestones.
+Players should be able to pause a long scan, return to promising seeds and understand the results even after editing a recipe. These improvements can ship alongside the engine milestones.
 
 - **Search continuity** — Extend a capped search with a fresh budget while retaining results and favorites. Verify no gaps or duplicates against one uninterrupted scan, including after restoration.
 - **Result inspection** — Add keyboard navigation, list copy, expanded map and layer controls. Add height and dimension selection as providers become available. Preserve the evaluated version and target when handing off to a larger map.
+- **Explain a result** — For a single seed, show which conditions passed, the resolved target, distances to eligible structures and any sampling limits. Check a village just inside and just outside the radius.
 - **Recovery** — Add a user-reviewed diagnostics export and targeted reset. Test with unavailable storage and malformed saved data.
 
 ## Shipped behavior and engineering evidence
