@@ -540,3 +540,98 @@ code,td,.seed-range input {font-family:Consolas,monospace}
   .plot-footer {flex-wrap:wrap}
   #comparison {padding:10px 14px}
 }
+
+/* Paired inputs, units, and secondary actions follow the same type scale. */
+.recipe-rail .field>span:first-child,.recipe-rail .field,.target-label {font-weight:500}
+.recipe-rail .field select,.recipe-rail .field input,.match-filter input {
+  border:1px solid var(--control-edge);border-radius:6px;background-color:var(--panel-2);
+  box-shadow:0 1px 2px #17120b08;transition:border-color .15s;
+}
+.recipe-rail .field :is(select,input):hover:not(:disabled),.match-filter input:hover {border-color:var(--brass)}
+.recipe-rail .unit-input input {padding-right:60px}
+.unit-input span {
+  font:12px/1.2 "Segoe UI",sans-serif;right:0;top:0;height:100%;display:flex;align-items:center;
+  padding-inline:8px;border-left:1px solid var(--border);background:color-mix(in srgb,var(--wash) 52%,transparent);
+  border-radius:0 6px 6px 0;
+}
+.recipe-rail .target[aria-pressed=true] {box-shadow:inset 0 -2px var(--green)}
+.range-heading {grid-column:1/-1;font-size:15px}
+.range-heading,.condition-heading strong {font-weight:650}
+.recipe-rail .finder-footer {row-gap:9px}
+.recipe-rail .finder-footer .field {align-self:stretch}
+.recipe-rail .finder-footer #share-recipe {display:inline-flex;align-items:center;justify-content:end}
+.recipe-rail #add-row {border-color:var(--control-edge);background:var(--panel-2);font-size:13px}
+.recipe-rail #add-row:hover {background:var(--selection);color:var(--green)}
+.recipe-tools .button {font-size:13px;color:var(--muted)}
+.recipe-rail .recipe-tools {margin-block:6px 0}
+.recipe-rail .finder-footer {margin-top:10px}
+.recipe-rail .tip {font-size:13px;line-height:1.55}
+#results .results-heading {gap:12px;margin-bottom:14px}
+.results-actions {gap:8px}
+.match-filter {position:relative;flex:1 1 150px;min-width:120px}
+.match-filter svg {position:absolute;left:10px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--muted);pointer-events:none}
+.match-filter input {width:100%;height:36px;color:var(--text);padding:6px 8px 6px 34px;font:14px "Segoe UI",sans-serif}
+input::placeholder {color:var(--muted);opacity:.87}
+#results .result-count {white-space:nowrap;margin-right:6px;font-size:13px;font-variant-numeric:tabular-nums}
+#results .results-actions .button {min-height:36px}
+#results-table-wrap {border:1px solid var(--border);border-radius:7px;max-height:clamp(272px,43dvh,560px)}
+#results th {background:var(--wash);text-transform:none;color:var(--muted);font-size:13px;font-weight:600;padding:0 12px;height:42px}
+#results th button {
+  font:inherit;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;cursor:pointer;
+  color:inherit;background:none;border:0;padding:8px 0;
+}
+#results th button::after {content:'↕';font:15px/1 system-ui}
+#results th[aria-sort=ascending] button::after {content:'↑'}
+#results th[aria-sort=descending] button::after {content:'↓'}
+#results th[aria-sort],#results th button:hover {color:var(--green)}
+#results td {padding:8px 12px;line-height:1.5;font-family:Consolas,monospace;font-size:14px}
+#results td:first-child {font-weight:600}
+#results td:nth-child(4) {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+#results td:nth-child(2),#results td:nth-child(3),#results th:nth-child(2),#results th:nth-child(3) {text-align:right;white-space:nowrap}
+#results tr:last-child td {border-bottom:none}
+#results :is(td,th):last-child {text-align:right}
+#results .row-actions {justify-content:end}
+#results .row-actions button {font-family:"Segoe UI",sans-serif}
+#results .row-actions .favorite-result {background:none;border-color:transparent;font-size:18px;line-height:1;padding:4px 6px}
+#results .row-actions .inspect-result {color:var(--green);background:var(--selection);border:1px solid transparent;padding:6px 14px}
+#results .inspect-result:hover,#results .inspect-result[aria-pressed=true] {border-color:var(--green)}
+#results .distance-cell {white-space:nowrap;min-width:118px;font-size:13px}
+.distance-cell::after {
+  display:block;content:"";height:4px;border-radius:2px;margin-top:4px;
+  background:linear-gradient(to right,var(--brass) var(--fraction),var(--border) var(--fraction));
+}
+#results:has(#ledger-toggle[aria-expanded=false]) .match-filter {display:none}
+#results:has(#ledger-toggle[aria-expanded=false]) .results-heading {margin:0}
+@media(max-width:1150px) {
+  #results .results-actions {width:100%;flex-wrap:wrap}
+  #results .match-filter {max-width:340px}
+}
+@media(max-width:720px) {
+  #results .results-actions {display:grid;grid-template-columns:1fr 1fr}
+  #results .match-filter {grid-column:1/-1;grid-row:1;max-width:none}
+  #results .result-count {grid-column:1/-1}
+  #results .match-filter input,#results .results-actions .button {min-height:44px}
+  #results-table-wrap {max-height:60dvh}
+  #results table,#results thead,#results tbody {display:block}
+  #results thead {position:sticky;top:0;z-index:2;background:var(--wash)}
+  #results tr {display:grid;grid-template-columns:1fr 1fr;align-items:center;border-bottom:1px solid var(--border);padding:10px;gap:6px}
+  #results thead tr {padding:0 10px}
+  #results th {position:static}
+  #results th button {font-size:12px;gap:4px}
+  #results .distance-cell::before {content:"Farthest hut";font:12px "Segoe UI",sans-serif;color:var(--muted)}
+  #results th:not(:first-child):not(#distance-header) {display:none}
+  #results th,#results td {border:none;padding:0;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  #results td:first-child,#results td:nth-child(4),#results td:last-child {grid-column:1/-1}
+  #results td:first-child {font-size:16px;color:var(--green)}
+  #results td:nth-child(2),#results td:nth-child(3) {text-align:left;font-size:13px}
+  #results td:nth-child(2)::before {content:'AFK X ';color:var(--muted)}
+  #results td:nth-child(4)::before {content:'Huts  ';color:var(--muted)}
+  #results .general-ledger td:nth-child(2)::before {content:'Target X '}
+  #results .general-ledger td:nth-child(3)::before {content:'Target Z '}
+  #results .general-ledger td:nth-child(4)::before {content:none}
+  #results td:nth-child(3)::before {content:'AFK Z ';color:var(--muted)}
+  #results .distance-cell {grid-column:1/-1;display:flex;align-items:center;gap:12px}
+  .distance-cell::after {flex:1;margin:0}
+  #results .row-actions button {min-height:44px;min-width:44px}
+  #results .row-actions .inspect-result {flex:1}
+}

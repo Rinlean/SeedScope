@@ -10,7 +10,11 @@ Choose **Daylight** or **Candlelight** in the header. The browser remembers your
 
 ### Compare search results
 
-Select **Inspect** in Matching seeds, then **Pin seed**. The arrows move through visible matches in result order, including when **Starred only** is active. For hut searches, the comparison uses the farthest hut center from each seed’s own candidate AFK point. For General searches the pinned target coordinates stay visible. A pin lasts until you unpin, replace it, start a new run or reload. Use favorites to save seeds for later.
+Use **Find seed** to filter by part of a seed number. Combine it with **Starred only** to narrow the list further. Select **Seed** or **Farthest hut** to sort ascending, select again for descending, then once more for scan order. Farthest hut is available in hut modes. The bar shows how much of the configured radius the farthest hut uses.
+
+The arrows follow the filtered, sorted view. **Export CSV** always includes all matches from the run in scan order. A new search resets the view.
+
+Select **Inspect** in Matching seeds, then **Pin seed**. For hut searches, the comparison uses the farthest hut center from each seed’s own candidate AFK point. For General searches the pinned target coordinates stay visible. A pin lasts until you unpin, replace it, start a new run or reload. Use favorites to save seeds for later.
 
 Choose **Map style** under Map layers to switch between **Field atlas** and **Cubiomes colors**. Field atlas is the default. Its reeds, trees and grass marks represent biome types, not individual blocks or structures. Both styles use the same samples and coordinates. Rulers follow the map as you zoom and pan. Collapse **Matching seeds** to put the table away without losing the current selection.
 

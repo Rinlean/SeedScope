@@ -191,7 +191,7 @@ def movie(music):
 if __name__ == "__main__":
     SHOTS.mkdir(exist_ok=True)
     shots = {}
-    for key in ("dark","light","scan","results","comparison","comparison-phone","about","scene","wordmark","spyglass"):
+    for key in ("dark","light","scan","results","results-phone","comparison","comparison-phone","about","scene","wordmark","spyglass"):
         path = SHOTS / (key+".png")
         if len(sys.argv) > 1:
             shutil.copyfile(Path(sys.argv[1]) / path.name, path)

@@ -1345,6 +1345,28 @@ try {
   assert.deepEqual(completedReloaded.restoredComplete.rows, bigUninterrupted.rows);
   assert.equal(completedReloaded.countWithTwo, "2");
   assert.deepEqual(completedReloaded.reloadedFirstRows, bigUninterrupted.rows);
+  // A view sort must never truncate exact i64 seeds or change session/CSV order.
+  const sortedView = await evalExpr("sort and filter exact seeds", `(async () => {
+    const $ = id => document.getElementById(id);
+    const sort = document.querySelector('[data-sort="seed"]');
+    sort.click();
+    sort.click();
+    const rows = Array.from($("results-body").rows);
+    const seeds = rows.map(row => row.cells[0].textContent);
+    rows[0].querySelector(".inspect-result").click();
+    $("next-match").click();
+    const inspected = $("inspection-seed").textContent;
+    $("match-query").value = seeds[0];
+    $("match-query").dispatchEvent(new Event("input"));
+    const visible = rows.filter(row => !row.hidden).length;
+    $("export-results").click();
+    const csv = await window.__downloads.at(-1).blob.text();
+    return { seeds, inspected, visible, csv };
+  })()`);
+  assert.deepEqual(sortedView.seeds, bigUninterrupted.rows.map(row => row[0]).reverse());
+  assert.equal(sortedView.inspected, sortedView.seeds[1]);
+  assert.equal(sortedView.visible, 1);
+  assert.deepEqual(sortedView.csv.trimEnd().split("\n").slice(1).map(row => row.split(",")[0]), [...sortedView.seeds].reverse());
   console.log(`ok saved-session-reload-resume (paused at ${pausedBeforeReload.pausedScanned}/160000 -> reloaded -> resumed exact ${bigUninterrupted.rows.length} >2^53 matches)`);
 
   // Optional scan time limit (max_time): validation + clean stop without stale worker chunks across WASM, native /app/, and static ?api=

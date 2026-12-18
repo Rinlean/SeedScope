@@ -112,7 +112,35 @@ try {
   await evaluate("document.getElementById('start-search').click()");
   await waitFor("document.getElementById('results').ariaBusy === 'false' && document.querySelectorAll('.inspect-result').length > 0");
   await evaluate("document.getElementById('results').scrollIntoView({block:'center'})");
+  await evaluate(`{
+    const sort = document.querySelector('[data-sort="distance"]');
+    sort.click();
+    const distances = Array.from(document.getElementById('results-body').rows, r => Number(r.dataset.distance));
+    if (!distances.length || distances.some((n,i) => i && n < distances[i-1])) throw Error("Distance order");
+  }`);
   await capture("results");
+  await resize(390, 844);
+  await evaluate("document.getElementById('results').scrollIntoView()");
+  await capture("results-phone");
+  await resize(1440, 1000);
+  await evaluate(`{
+    const $ = id => document.getElementById(id);
+    const sort = document.querySelector('[data-sort="distance"]');
+    const query = $("match-query");
+    const rows = () => Array.from($("results-body").rows).filter(r => !r.hidden);
+    sort.click();
+    if (rows().some((r,i,a) => i && Number(r.dataset.distance) > Number(a[i-1].dataset.distance))) throw Error("Descending order");
+    sort.click();
+    if (rows()[0].cells[0].textContent !== "2120") throw Error("Scan order");
+    query.value = "2120";
+    query.dispatchEvent(new Event("input"));
+    if (rows().length !== 1 || rows()[0].cells[0].textContent !== "2120") throw Error("Seed filter");
+    query.value = "999999999999999";
+    query.dispatchEvent(new Event("input"));
+    if ($("empty-state").hidden || rows().length) throw Error("Empty seed filter");
+    query.value = "";
+    query.dispatchEvent(new Event("input"));
+  }`);
   await evaluate(`{
     const $ = id => document.getElementById(id);
     $("inspect-seed-0").click();

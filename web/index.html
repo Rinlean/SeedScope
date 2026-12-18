@@ -101,8 +101,9 @@ SOFTWARE.
             </div>
           </div>
           <div class="finder-footer">
+            <strong class="range-heading">Seed range</strong>
             <label class="field">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
-            <label class="field">Scan seeds <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
+            <label class="field">Seeds to scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
             <details class="limits">
               <summary>Threads &amp; limits</summary>
               <div class="limit-fields">
@@ -111,7 +112,9 @@ SOFTWARE.
                 <label class="field">Max time (s) <input id="max-time" type="number" min="1" max="3600" step="1" inputmode="numeric" placeholder="∞" /></label>
               </div>
             </details>
-            <button type="button" class="button secondary" id="share-recipe">Share recipe</button>
+            <button type="button" class="button secondary" id="share-recipe"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+  <path d="M8 6h12v2H8zM4 2h12v2H4zm2 6h2v12H6zM2 4h2v12H2zm6 16h12v2H8zM20 8h2v12h-2zm-4-4h2v2h-2zM4 16h2v2H4z"/>
+</svg>Share recipe</button>
           </div>
           <div class="search-actions">
             <button type="button" class="button" id="toggle-search" hidden>Stop</button>
@@ -187,11 +190,25 @@ SOFTWARE.
           <div class="card-heading">
             <div><h2><button id="ledger-toggle" aria-expanded="true" aria-controls="results-table-wrap empty-state"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M4 20h2v2H2V6h2v14Zm12 0h2v2h-4v-2h-2v-2h2V8h-2V6h4v14Zm-8 0H6v-2h2v2Zm12 0h-2v-2h2v2ZM10 4h2v2h-2v10h2v2H8V4H6V2h4v2Zm12 14h-2V4h-2V2h4v16ZM6 6H4V4h2v2Zm12 0h-2V4h2v2Z"/></svg>Matching seeds</button></h2><p id="results-status">Confirmed matches from the current search</p></div>
           </div>
-          <div class="results-actions"><span class="result-count"><strong id="result-count">0</strong> found</span><button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button><button type="button" class="button small" id="export-results" disabled>↓ Export CSV</button></div>
+          <div class="results-actions">
+            <span class="result-count" aria-live="polite"><strong id="result-count">0</strong> found</span>
+            <label class="match-filter"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+  <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
+</svg><input id="match-query" type="search" placeholder="Find seed…" aria-label="Find seed in this run" autocomplete="off" /></label>
+            <button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button><button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button></div>
         </div>
         <div class="empty-state" id="empty-state"><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
         <div class="table-wrap" hidden id="results-table-wrap">
-          <table><thead><tr><th>Seed</th><th>AFK X</th><th>AFK Z</th><th>Hut coordinates</th><th id="distance-header">Farthest hut</th><th>Actions</th></tr></thead><tbody id="results-body"></tbody></table>
+          <table aria-label="Matching seeds">
+            <thead><tr>
+              <th scope="col"><button type="button" data-sort="seed">Seed</button></th>
+              <th scope="col">AFK X</th><th scope="col">AFK Z</th>
+              <th scope="col">Hut coordinates</th>
+              <th scope="col" id="distance-header"><button type="button" data-sort="distance">Farthest hut</button></th>
+              <th scope="col">Actions</th>
+            </tr></thead>
+            <tbody id="results-body"></tbody>
+          </table>
         </div>
       </section>
 

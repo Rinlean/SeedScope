@@ -506,7 +506,7 @@ function syncResultFavoriteButtons() {
     button.textContent = starred ? "★" : "☆";
     button.setAttribute("aria-label", `${starred ? "Remove favorite" : "Favorite"} seed ${result.seed}`);
   }
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 }
 
 function filteredFavorites() {
@@ -1071,19 +1071,74 @@ $("unpin").onclick = () => {
   $("pin-seed").focus();
 };
 
-function applyResultsFavoriteFilter() {
+// Sort the displayed rows only. Sessions, result IDs and CSV retain scan order.
+let ledgerSort = null;
+const sortButtons = document.querySelectorAll("#results [data-sort]");
+function orderLedger(firstNew = 0) {
+  const body = $("results-body");
+  const rows = Array.from(body.rows);
+  const key = ledgerSort?.key;
+  const direction = ledgerSort?.descending ? -1 : 1;
+  const keys = key ? state.results.map(result => key === "seed" ? BigInt(result.seed) : maxHutDistance(result)) : [];
+  rows.sort((left, right) => {
+    const a = Number(left.dataset.index), b = Number(right.dataset.index);
+    if (!key) return a - b;
+    const x = keys[a], y = keys[b];
+    return x === y ? a - b : (x < y ? -direction : direction);
+  });
+  // Only move incoming rows during a live scan so existing controls retain focus.
+  let next = null;
+  for (const row of rows.reverse()) {
+    if (Number(row.dataset.index) >= firstNew && row.nextElementSibling !== next) {
+      body.insertBefore(row, next);
+    }
+    next = row;
+  }
+}
+
+function setLedgerSort(sort) {
+  ledgerSort = sort;
+  for (const button of sortButtons) {
+    const th = button.closest("th");
+    if (button.dataset.sort === sort?.key) {
+      th.setAttribute("aria-sort", sort.descending ? "descending" : "ascending");
+    } else th.removeAttribute("aria-sort");
+  }
+}
+
+for (const button of sortButtons) {
+  button.addEventListener("click", () => {
+    const key = button.dataset.sort;
+    const repeat = key === ledgerSort?.key;
+    setLedgerSort(repeat && ledgerSort.descending ? null : { key, descending: repeat });
+    orderLedger();
+    applyResultFilters();
+    $("results-table-wrap").scrollTop = 0;
+  });
+}
+$("match-query").addEventListener("input", () => {
+  applyResultFilters();
+  $("results-table-wrap").scrollTop = 0;
+});
+
+function applyResultFilters() {
   const filterButton = $("filter-favorites");
   filterButton.setAttribute("aria-pressed", String(state.filterResultsFavorites));
   filterButton.textContent = state.filterResultsFavorites ? "★ Starred only" : "☆ Starred only";
 
+  const query = $("match-query").value.trim();
   const visible = [];
   for (const row of $("results-body").rows) {
     const btn = row.querySelector(".favorite-result");
     const starred = btn?.getAttribute("aria-pressed") === "true";
-    const hide = state.filterResultsFavorites && !starred;
+    const hide = (state.filterResultsFavorites && !starred) ||
+      (query !== "" && !String(state.results[row.dataset.index].seed).includes(query));
     row.hidden = hide;
     if (!hide) visible.push(Number(btn.dataset.resultIndex));
   }
+  const total = state.results.length.toLocaleString();
+  $("result-count").textContent = query || state.filterResultsFavorites
+    ? visible.length.toLocaleString() + " of " + total : total;
   visibleMatches = visible;
   updateMatchTools();
 
@@ -1095,11 +1150,11 @@ function applyResultsFavoriteFilter() {
     return;
   }
 
-  if (state.filterResultsFavorites && visible.length === 0) {
+  if (visible.length === 0) {
     $("empty-state").hidden = false;
     $("results-table-wrap").hidden = true;
-    $("empty-title").textContent = "No starred matches in this run";
-    $("empty-detail").textContent = "Star a result or disable Starred only to see all confirmed matches.";
+    $("empty-title").textContent = query ? "No matching seed numbers" : "No starred matches in this run";
+    $("empty-detail").textContent = query ? "Try fewer digits or clear the seed filter." : "Star a result or disable Starred only to see all confirmed matches.";
   } else {
     $("empty-state").hidden = true;
     $("results-table-wrap").hidden = false;
@@ -1123,9 +1178,15 @@ function appendResults(results) {
       row.insertCell().textContent = value;
     }
     if (state.resultConfig.mode !== "general") {
-      row.insertCell().textContent = maxHutDistance(result).toFixed(1) + " blocks";
+      const distance = maxHutDistance(result);
+      row.dataset.distance = String(distance);
+      const cell = row.insertCell();
+      cell.className = "distance-cell";
+      cell.textContent = distance.toFixed(1) + " blocks";
+      cell.style.setProperty("--fraction", Math.min(100, 100 * distance / state.resultConfig.hutRadius) + "%");
     }
     const resultIndex = state.results.length + index;
+    row.dataset.index = String(resultIndex);
     const actions = document.createElement("div");
     actions.className = "row-actions";
 
@@ -1154,6 +1215,7 @@ function appendResults(results) {
   }
   $("results-body").append(rows);
   for (const result of results) state.results.push(result);
+  if (ledgerSort) orderLedger(state.results.length - results.length);
   updateResultCount();
 }
 
@@ -1231,10 +1293,10 @@ async function copySelectedSeed() {
 
 function updateResultCount() {
   $("matches-label").textContent = state.results.length.toLocaleString();
-  $("result-count").textContent = state.results.length.toLocaleString();
+  for (const button of sortButtons) button.disabled = state.results.length < 2;
   $("export-results").disabled = state.results.length === 0;
   $("filter-favorites").disabled = state.results.length === 0;
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 }
 
 function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
@@ -1243,7 +1305,7 @@ function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
   $("results-status").textContent = resultsStatus;
   $("empty-title").textContent = emptyTitle;
   $("empty-detail").textContent = emptyDetail;
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 }
 
 function syncSearchButtons() {
@@ -1267,7 +1329,10 @@ function clearResults(config) {
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   pinnedMatch = null;
+  setLedgerSort(null);
+  $("match-query").value = "";
   $("distance-header").hidden = config?.mode === "general";
+  $("results-table-wrap").classList.toggle("general-ledger", config?.mode === "general");
   $("ledger-toggle").setAttribute("aria-expanded", "true");
   state.inspected = null;
   $("result-inspection-heading").textContent = "Selected result";
@@ -1782,7 +1847,7 @@ $("results-body").addEventListener("click", (event) => {
 });
 $("filter-favorites").addEventListener("click", () => {
   state.filterResultsFavorites = !state.filterResultsFavorites;
-  applyResultsFavoriteFilter();
+  applyResultFilters();
 });
 $("copy-seed").addEventListener("click", copySelectedSeed);
 $("favorite-selected").addEventListener("click", () => {

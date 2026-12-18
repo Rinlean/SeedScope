@@ -6,7 +6,7 @@ Design for technical players who want to know where both huts are and how far th
 | --- | --- | --- |
 | 0–4 | dark.png | Candlelight opens on Java 1.21.4 seed 2120. |
 | 4–8 | scan.png | A live search spans one million seeds. |
-| 8–12 | results.png | A separate completed search covers 10,000 seeds. |
+| 8–12 | results.png | A separate 10,000-seed run is sorted by farthest hut distance. |
 | 12–16 | comparison.png | Daylight compares seed 2142 with pinned seed 2120. |
 | 16–20 | about.png | The illustrated workshop closes the preview. |
 
