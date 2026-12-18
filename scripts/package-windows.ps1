@@ -23,6 +23,8 @@ $license = Join-Path $repo 'oracle/cubiomes/LICENSE'
 $outputDir = Join-Path $repo 'target'
 $archivePath = Join-Path $outputDir 'SeedScope-windows-x64.zip'
 $tempPath = Join-Path $outputDir ([guid]::NewGuid().ToString() + '.zip')
+$revision = git -C $repo rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the source revision.' }
 $readme = @'
 SeedScope for Windows x64
 
@@ -37,6 +39,8 @@ Quick check: Select Witch Hut x2 and Origin (0, 0). Use start seed 0,
 count 10000, target radius 512, and flat radius 128. Start the search.
 Seed 2120 should appear with AFK X/Z (-96, -360).
 
+SeedScope software is licensed under MPL-2.0. See LICENSE.txt.
+Source code: https://github.com/Rinlean/SeedScope/tree/{0}
 See Cubiomes-LICENSE.txt for the Cubiomes MIT license.
 '@
 
@@ -49,9 +53,10 @@ try {
     try {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $executable, 'SeedScope.exe')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $license, 'Cubiomes-LICENSE.txt')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $repo 'LICENSE'), 'LICENSE.txt')
         $writer = [System.IO.StreamWriter]::new($zip.CreateEntry('README.txt').Open())
         try {
-            $writer.WriteLine($readme)
+            $writer.WriteLine(($readme -f $revision))
         } finally {
             $writer.Dispose()
         }

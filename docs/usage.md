@@ -15,6 +15,7 @@ Cargo builds the included C source through `build.rs`. The browser prototype has
 Run `./scripts/package-windows.ps1` from PowerShell with the Windows build
 prerequisites installed. The script builds the x64 executable with the
 Visual C++ runtime linked in and writes `target/SeedScope-windows-x64.zip`.
+The archive includes both licenses and a source link in `README.txt`. Build releases from a clean, published Git commit so the link matches the executable.
 Extract it, run `./SeedScope.exe serve`, and open the printed address.
 
 ## Local web app

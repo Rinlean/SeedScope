@@ -22,6 +22,7 @@ const chromePath = process.argv[3] ?? "C:/Program Files/Google/Chrome/Applicatio
 
 const EXPECTED_FILES = [
   "Cubiomes-LICENSE.txt",
+  "LICENSE.txt",
   "app.js",
   "coordinate-plot.mjs",
   "index.html",
@@ -76,6 +77,9 @@ assert.ok(monotonic >= Math.floor(start * 1e6) && monotonic <= performance.now()
 assert.equal(clock_time_get(99, 1n, 8), 28);
 
 const indexHtml = files.get("index.html").toString("utf8");
+assert.deepEqual(files.get("LICENSE.txt"), await readFile(new URL("../LICENSE", import.meta.url)));
+assert.ok(indexHtml.includes('href="./LICENSE.txt"'));
+assert.match(indexHtml, /href="https:\/\/github\.com\/Rinlean\/SeedScope\/tree\/[a-f0-9]{40}"/);
 assert.doesNotMatch(indexHtml, /\b(?:src|href)\s*=\s*["']\//i, "index.html must not contain root-absolute asset URLs");
 
 // The default static bundle uses independent Web Workers and must not use shared-memory primitives.

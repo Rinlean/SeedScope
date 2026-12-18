@@ -39,4 +39,10 @@ Bug reports, verified seed fixtures, documentation fixes, and pull requests are 
 
 The CLI and local web app support Java 1.21.1 and 1.21.4 Overworld searches around world origin `(0, 0)`, estimated spawn, or custom X/Z coordinates. Custom targets accept Overworld or Nether coordinates. Optional biome filters check the evaluated target and cluster center independently. The local web app plots confirmed coordinates for each selected seed. See the [accuracy limits](docs/architecture.md#accuracy-and-coverage) before using a result in Minecraft.
 
+## License and credits
+
+SeedScope's original software, including the Rust engine and browser client, is licensed under the [Mozilla Public License 2.0](LICENSE) (SPDX `MPL-2.0`). This grant covers code only. Documentation, artwork and branding are outside its scope.
+
+Thanks to the [original school project contributors](https://github.com/Furina-star/mc-seed-finder/graphs/contributors) and [SeedScope contributors](https://github.com/Rinlean/SeedScope/graphs/contributors). Third-party code retains its own license.
+
 Biome validation uses [Cubiomes by Cubitect](https://github.com/Cubitect/cubiomes). Its MIT notice is included with the [vendored source](oracle/cubiomes/LICENSE).

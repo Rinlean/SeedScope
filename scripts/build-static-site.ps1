@@ -4,7 +4,7 @@ Builds a self-contained static SeedScope web bundle using relative asset paths.
 
 .DESCRIPTION
 Compiles mc_seed_finder.wasm via scripts/build-wasm.ps1 (unless -WasmPath is provided)
-and stages the runtime HTML, CSS, JavaScript, Web Worker modules, Cubiomes MIT license,
+and stages the runtime HTML, CSS, JavaScript, Web Worker modules, MPL and Cubiomes MIT licenses,
 and .wasm binary into a clean static output directory compatible with root domains
 (Cloudflare Pages, Cloudflare Workers Static Assets) and subpath hosts (GitHub Pages).
 
@@ -151,6 +151,13 @@ try {
     foreach ($asset in $webAssets) {
         Copy-Item -LiteralPath (Join-Path $webDir $asset) -Destination (Join-Path $stagingDir $asset)
     }
+    Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $stagingDir 'LICENSE.txt')
+    $revision = git -C $repo rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the source revision.' }
+    $index = Join-Path $stagingDir 'index.html'
+    $links = ' <span>·</span> <a href="./LICENSE.txt">MPL-2.0</a> <a href="https://github.com/Rinlean/SeedScope/tree/{0}">Source</a>' -f $revision
+    $html = [System.IO.File]::ReadAllText($index)
+    [System.IO.File]::WriteAllText($index, $html.Replace('</footer>', $links + '</footer>'))
     Copy-Item -LiteralPath $cubiomesLicense -Destination (Join-Path $stagingDir 'Cubiomes-LICENSE.txt')
     Copy-Item -LiteralPath $wasmSource -Destination (Join-Path $stagingDir 'mc_seed_finder.wasm')
 
