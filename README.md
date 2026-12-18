@@ -8,6 +8,8 @@
 
 Use [General mode](docs/usage.md#general-searches) to combine biome, village count and structure conditions. For a witch farm, search for two or four huts and inspect their distances from a candidate AFK point.
 
+SeedScope helps players reproduce a search and check why a seed matched. We verify generation claims against versioned Minecraft worlds and label estimates such as spawn.
+
 SeedScope began as a school project based on [Furina-star/mc-seed-finder](https://github.com/Furina-star/mc-seed-finder).
 
 ## Quick start
@@ -56,7 +58,7 @@ These captures show the Cartographer’s Workshop redesign on this branch. The l
 | --- | --- |
 | [User guide](docs/usage.md) | Install, run, verify, and troubleshoot the CLI and local web app |
 | [Architecture and API](docs/architecture.md) | Search geometry, biome validation, code map, API behavior, and accuracy limits |
-| [Roadmap](docs/roadmap.md) · [Feature comparison](docs/seed-finder-parity.md) | Recommended implementation order, acceptance checks, and remaining parity work |
+| [Roadmap](docs/roadmap.md) · [Verification guide](docs/verification.md) | Planned features, acceptance checks and reproducible searches |
 | [Contributing](CONTRIBUTING.md) | Branch workflow, checks, and how to report bugs or benchmarks |
 | [Static hosting](docs/static-hosting.md) | Host requirements for the static browser app, subpath redirects, and optional shared-memory headers |
 | [Browser prototype and benchmarks](spikes/wasm-double-hut/README.md) | Rebuild the WASM prototype, reproduce the benchmarks, and verify a static preview |
