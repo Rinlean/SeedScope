@@ -2,6 +2,12 @@
 
 [Project overview](../README.md) · [Architecture and API](architecture.md)
 
+## Cartographer’s Workshop
+
+The first visit opens a verified example for Java 1.21.4. Seed **2120** shows two witch huts and a candidate AFK point. Select **Coordinates** to inspect the exact positions. The example does not start a scan or count as a search result. Open **Search recipe** on smaller screens to edit the conditions and run the search.
+
+Choose **Daylight** or **Candlelight** in the header. The browser remembers your choice, the last valid recipe and the selected result when its saved session is available. Opening **About** keeps the current search running. Return to the finder to check progress.
+
 ## Prerequisites
 
 - Git and a stable [Rust toolchain](https://rustup.rs/) with Cargo.

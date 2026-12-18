@@ -9,6 +9,7 @@ const MIN_SEED = -(2n ** 63n);
 const MAX_SEED = 2n ** 63n - 1n;
 const FAVORITES_STORAGE_KEY = "seedscope.favorites.v2";
 const SESSIONS_STORAGE_KEY = "seedscope.sessions.v2";
+const WORKSPACE_KEY = "seedscope.workspace.v1";
 const MAX_SAVED_SESSIONS = 8;
 const SESSION_SAVE_INTERVAL_MS = 500;
 const URL_RECIPE_PARAMS = [
@@ -46,7 +47,7 @@ function protectStorage(key) {
 
 function readStorage(key, legacyKey) {
   try {
-    const raw = window.localStorage?.getItem(key) ?? window.localStorage?.getItem(legacyKey);
+    const raw = window.localStorage?.getItem(key) ?? (legacyKey && window.localStorage?.getItem(legacyKey));
     if (raw == null) return null;
     const data = JSON.parse(raw);
     if (data == null) protectStorage(key);
@@ -893,6 +894,7 @@ function restoreSession(session, { fromLoad = false } = {}) {
   }
   syncSearchButtons();
   renderSavedSessions();
+  if (!fromLoad) saveWorkspace();
 }
 
 function deleteSavedSession(sessionId) {
@@ -1085,12 +1087,15 @@ function appendResults(results) {
   updateResultCount();
 }
 
-function inspectEntry(result, config, button) {
+function inspectEntry(result, config, button, { focus = true, example = false } = {}) {
   if (!result || !config) return;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button?.setAttribute("aria-pressed", "true");
   state.inspected = { result, config };
+  $("result-inspection-heading").textContent = example ? "Example seed" : "Selected result";
+  $("inspection-back").hidden = example;
+  $("favorite-selected").hidden = example;
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
@@ -1123,7 +1128,10 @@ function inspectEntry(result, config, button) {
   syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
-  $("result-inspection-heading").focus();
+  if (focus) {
+    saveWorkspace();
+    $("result-inspection-heading").focus();
+  }
 }
 
 function inspectResult(button) {
@@ -1188,6 +1196,7 @@ function clearResults(config) {
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   state.inspected = null;
+  $("result-inspection-heading").textContent = "Selected result";
   state.filterResultsFavorites = false;
   $("results-body").replaceChildren();
   disposeCoordinatePlot($("coordinate-plot"));
@@ -1312,6 +1321,7 @@ async function runSearch() {
       job.previousJob = null;
       state.currentSessionId = job.id;
       clearResults(job.config);
+      saveWorkspace();
       persistCurrentSession({ status: "running", force: true, scannedOverride: 0, elapsedOverride: 0 });
     } else {
       state.currentSessionId = job.id;
@@ -1749,6 +1759,53 @@ window.addEventListener("pagehide", () => {
   }
 });
 
+// Sessions own the ledger. Only keep a reference to the selected row, and
+// never replace a usable draft with a partially edited condition.
+let lastValidDraft = null;
+function saveWorkspace() {
+  try {
+    lastValidDraft = readConfig();
+  } catch {
+    if (!lastValidDraft) return;
+  }
+  writeStorage(WORKSPACE_KEY, {
+    draft: lastValidDraft,
+    sessionId: state.currentSessionId,
+    seed: state.selectedButton?.classList.contains("inspect-result") ? state.inspected.result.seed : null,
+  });
+}
+
+function restoreWorkspace() {
+  const session = state.sessions.items.find(item => item.id === state.sessions.activeId);
+  if (session) restoreSession(session, { fromLoad: true });
+  else reset({ clearActivePointer: false });
+
+  const saved = readStorage(WORKSPACE_KEY);
+  const draft = sanitizeConfig(saved?.draft);
+  if (saved !== null && !draft) protectStorage(WORKSPACE_KEY);
+  if (draft && saved.sessionId === state.currentSessionId) {
+    lastValidDraft = draft;
+    applyConfigToForm(draft);
+    const index = state.results.findIndex(result => result.seed === saved.seed);
+    if (index >= 0) {
+      inspectEntry(state.results[index], state.resultConfig, $("inspect-seed-" + index), { focus: false });
+    }
+    return;
+  }
+  if (session) return;
+
+  // Show verified geometry with live terrain, without creating a job or a result.
+  const example = {
+    version: "1.21.4", mode: "double", targetKind: "origin", target: null,
+    startSeed: "0", count: 10000, spawnRadius: 512, hutRadius: 128, centerBiome: "",
+    threads: Number($("threads").value), conditions: [], maxResults: 0, maxTimeSeconds: 0,
+  };
+  applyConfigToForm(example);
+  inspectEntry({
+    seed: "2120", afkX: -96, afkZ: -360, huts: [[-200, -392], [8, -328]],
+  }, example, null, { focus: false, example: true });
+}
+
 state.favorites = loadFavorites();
 state.sessions = loadSessions();
 renderFavorites();
@@ -1763,10 +1820,11 @@ if (hasUrlRecipeParams()) {
     $("recipe-error").textContent = state.linkError;
   }
 } else {
-  const activeSession = state.sessions.items.find((item) => item.id === state.sessions.activeId);
-  if (activeSession) {
-    restoreSession(activeSession, { fromLoad: true });
-  } else {
-    reset({ clearActivePointer: false });
-  }
+  restoreWorkspace();
 }
+
+$("search-form").addEventListener("input", saveWorkspace);
+$("search-form").addEventListener("change", saveWorkspace);
+$("search-form").addEventListener("click", event => {
+  if (event.target.closest("button[type=button]")) saveWorkspace();
+});

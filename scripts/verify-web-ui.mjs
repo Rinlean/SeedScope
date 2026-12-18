@@ -370,13 +370,9 @@ window.__testAbandonedInitIsolation = async () => {
   let spawnCount = 0;
   let failThirdInit;
   window.Worker = class FlakyThirdWorker extends OriginalWorker {
-    constructor(...args) {
-      super(...args);
-      this.__idx = spawnCount++;
-      this.__fail = this.__idx === 2;
-    }
     postMessage(msg, ...rest) {
-      if (this.__fail && msg && msg.type === "init") {
+      // The example map has a separate map-init worker outside the search pool.
+      if (msg?.type === "init" && msg.requestId.startsWith("init-") && ++spawnCount === 3) {
         failThirdInit = () => {
           this.dispatchEvent(new MessageEvent("message", {
             data: { type: "error", requestId: msg.requestId, errorName: "InitError", error: "Simulated late init failure" },
@@ -401,12 +397,16 @@ window.__testAbandonedInitIsolation = async () => {
     };
     const cancel1 = new AbortController();
     const start1 = runner.start(job1, { cancelSignal: cancel1.signal });
-    await new Promise((r) => setTimeout(r, 50));
+    const deadline = performance.now() + 5000;
+    while (!failThirdInit) {
+      if (performance.now() > deadline) throw Error("Third search worker did not start");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     cancel1.abort("cancel");
     const r1 = await start1;
     // Start 1-worker replacement, then trigger late init failure from the abandoned 3rd worker.
     const start2 = runner.start(job2, {});
-    if (failThirdInit) failThirdInit();
+    failThirdInit();
     const r2 = await start2;
     const matches = [];
     const run2 = await runner.run(job2, { onProgress: (b) => matches.push(...b.results) });
@@ -716,7 +716,8 @@ try {
     const wasmResponse = responses.find(({ response }) => new URL(response.url).pathname.endsWith(".wasm"));
     if (label === "rejected-recipe") {
       assert.equal(usedApi, false);
-      assert.equal(wasmResponse, undefined);
+      // The first-visit biome map may load WASM. Rejection must never scan.
+      assert.equal(await evalExpr(label, "window.__workerLog.scans.length"), 0);
     } else if (targetName === "wasm") {
       assert.equal(usedApi, false, `wasm/${label}: must not call /api/*`);
       assert.equal(wasmResponse?.response.status, 200, `wasm/${label}: .wasm not fetched`);
@@ -727,6 +728,42 @@ try {
     }
     return result.value.out;
   }
+
+  for (const runner of ["wasm", "native"]) {
+    await openTarget(runner);
+    assert.deepEqual(await evalExpr("first visit", `(() => {
+      const $ = id => document.getElementById(id);
+      return [$("result-inspection-heading").textContent, $("inspection-seed").textContent,
+        $("mode").value, $("start-seed").value, $("seed-count").value,
+        $("results-body").rows.length, $("export-results").disabled, $("sessions-count").textContent,
+        window.__workerLog.scans.length];
+    })()`), ["Example seed", "2120", "double", "0", "10000", 0, true, "0", 0]);
+    assert.ok(!responses.some(({ response }) => new URL(response.url).pathname.startsWith("/api/jobs/")));
+    await evalExpr("select real match", `window.__driveSearch({
+      mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1", inspect: [0]
+    })`);
+    await evalExpr("edit draft", `(() => {
+      const start = document.getElementById("start-seed");
+      start.value = "-9007199254754573";
+      start.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await openTarget(runner, { clearStorage: false });
+    assert.deepEqual(await evalExpr("restored selection and draft", `(() => {
+      const $ = id => document.getElementById(id);
+      return [$("inspection-seed").textContent, $("inspection-details").hidden,
+        $("start-seed").value, $("results-body").rows.length, window.__workerLog.scans.length];
+    })()`), ["54382", false, "-9007199254754573", 1, 0]);
+  }
+
+  await openTarget("wasm");
+  await evalExpr("invalid workspace", 'localStorage.setItem("seedscope.workspace.v1", "broken")');
+  await openTarget("wasm", { clearStorage: false });
+  assert.deepEqual(await evalExpr("preserve invalid workspace", `(() => {
+    const $ = id => document.getElementById(id);
+    $("target-spawn").click();
+    return [$("inspection-seed").textContent, localStorage.getItem("seedscope.workspace.v1"),
+      Boolean($("storage-warning").textContent)];
+  })()`), ["2120", "broken", true]);
 
   async function runScenario(targetName, scenario) {
     const out = await evaluateOnTarget(
@@ -742,6 +779,9 @@ try {
     await openTarget("wasm");
     await evalExpr("preset", `(() => {
       const $ = id => document.getElementById(id);
+      const toggle = $("recipe-toggle");
+      if (toggle.getAttribute("aria-expanded") === "false") toggle.click();
+      if (!$("add-row").getClientRects().length) throw Error("Recipe did not open");
       $("preset").value = "villages";
       $("preset").dispatchEvent(new Event("change"));
       if ($("mode").value !== "general" || $("target-spawn").getAttribute("aria-pressed") !== "true" ||

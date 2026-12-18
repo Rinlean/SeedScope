@@ -30,6 +30,8 @@ const EXPECTED_FILES = [
   "search-worker.mjs",
   "styles.css",
   "wasm-abi.mjs",
+  "workshop-art.js",
+  "workshop.js",
 ];
 
 const MIME_BY_EXT = {

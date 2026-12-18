@@ -123,6 +123,8 @@ if ($bytesRead -ne 4 -or $wasmHeader[0] -ne 0x00 -or $wasmHeader[1] -ne 0x61 -or
 $webAssets = @(
     'index.html',
     'styles.css',
+    'workshop-art.js',
+    'workshop.js',
     'app.js',
     'coordinate-plot.mjs',
     'search-runner.mjs',

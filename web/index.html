@@ -9,10 +9,11 @@
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="./">
-        <span class="brand-mark">✦</span>
-        <span>Seed<span class="brand-muted">Scope</span></span>
+      <a class="brand" href="#finder" aria-label="SeedScope home">
+        <canvas id="spyglass" aria-hidden="true"></canvas>
+        <canvas id="wordmark" aria-hidden="true"></canvas>
       </a>
+      <canvas id="panorama" aria-hidden="true"></canvas>
       <nav aria-label="Main navigation">
         <a class="active" href="#finder">Seed finder</a>
         <a href="#results">Results</a>
@@ -20,11 +21,12 @@
         <a href="#about">About</a>
       </nav>
       <span class="engine-dot" id="engine-badge"><i></i> Local engine ready</span>
+      <button type="button" id="theme" class="button small">Daylight</button>
     </header>
 
     <main class="shell" id="finder">
-      <div class="page-intro"><div><p class="eyebrow">Minecraft seed finder</p><h1>Build a <em>seed search.</em></h1><p class="subtitle">Search by biomes and structures, with or without a witch-hut cluster.</p></div><div class="intro-stat"><strong id="matches-label">0</strong><span>matches this run</span></div></div>
-
+      <div class="recipe-rail">
+        <h1><button id="recipe-toggle" aria-controls="search-form" aria-expanded="true">Search recipe</button></h1>
       <form class="finder card" id="search-form" novalidate>
         <div class="finder-top">
           <label class="field"><span>Version</span><select id="version"><option value="1.21.4">Java 1.21.4</option><option value="1.21.1">Java 1.21.1</option></select></label>
@@ -76,7 +78,7 @@
           <button type="button" class="button secondary" id="reset-search">↶ Clear</button>
           <button type="button" class="button secondary" id="share-recipe">↗ Share link</button>
           <label class="seed-range">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
-          <label class="seed-range">Scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /> seeds</label>
+          <label class="seed-range">Scan seeds <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
           <label class="seed-range">Max matches <input id="max-results" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="∞" /></label>
           <label class="seed-range">Max time (s) <input id="max-time" type="number" min="1" max="3600" step="1" inputmode="numeric" placeholder="∞" /></label>
           <div class="search-actions">
@@ -88,7 +90,6 @@
         <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
       </form>
 
-      <section class="workspace">
         <aside class="controls card">
           <div class="card-heading">
             <div class="heading-icon">⌖</div>
@@ -107,6 +108,8 @@
           </div>
         </aside>
 
+      </div>
+      <div class="atlas">
         <section class="inspection card" id="result-inspection" aria-labelledby="result-inspection-heading">
           <div class="card-heading">
             <span class="heading-icon" aria-hidden="true">⌖</span>
@@ -122,11 +125,11 @@
             </div>
             <p id="inspection-recipe"></p>
             <p id="inspection-target" hidden></p>
+            <button class="button small" id="inspector" aria-controls="coordinates" aria-expanded="true">Coordinates</button>
             <div id="coordinate-plot"></div>
             <a class="inspection-back" id="inspection-back" href="#results">Back to selected result</a>
           </div>
         </section>
-      </section>
 
       <section class="results card" id="results">
         <div class="results-heading">
@@ -167,8 +170,25 @@
         <article class="stat-card"><span>Seeds scanned</span><strong id="scanned-label">0</strong><small id="rate-label">Waiting to start</small></article>
         <article class="stat-card"><span>Search mode</span><strong id="mode-label">Quad hut</strong><small>Biome-confirmed results</small></article>
       </section>
+      <span id="matches-label" hidden></span>
+      </div>
     </main>
-    <footer id="about">SeedScope <span>·</span> a local-first Minecraft seed utility</footer>
+    <main id="about" hidden class="card">
+      <canvas id="workshop-scene" aria-label="A mapmaker’s desk overlooking a mountain valley"></canvas>
+      <article>
+        <h1 tabindex="-1">Inside SeedScope</h1>
+        <p>Find a Minecraft Java world that fits your build. Search the Overworld in 1.21.1 or 1.21.4 using your own computer.</p>
+        <h2>Build a recipe</h2>
+        <p>Pick a target and choose General to combine biome and structure conditions. For a witch farm, choose two or four huts and set the distance each hut can be from a shared AFK point.</p>
+        <h2>Read the map</h2>
+        <p>Inspect a match to see the terrain at Y=64. Select a coordinate to center the map, then check the distances before copying the seed. The AFK point is a candidate. Check your farm layout in game.</p>
+        <h2>Origins</h2>
+        <p>SeedScope began as a school project based on <a href="https://github.com/Furina-star/mc-seed-finder">Furina-star’s seed finder</a>. It uses <a href="https://github.com/Cubitect/cubiomes">Cubiomes</a> for biome checks. Browser searches run locally with WebAssembly workers.</p>
+        <a href="#finder">Return to search</a> · <a href="https://github.com/Rinlean/SeedScope/blob/main/docs/usage.md">User guide</a> · <a href="https://github.com/Rinlean/SeedScope">Source code</a>
+      </article>
+    </main>
+    <script src="./workshop.js"></script>
+    <script src="./workshop-art.js"></script>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

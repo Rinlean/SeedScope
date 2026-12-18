@@ -553,9 +553,15 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   readoutEl.className = "plot-readout";
   footer.append(scaleEl, readoutEl);
 
-  field.append(toolbar, grid, highlightBar, structureBar, footer);
+  const retry = doc.createElement("button");
+  retry.type = "button";
+  retry.className = "button small retry-terrain";
+  retry.textContent = "Retry terrain";
+  retry.addEventListener("click", () => scheduleBiomeFetch(true));
+  field.append(toolbar, grid, highlightBar, structureBar, footer, retry);
 
   const legend = doc.createElement("ul");
+  legend.id = "coordinates";
   legend.className = "plot-coordinates";
   legend.setAttribute("role", "list");
   legend.setAttribute("aria-label", "Exact coordinates");
@@ -595,6 +601,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     biomeBadge.hidden = true;
 
     rowBtn.append(symbol, name, " ", value, biomeBadge);
+    const afk = points.find(p => p.kind === "afk");
+    if (afk && point.kind === "hut") {
+      const distance = doc.createElement("small");
+      distance.textContent = Math.hypot(point.x - afk.x, point.z - afk.z).toFixed(1) + " blocks from AFK";
+      rowBtn.append(distance);
+    }
     item.append(rowBtn);
     legend.append(item);
 
