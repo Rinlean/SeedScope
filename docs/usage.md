@@ -4,7 +4,7 @@
 
 ## Cartographer’s Workshop
 
-The first visit opens a verified example for Java 1.21.4. Seed **2120** shows two witch huts and a candidate AFK point. Select **Coordinates** to inspect the exact positions. The example does not start a scan or count as a search result. Open **Search recipe** on smaller screens to edit the conditions and run the search.
+The first visit opens a verified example for Java 1.21.4. Seed **2120** shows two witch huts and a candidate AFK point. Select **Coordinates** to inspect the exact positions. Each hut’s bar compares its horizontal distance from the candidate AFK point with your hut radius. For seed 2120, each hut center is 108.8 blocks away within a 128-block radius. The example does not start a scan or count as a search result. Open **Search recipe** on smaller screens to edit the conditions and run the search.
 
 Choose **Daylight** or **Candlelight** in the header. The browser remembers your choice, the last valid recipe and the selected result when its saved session is available. Opening **About** keeps the current search running. Return to the finder to check progress.
 
@@ -32,9 +32,9 @@ cargo run --release --locked -- serve
 ```
 
 1. Open [the local UI](http://127.0.0.1:7878/app/).
-2. Choose Java **1.21.1** or **1.21.4**, then **General (no huts required)** or a witch-hut mode. Enter the seed range and thread count. Set both radii for hut modes only.
+2. Choose Java **1.21.1** or **1.21.4**, then **General (no huts required)** or a witch-hut mode. Enter the seed range. Open **Threads & limits** to adjust the worker count, maximum matches or time limit. Set both radii for hut modes only.
 3. Start the search. Progress and confirmed results update after each batch. You can export the matches found so far at any time.
-4. Select **Stop** to pause after the current batch. Larger search radii can make that batch take longer. **Continue** resumes the same search and keeps its matches, even if you edited the form. Select **Search** to start a new run with the current settings. Keep the page and Rust server open while paused.
+4. Select **Stop** to pause after the current batch. Larger search radii can make that batch take longer. **Continue** resumes the same search and keeps its matches, even if you edited the form. Select **Search seeds** to start a new run with the current settings. Keep the page and Rust server open while paused.
 5. Select **Inspect** on a matching row to open the interactive Overworld biome map with the resolved target, applicable hut and AFK overlays, confirmed `village`/`igloo`/`pillager_outpost` structure pins, and exact coordinates. Drag or use arrow keys to pan, scroll or click **＋**/**−** to zoom, use **Highlight biome** to emphasize recipe or visible biomes, toggle **Pins** or individual structure chips to inspect nearby confirmed starts, and click any coordinate row or structure pin to inspect its coordinates and biome. Use **Copy seed** to copy the exact seed.
 
 Choose **Estimated spawn** to evaluate a different target for each seed. The
@@ -57,7 +57,7 @@ Choose a **Condition type** and select **Add condition**. Repeat as needed. Each
 
 **Target biome** checks one block. Nearby and diversity scans use a radius of 1–128 blocks, including the boundary, centered on the floored Overworld target. Choose Y from −64 through 319. Step 1 checks every block. Steps 4 and 16 sample a grid anchored at the center and can miss biomes, including exclusions. The inspection map always displays Y=64. Hut modes can also check the AFK center biome at Y=64.
 
-**Clear conditions** removes all rows. **Restore last run** brings back the accepted recipe, range and limits without restarting the job or changing the results. **Share link** copies the current draft. Inspection, favorites, CSV and **Continue** use the accepted run. Encoded condition lists must fit within 4,096 bytes. Older links and saved searches open with their original exact settings.
+**Clear conditions** removes all rows. **Restore last run** brings back the accepted recipe, range and limits without restarting the job or changing the results. **Share recipe** copies the current draft. Inspection, favorites, CSV and **Continue** use the accepted run. Encoded condition lists must fit within 4,096 bytes. Older links and saved searches open with their original exact settings.
 
 ### General searches
 

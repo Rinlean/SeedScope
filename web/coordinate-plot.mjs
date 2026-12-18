@@ -604,7 +604,17 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const afk = points.find(p => p.kind === "afk");
     if (afk && point.kind === "hut") {
       const distance = doc.createElement("small");
-      distance.textContent = Math.hypot(point.x - afk.x, point.z - afk.z).toFixed(1) + " blocks from AFK";
+      const blocks = Math.hypot(point.x - afk.x, point.z - afk.z);
+      distance.className = "hut-distance";
+      distance.textContent = blocks.toFixed(1) + " blocks from AFK";
+      if (recipe?.hutRadius > 0) {
+        distance.textContent = blocks.toFixed(1) + " / " + recipe.hutRadius + " blocks from AFK";
+        const scale = doc.createElement("span");
+        scale.className = "radius-scale";
+        scale.style.setProperty("--used", Math.min(100, 100 * blocks / recipe.hutRadius) + "%");
+        scale.title = "Hut radius: " + recipe.hutRadius + " blocks";
+        distance.append(scale);
+      }
       rowBtn.append(distance);
     }
     item.append(rowBtn);

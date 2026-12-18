@@ -392,6 +392,7 @@ function applyConfigToForm(config) {
   setRows(config.conditions);
   $("max-results").value = config.maxResults ? String(config.maxResults) : "";
   $("max-time").value = config.maxTimeSeconds ? String(config.maxTimeSeconds) : "";
+  document.querySelector(".limits").open = Boolean(config.maxTimeSeconds || config.maxResults);
   selectTarget(config.targetKind);
   if (config.targetKind === "custom" && config.target) {
     $("target-x").value = String(config.target.x);
@@ -970,6 +971,7 @@ function syncConditionCount() {
     row.querySelector(".sample-warning").textContent = row.querySelector('[data-key="step"]')?.value > 1
       ? "Sampled grid. Larger steps can miss biomes, including excluded ones." : "";
   });
+  $("overworld-count").hidden = rows.length === 0;
   $("overworld-count").textContent = `${rows.length} condition${rows.length === 1 ? "" : "s"}`;
   $("condition-prompt").hidden = rows.length > 0 || $("mode").value !== "general";
   $("restore-run").disabled = !state.lastRun;

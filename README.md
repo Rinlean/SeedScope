@@ -20,7 +20,7 @@ cd SeedScope
 cargo run --release --locked -- serve
 ```
 
-Open [the local web app](http://127.0.0.1:7878/app/), select **Witch Hut ×2** in the condition row, and scan 10,000 seeds from 0. With the default radii, seed **2120** should appear.
+Open [the local web app](http://127.0.0.1:7878/app/), select **Witch Hut ×2** under **Search mode**, and scan 10,000 seeds from 0. With the default radii, seed **2120** should appear.
 
 For the CLI alone, run `cargo run --release --locked -- search 10000 --mode double --threads 2`.
 

@@ -66,6 +66,19 @@ try {
   }
   await waitFor("document.documentElement.dataset.theme === 'dark'");
   await capture("dark");
+  // A long recipe must never push the primary action below a short viewport.
+  for (const [width, height] of [[1280, 720], [390, 740], [320, 640]]) {
+    await resize(width, height);
+    const reachable = await evaluate(`(() => {
+      const button = document.getElementById("start-search");
+      const box = button.getBoundingClientRect();
+      return box.height >= 40 && box.bottom <= innerHeight &&
+        button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) &&
+        document.documentElement.scrollWidth <= innerWidth;
+    })()`);
+    if (!reachable) throw Error("Search out of reach at " + width);
+  }
+  await resize(1440, 1000);
   for (const id of ["workshop-scene", "wordmark", "spyglass"]) {
     const data = await evaluate("document.getElementById('" + id + "').toDataURL().split(',')[1]");
     await writeFile(output + "/" + id.replace("workshop-", "") + ".png", Buffer.from(data, "base64"));

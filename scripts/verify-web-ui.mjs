@@ -739,6 +739,9 @@ try {
         window.__workerLog.scans.length];
     })()`), ["Example seed", "2120", "double", "0", "10000", 0, true, "0", 0]);
     assert.ok(!responses.some(({ response }) => new URL(response.url).pathname.startsWith("/api/jobs/")));
+    assert.deepEqual(await evalExpr("example hut measurements", `Array.from(
+      document.querySelectorAll(".hut-distance"), el => el.textContent
+    )`), ["108.8 / 128 blocks from AFK", "108.8 / 128 blocks from AFK"]);
     await evalExpr("select real match", `window.__driveSearch({
       mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1", inspect: [0]
     })`);
