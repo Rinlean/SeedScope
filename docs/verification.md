@@ -4,6 +4,12 @@
 
 Start with a question a player can check in Minecraft. For example, how many villages are within walking distance of the starting point? Record how SeedScope defines each endpoint before comparing the distance with a generated world.
 
+## Sources of evidence
+
+On 18 December 2026 we retired an earlier comparison of seed search tools. Its scope was seed discovery. Visits to other tools did not establish feature requests. We exclude those observations and outputs from requirements, benchmarks and test fixtures.
+
+Record where each expected value came from. Synthetic grids test counting rules. Direct samples from the same generation library can catch mistakes in traversal or filtering. To check generation itself, keep observations from a world created in the stated Minecraft version. Mark checks that still lack world evidence.
+
 ## Verify a search rule
 
 1. Record the edition, exact version, dimension, signed seed and generation settings. Use a world generated in that version. Follow the [Java 1.21.1](../tests/known_seeds/java-1.21.1.md) and [Java 1.21.4](../tests/known_seeds/java-1.21.4.md) fixture examples.

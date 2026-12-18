@@ -20,34 +20,45 @@ The production biome radius stays at 128 blocks. One full 2,048-block square too
 
 ## Next work in order
 
-Prioritize questions players can answer about a world. For each new search rule, define what counts as a match, show the measurement in the inspector and provide a reproducible example. Use [versioned Minecraft fixtures](verification.md#verify-a-search-rule) to check generation and compare native and browser results to catch implementation differences.
+Keep search, inspection and comparison in one workspace. A player should be able to describe a site, see why a seed qualifies and compare it with another candidate without rebuilding the recipe. Add a new filter or map layer when it helps answer a concrete player question.
+
+For each rule, define what counts as a match and show the measurement in the inspector. Provide a reproducible example, verify generation against [versioned Minecraft worlds](verification.md#verify-a-search-rule) and replay the same recipe in native and browser builds. Record [where the expected values came from](verification.md#sources-of-evidence).
 
 ### 1. Measure connected biomes and islands
 
-A player choosing a base site may want a large forest underfoot or a large forest within walking distance. Let them choose whether the patch must contain the target or just intersect the search area. Measure selected biome sets in chunk-area units. Use the search boundary to select patches and continue measuring beyond it. Specify connectivity, conversion, sampling and an explicit outcome for incomplete measurements.
+**In progress.** Can I start in a large forest, or reach one within walking distance? Let players choose whether a patch must contain the target or intersect a nearby circle. The engine and worker changes are under development. The condition editor and end-to-end checks are still pending.
 
-**Acceptance** — Test a patch with only one in-range block, a mixed-biome component, diagonal contact and an incomplete island. Label a biome-based island estimate and document treatment of rivers, oceans and limits. Keep surface terrain claims separate.
+At Y=64, count side-connected blocks across the selected biomes. One chunk of area equals 256 blocks. Follow a patch outside the search circle within a 257 × 257 sample. Oceans bound island estimates and rivers connect land. Show a proven minimum as a lower bound. If the sample ends before the rule can be decided, report an incomplete measurement.
 
-### 2. Expand feature and generation coverage
+**Acceptance** — Check one-block intersections, mixed paths, diagonal contact and incomplete islands. Verify a passing and rejected case in each supported Java version. Show the estimate and sampling limits in the inspector. Measure search time and cancellation latency with each filter, both and neither.
 
-Add feature-specific biome constraints and more verified starts. Establish a version capability table with vanilla fixtures before enabling newer Java profiles. Add actual Nether generation, then joint Overworld and Nether conditions with distances in each dimension's blocks. Investigate Bedrock providers independently, tracking biome, feature, spawn and terrain support separately.
+### 2. Explain a single seed
+
+**Planned.** Why did this seed miss my village requirement? Let a player enter a signed seed or select a match, then inspect each condition against the evaluated recipe. Show the resolved target, eligible structure distances, thresholds and sampling limits. Distinguish an estimated spawn from a fixed target.
+
+**Acceptance** — Test a village center exactly on the radius, then shrink the radius by one block. Explain both outcomes. Changing a draft must leave the previous result and its explanation intact.
+
+### 3. Continue a search and compare results
+
+**Partly available.** Players can already filter, sort, step through results and pin a comparison. Extend capped searches with a fresh budget and keep favorites across restoration. Add keyboard navigation, filtered list copy and an expanded map that retains the evaluated seed, version and target.
+
+**Acceptance** — Compare a restored, extended scan with one uninterrupted scan. Check for gaps and duplicates. Verify that keys and copy follow the visible order while CSV retains the full scan order. Test recovery with unavailable storage and malformed data. Let players review diagnostics before exporting and reset only the affected data.
+
+### 4. Expand feature and generation coverage
+
+**Planned.** Let players restrict a structure to suitable biomes. Verify more structure starts and publish a capability table before enabling newer Java profiles. Add Nether generation, then joint Overworld and Nether conditions with distances in each dimension's blocks. Add dimension and height controls to inspection as providers become available.
 
 **Acceptance** — For every enabled combination, publish positive and rejected fixtures. Exercise a cross-dimension recipe where only one dimension passes. Keep unsupported controls unavailable and explain why.
 
-### 3. Verify terrain measurements
+### 5. Verify terrain measurements
 
-Validate a surface-height provider per profile before adding point height, nearby median elevation or flatness. Publish the height convention, sampling grid and flatness formula.
+**Planned.** Is this site level enough to build on? Validate a surface-height provider per profile before adding point height, nearby median elevation or flatness. Publish the height convention, sampling grid and flatness formula.
 
 **Acceptance** — Compare coast, mountain and plain samples with generated worlds. Record errors and check thresholds on both sides of the boundary.
 
-## Continue a search and compare results
+## Exploratory work
 
-Players should be able to pause a long scan, return to promising seeds and understand the results even after editing a recipe. These improvements can ship alongside the engine milestones.
-
-- **Search continuity** — Extend a capped search with a fresh budget while retaining results and favorites. Verify no gaps or duplicates against one uninterrupted scan, including after restoration.
-- **Result inspection** — Extend the existing previous/next controls with keyboard shortcuts, copy the filtered list and expand the map without losing the selected seed. Add height and dimension selection as providers become available. Preserve the evaluated version and target when handing off to a larger map.
-- **Explain a result** — For a single seed, show which conditions passed, the resolved target, distances to eligible structures and any sampling limits. Check a village just inside and just outside the radius.
-- **Recovery** — Add a user-reviewed diagnostics export and targeted reset. Test with unavailable storage and malformed saved data.
+Bedrock support depends on finding a suitable generation provider and independently checking biomes, features, spawn and terrain. Farm planning beyond witch huts needs a specific player question and verifiable mechanics before it enters the release plan.
 
 ## Shipped behavior and engineering evidence
 
