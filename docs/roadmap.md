@@ -28,9 +28,9 @@ For each rule, define what counts as a match and show the measurement in the ins
 
 **Proposed baseline — [Workshop V2.2](design-references/workshop-first-v2-2.html).** The [reference review and mockup comparisons](design-references/first-search.md) favor keeping the Workshop, with guidance inside the recipe panel, a rectangular map, a compact inspector and a results drawer. No independent players have tested the design yet. Reopen the layout decision only if testing reveals a problem that smaller changes cannot solve.
 
-1. **Validate the workflow.** Compare the public app with V2.2 in the [private study](launch-plan.md#compare-prototypes-before-implementation). Record mistakes, assistance and recovery by task and device. Continue connected-biome engine work in parallel.
-2. **Inventory the current app.** For each capability below, record its current entry point, proposed location and a repeatable check against the [usage guide](usage.md) and [verification guide](verification.md). Include functions the mockup omits.
-3. **Prepare an OpenSpec proposal after the study.** Document which interactions to keep or revise, the evidence for each decision and remaining gaps. Include responsive layouts, accessibility checks and feature coverage before scheduling implementation.
+**20 December 2026 · Study deferred.** Participants are unavailable. Proceed with the Milestone 1 proposal using the [production inventory](design-references/production-feature-inventory.md) and the walkthrough below. Implementation can proceed after proposal review.
+
+The V2.2 dry run at 1366×768 and 390×844 returned seeds 2 and 3, kept the three-village result separate from the five-village draft and restored the phone list position. Sharing was simulated. Verify real links in clean tabs and check physical phones separately. When participants are available, use the [private study](launch-plan.md#private-comparison) to check whether players can explain a match, compare worlds and predict what each link opens.
 
 #### Production capabilities to preserve
 

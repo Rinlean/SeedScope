@@ -4,19 +4,19 @@
 
 ## Cartographer’s Workshop
 
-The first visit opens a verified example for Java 1.21.4. Seed **2120** shows two witch huts and a candidate AFK point. Select **Inspector** to inspect the exact positions. Each hut’s bar compares its horizontal distance from the candidate AFK point with your hut radius. For seed 2120, each hut center is 108.8 blocks away within a 128-block radius. The example does not start a scan or count as a search result. Open **Search recipe** on smaller screens to edit the conditions and run the search.
+The first visit opens a verified Java 1.21.4 example for **Villages near spawn** (seed **2**, with four qualifying village centers within 1,024 blocks of estimated spawn `(−24, 8)`). Switching to **Double witch huts** before running previews seed **2120**, showing two witch huts (each 108.8 blocks from the candidate AFK point within a 128-block radius). Examples never start a scan, count as search results, or offer **Share result**. Both Java versions (**1.21.4** and **1.21.1**) remain visible in the recipe header, while seed range, worker threads, and scan limits live under **Advanced settings**.
 
-Choose **Daylight** or **Candlelight** in the header. The browser remembers your choice, the last valid recipe and the selected result when its saved session is available. Opening **About** keeps the current search running. About also links to the [credits](../CREDITS.md), source and license. Return to Workspace to check progress.
+Choose **Daylight** or **Candlelight** in the header. The browser remembers your choice, the last valid recipe and the selected result when its saved session is available (explicit URLs take precedence over stored sessions, which take precedence over examples). Opening **About** keeps the current search running and cancels any transient result-link verification. About also links to the [credits](../CREDITS.md), source and license. Return to Workspace to check progress.
 
 ### Compare search results
 
-Use **Find seed** to filter by part of a seed number. Combine it with **Starred only** to narrow the list further. Select **Seed** or **Farthest hut** to sort ascending, select again for descending, then once more for scan order. Farthest hut is available in hut modes. The bar shows how much of the configured radius the farthest hut uses.
+On narrow screens, switch between **Recipe**, **Map**, and **Inspector** tabs and use the collapsible results drawer (**Collapsed**, **Preview**, or **Expanded**). Use **Find seed** to filter by part of a seed number, or combine it with **Starred only**. If the active filter hides your currently inspected seed, the map keeps that world open, explains why it is hidden from the list, and offers **Clear filter**. Select **Seed** or **Farthest hut** to sort ascending, descending, or back to scan order.
 
-The arrows follow the filtered, sorted view. **Export CSV** always includes all matches from the run in scan order. A new search resets the view and clears the example map. Select **Inspect** on a match to open its map.
+The arrows follow the filtered, sorted view and keep the active **Inspector** tab open when stepping. **Export CSV** always includes all matches from the run in scan order. A new search resets the view and clears the example map. Select **Inspect** on a match to open its map; returning to the list restores scroll position and focus to the selected row.
 
-Select **Inspect** in Matching seeds, then **Pin seed**. For hut searches, the comparison uses the farthest hut center from each seed’s own candidate AFK point. For General searches the pinned target coordinates stay visible. A pin lasts until you unpin, replace it, start a new run or reload. Use favorites to save seeds for later.
+Select **Pin seed** beside the selected seed to compare worlds. For hut searches, the comparison uses the farthest hut center from each seed’s own candidate AFK point. For General village searches, the comparison shows each seed’s qualifying count and nearest village center distance (for example, `453` blocks on seed `2` vs `886` blocks on seed `3`). A pin lasts until you unpin, replace it, start a new run or reload. Use favorites to save seeds for later.
 
-Choose **Map style** under Map layers to switch between **Field atlas** and **Cubiomes colors**. Field atlas is the default. Its reeds, trees and grass marks represent biome types, not individual blocks or structures. Both styles use the same samples and coordinates. Rulers follow the map as you zoom and pan. Collapse **Matching seeds** to put the table away without losing the current selection.
+Open **Layers** in the map toolbar to toggle **Biomes**, **Pins**, per-structure chips, **Highlights**, **Highlight biome**, and **Map style** (**Field atlas** or **Cubiomes colors**). Changing map layers never alters the evaluated qualifying counts in the inspector. Use **Expand** / **Restore** to enlarge the rectangular equal-scale map while preserving center and zoom, and open **Inspector** to view expandable coordinates and brief Minecraft usage guidance.
 
 ## Prerequisites
 
@@ -68,7 +68,7 @@ Choose a **Condition type** and select **Add condition**. Repeat as needed. Each
 
 **Target biome** checks one block. Nearby and diversity scans use a radius of 1–128 blocks, including the boundary, centered on the floored Overworld target. Choose Y from −64 through 319. Step 1 checks every block. Steps 4 and 16 sample a grid anchored at the center and can miss biomes, including exclusions. The inspection map always displays Y=64. Hut modes can also check the AFK center biome at Y=64.
 
-**Clear conditions** removes all rows. **Restore last run** brings back the accepted recipe, range and limits without restarting the job or changing the results. **Share recipe** copies the current draft. Inspection, favorites, CSV and **Continue** use the accepted run. Encoded condition lists must fit within 4,096 bytes. Older links and saved searches open with their original exact settings.
+**Clear conditions** removes all rows. **Restore last run** brings back the accepted recipe, range and limits without restarting the job or changing the results. **Share search** copies the current editable draft (never including a selected result). **Share result** (in the selected-seed bar) copies the exact 64-bit seed, accepted recipe, and resolved Overworld coordinates (`result_v1`); opening a result link verifies that single world against the supplied rule without modifying saved sessions or paused searches, and offers a manual copy fallback if clipboard access is blocked. Inspection, favorites, CSV and **Continue** use the accepted run. Encoded condition lists must fit within 4,096 bytes. Older links and saved searches open with their original exact settings.
 
 ### General searches
 

@@ -1,7 +1,9 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_SIZE = 320;
 const MIN_VIEW_HALF_SPAN = 32;
-const MAX_VIEW_HALF_SPAN = 7680;
+// Even at the expanded 3:2 aspect ratio, fit one 256 x 256 biome tile
+// (64 blocks per sample plus the border) and the structure request limit.
+const MAX_VIEW_HALF_SPAN = 5376;
 const ZOOM_STEP = 1.5;
 const PAN_DEBOUNCE_MS = 110;
 const SAFE_BLOCK_LIMIT = 2_147_480_000;
@@ -121,9 +123,9 @@ function chooseSampleScale(viewHalfSpan) {
 }
 
 function tileRequestForView(view) {
-  const scale = chooseSampleScale(view.halfSpan);
-  const minBlockX = view.centerX - view.halfSpan;
-  const maxBlockX = view.centerX + view.halfSpan;
+  const scale = chooseSampleScale(view.halfWidth);
+  const minBlockX = view.centerX - view.halfWidth;
+  const maxBlockX = view.centerX + view.halfWidth;
   const minBlockZ = view.centerZ - view.halfSpan;
   const maxBlockZ = view.centerZ + view.halfSpan;
   if (
@@ -144,8 +146,8 @@ function tileRequestForView(view) {
 }
 
 function structureRequestForView(view) {
-  const minX = Math.floor(view.centerX - view.halfSpan);
-  const maxX = Math.ceil(view.centerX + view.halfSpan);
+  const minX = Math.floor(view.centerX - view.halfWidth);
+  const maxX = Math.ceil(view.centerX + view.halfWidth);
   const minZ = Math.floor(view.centerZ - view.halfSpan);
   const maxZ = Math.ceil(view.centerZ + view.halfSpan);
   const limit = SAFE_BLOCK_LIMIT - 2048;
@@ -457,6 +459,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     centerX: initialCenterX,
     centerZ: initialCenterZ,
     halfSpan: initialHalfSpan,
+    aspect: 1,
+    get halfWidth() { return this.halfSpan * this.aspect; },
   };
 
   const recipeBiomes = collectRecipeBiomeNames(recipe);
@@ -524,7 +528,29 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   const structuresBtn = makeToolButton("Pins", "toggle-structures", "Toggle confirmed Overworld structure pins", mapState.showStructures);
   if (!sampleStructures || seed === null) structuresBtn.disabled = true;
   const highlightsBtn = makeToolButton("Highlights", "toggle-highlights", "Toggle match highlights", mapState.showHighlights);
-  navGroup.append(zoomInBtn, zoomOutBtn, resetBtn, biomesBtn, structuresBtn, highlightsBtn);
+  const expand = makeToolButton("Expand map", "expand", "Expand map");
+  expand.id = "expand-map";
+  const shell = mount.closest(".shell");
+  function expandMap(active) {
+    shell?.classList.toggle("map-expanded", active);
+    expand.textContent = active ? "Restore map" : "Expand map";
+    expand.setAttribute("aria-label", expand.textContent);
+    expand.setAttribute("aria-expanded", String(active));
+  }
+  expandMap(false);
+  expand.onclick = () => {
+    expandMap(expand.getAttribute("aria-expanded") !== "true");
+    expand.focus();
+  };
+  const layerToggle = makeToolButton("Layers", "layers", "Map layers");
+  layerToggle.setAttribute("aria-controls", "map-layers");
+  layerToggle.setAttribute("aria-expanded", "false");
+  navGroup.append(zoomInBtn, zoomOutBtn, resetBtn, layerToggle, expand);
+  for (const [label, dx, dz] of [["west", -1, 0], ["north", 0, -1], ["south", 0, 1], ["east", 1, 0]]) {
+    const pan = makeToolButton(dx ? (dx < 0 ? "←" : "→") : (dz < 0 ? "↑" : "↓"), "pan-" + label, "Pan " + label);
+    pan.onclick = () => setView(view.centerX + dx * view.halfSpan * .3, view.centerZ + dz * view.halfSpan * .3, view.halfSpan);
+    navGroup.append(pan);
+  }
 
   const direction = doc.createElement("p");
   direction.className = "plot-direction";
@@ -549,6 +575,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
   const overlay = doc.createElementNS(SVG_NS, "svg");
   overlay.setAttribute("class", "plot-overlay");
+  overlay.setAttribute("preserveAspectRatio", "none");
   overlay.setAttribute("viewBox", "0 0 100 100");
   overlay.setAttribute("aria-hidden", "true");
 
@@ -642,7 +669,14 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       drawBiomeCanvas();
     }
   });
-  layers.append(paletteLabel, highlightBar, structureBar);
+  layers.id = "map-layers";
+  layers.hidden = true;
+  layerToggle.onclick = () => {
+    layers.hidden = !layers.hidden;
+    layerToggle.setAttribute("aria-expanded", String(!layers.hidden));
+  };
+  layers.append(biomesBtn, structuresBtn, highlightsBtn, paletteLabel, highlightBar, structureBar);
+  toolbar.append(layers);
 
   const legend = doc.createElement("ul");
   legend.id = "coordinates";
@@ -709,7 +743,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   }
 
   function toPercentX(worldX) {
-    return 50 + 50 * ((worldX - view.centerX) / view.halfSpan);
+    return 50 + 50 * ((worldX - view.centerX) / view.halfWidth);
   }
 
   function toPercentZ(worldZ) {
@@ -780,16 +814,16 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     canvas.hidden = false;
     const tile = mapState.tile;
     const viewSpan = 2 * view.halfSpan;
-    const viewMinX = view.centerX - view.halfSpan;
+    const viewMinX = view.centerX - view.halfWidth;
     const viewMinZ = view.centerZ - view.halfSpan;
     const tileMinX = tile.originX * tile.scale;
     const tileMinZ = tile.originZ * tile.scale;
     const tileSpanX = tile.width * tile.scale;
     const tileSpanZ = tile.height * tile.scale;
 
-    const destX = ((tileMinX - viewMinX) / viewSpan) * canvas.width;
+    const destX = ((tileMinX - viewMinX) / (2 * view.halfWidth)) * canvas.width;
     const destY = ((tileMinZ - viewMinZ) / viewSpan) * canvas.height;
-    const destW = (tileSpanX / viewSpan) * canvas.width;
+    const destW = (tileSpanX / (2 * view.halfWidth)) * canvas.width;
     const destH = (tileSpanZ / viewSpan) * canvas.height;
 
     ctx.imageSmoothingEnabled = false;
@@ -798,8 +832,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
   function renderOverlay(scaleBlocks) {
     const fragment = doc.createDocumentFragment();
-    const viewMinX = view.centerX - view.halfSpan;
-    const viewMaxX = view.centerX + view.halfSpan;
+    const viewMinX = view.centerX - view.halfWidth;
+    const viewMaxX = view.centerX + view.halfWidth;
     const viewMinZ = view.centerZ - view.halfSpan;
     const viewMaxZ = view.centerZ + view.halfSpan;
 
@@ -852,11 +886,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         if (!Number.isFinite(radiusBlocks) || radiusBlocks <= 0) return;
         const r = radiusToPercent(radiusBlocks);
         if (r < 0.25 || r > 500) return;
-        const circle = doc.createElementNS(SVG_NS, "circle");
+        const circle = doc.createElementNS(SVG_NS, "ellipse");
         circle.setAttribute("class", cls);
         circle.setAttribute("cx", cx.toFixed(3));
         circle.setAttribute("cy", cy.toFixed(3));
-        circle.setAttribute("r", r.toFixed(3));
+        circle.setAttribute("rx", (r / view.aspect).toFixed(3));
+        circle.setAttribute("ry", r.toFixed(3));
         fragment.append(circle);
       };
 
@@ -871,9 +906,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
             const r = radiusToPercent(row.radius);
             const square = doc.createElementNS(SVG_NS, "rect");
             square.setAttribute("class", cls);
-            square.setAttribute("x", x - r);
+            square.setAttribute("x", x - r / view.aspect);
             square.setAttribute("y", z - r);
-            square.setAttribute("width", 2 * r);
+            square.setAttribute("width", 2 * r / view.aspect);
             square.setAttribute("height", 2 * r);
             fragment.append(square);
           } else {
@@ -917,11 +952,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
   function renderStructurePins() {
     const counts = { village: 0, igloo: 0, pillager_outpost: 0 };
-    const viewMinX = view.centerX - view.halfSpan;
-    const viewMaxX = view.centerX + view.halfSpan;
+    const viewMinX = view.centerX - view.halfWidth;
+    const viewMaxX = view.centerX + view.halfWidth;
     const viewMinZ = view.centerZ - view.halfSpan;
     const viewMaxZ = view.centerZ + view.halfSpan;
     for (const pin of mapState.structures) {
+      if (!mapState.enabledStructures.has(pin.kind)) continue;
       if (pin.x >= viewMinX && pin.x <= viewMaxX && pin.z >= viewMinZ && pin.z <= viewMaxZ) {
         counts[pin.kind] = (counts[pin.kind] ?? 0) + 1;
       }
@@ -929,7 +965,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     for (const kind of STRUCTURE_KINDS) {
       const entry = structureChips.get(kind);
       if (!entry) continue;
-      entry.countEl.textContent = String(counts[kind] ?? 0);
+      entry.countEl.textContent = String(counts[kind] ?? 0) + " visible";
       entry.chip.setAttribute("aria-pressed", String(mapState.enabledStructures.has(kind)));
     }
     structureBar.hidden = !mapState.showStructures || !sampleStructures || seed === null;
@@ -1014,7 +1050,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   }
 
   function updateReadout() {
-    const scale = chooseSampleScale(view.halfSpan);
+    const scale = chooseSampleScale(view.halfWidth);
     if (mapState.hoveredPin) {
       readoutEl.textContent = formatPinReadout(mapState.hoveredPin);
       return;
@@ -1050,8 +1086,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
   function syncView() {
     const { scaleBlocks, scalePercent } = computeScaleBar(view.halfSpan);
-    field.style.setProperty("--scale-size", scalePercent + "%");
-    field.dataset.mapScale = String(chooseSampleScale(view.halfSpan));
+    field.style.setProperty("--scale-size", scalePercent / view.aspect + "%");
+    field.dataset.mapScale = String(chooseSampleScale(view.halfWidth));
     field.dataset.mapCenterX = String(Math.round(view.centerX));
     field.dataset.mapCenterZ = String(Math.round(view.centerZ));
     field.dataset.mapHalfSpan = String(Math.round(view.halfSpan));
@@ -1160,8 +1196,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       clearTimeout(mapState.structureDebounceTimer);
       mapState.structureDebounceTimer = null;
     }
+    const seq = ++mapState.structureRequestSeq;
+    mapState.structureAbortController?.abort();
     if (!mapState.showStructures || !sampleStructures || seed === null) {
-      mapState.structureAbortController?.abort();
       mapState.structureAbortController = null;
       field.dataset.structureState = mapState.showStructures ? "idle" : "hidden";
       renderStructurePins();
@@ -1186,10 +1223,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
     const runFetch = () => {
       if (mapState.disposed || !mapState.showStructures) return;
-      mapState.structureAbortController?.abort();
       const controller = new AbortController();
       mapState.structureAbortController = controller;
-      const seq = ++mapState.structureRequestSeq;
       field.dataset.structureState = "loading";
 
       Promise.resolve()
@@ -1253,9 +1288,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       if (rect.width > 0 && rect.height > 0) {
         const nx = (anchorClientX - rect.left) / rect.width - 0.5;
         const nz = (anchorClientY - rect.top) / rect.height - 0.5;
-        const anchorX = view.centerX + nx * 2 * view.halfSpan;
+        const anchorX = view.centerX + nx * 2 * view.halfWidth;
         const anchorZ = view.centerZ + nz * 2 * view.halfSpan;
-        nextCenterX = anchorX - nx * 2 * nextHalfSpan;
+        nextCenterX = anchorX - nx * 2 * nextHalfSpan * view.aspect;
         nextCenterZ = anchorZ - nz * 2 * nextHalfSpan;
       }
     }
@@ -1353,7 +1388,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const nx = (event.clientX - rect.left) / rect.width;
       const nz = (event.clientY - rect.top) / rect.height;
       mapState.hoveredWorld = {
-        x: view.centerX + (nx - 0.5) * 2 * view.halfSpan,
+        x: view.centerX + (nx - 0.5) * 2 * view.halfWidth,
         z: view.centerZ + (nz - 0.5) * 2 * view.halfSpan,
       };
     }
@@ -1361,7 +1396,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const dxPx = event.clientX - mapState.dragStartClientX;
       const dyPx = event.clientY - mapState.dragStartClientY;
       if (Math.hypot(dxPx, dyPx) > 3) mapState.dragMoved = true;
-      const blocksPerPxX = (2 * view.halfSpan) / rect.width;
+      const blocksPerPxX = (2 * view.halfWidth) / rect.width;
       const blocksPerPxZ = (2 * view.halfSpan) / rect.height;
       view.centerX = clamp(mapState.dragStartCenterX - dxPx * blocksPerPxX, -SAFE_BLOCK_LIMIT, SAFE_BLOCK_LIMIT);
       view.centerZ = clamp(mapState.dragStartCenterZ - dyPx * blocksPerPxZ, -SAFE_BLOCK_LIMIT, SAFE_BLOCK_LIMIT);
@@ -1489,7 +1524,21 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   populateHighlightOptions();
   renderStructurePins();
   syncView();
-  mount.replaceChildren(field, legend, layers);
+  mount.replaceChildren(field, legend);
+  // Zoom is the vertical half-span. Grow horizontal coverage as the panel widens.
+  function resizePlot() {
+    const { width, height } = grid.getBoundingClientRect();
+    if (!height || !width || mapState.disposed) return;
+    const aspect = width / height;
+    if (Math.abs(aspect - view.aspect) < 0.0001) return;
+    view.aspect = aspect;
+    syncView();
+    scheduleBiomeFetch();
+    scheduleStructureFetch();
+  }
+  const observer = new ResizeObserver(resizePlot);
+  observer.observe(grid);
+  resizePlot();
   if (mapState.showBiomes) {
     scheduleBiomeFetch(true);
   }
@@ -1498,6 +1547,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   }
 
   mount.__plotDispose = () => {
+    observer.disconnect();
+    expandMap(false);
     mapState.disposed = true;
     if (mapState.debounceTimer !== null) {
       clearTimeout(mapState.debounceTimer);

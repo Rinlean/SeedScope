@@ -56,6 +56,18 @@ const targets = {
 
 // Installed before page scripts: captures clipboard writes, CSV downloads, worker cancel traffic, and UI drivers.
 const pageHook = `
+window.__starts = 0;
+const interceptStart = send => {
+  window.__starts++;
+  const action = sessionStorage.testRunner;
+  delete sessionStorage.testRunner;
+  if (action === "fail") throw Error("Runner unavailable");
+  if (action === "delay") return new Promise(resolve => { window.__release = () => resolve(send()); });
+  return send();
+};
+const originalFetch = window.fetch;
+window.fetch = async (...args) => ["/api/jobs/start", "/api/search"].includes(new URL(args[0], location.href).pathname)
+  ? interceptStart(() => originalFetch(...args)) : originalFetch(...args);
 window.__copied = [];
 Object.defineProperty(navigator, "clipboard", {
   value: { writeText: async (text) => { window.__copied.push(text); } },
@@ -65,7 +77,9 @@ const blobs = new Map();
 const createObjectURL = URL.createObjectURL.bind(URL);
 URL.createObjectURL = (blob) => { const url = createObjectURL(blob); blobs.set(url, blob); return url; };
 window.__downloads = [];
+const clickAnchor = HTMLAnchorElement.prototype.click;
 HTMLAnchorElement.prototype.click = function () {
+  if (!this.download) return clickAnchor.call(this);
   window.__downloads.push({ download: this.download, blob: blobs.get(this.href) });
 };
 window.__workerLog = { nextId: 0, scans: [], cancels: [], perWorkerAfterCancel: new Map() };
@@ -83,6 +97,7 @@ window.Worker = class TrackedWorker extends NativeWorker {
     });
   }
   postMessage(message, ...rest) {
+    if (message?.type === "validate") return interceptStart(() => super.postMessage(message, ...rest));
     if (message && message.type === "scan" && message.jobId) {
       window.__workerLog.scans.push({
         workerId: this.__workerId,
@@ -243,7 +258,7 @@ window.__driveLiveProgress = async (cfg) => {
   const out = await window.__snapshot();
   return { samples, outOfOrder, out };
 };
-window.__drivePauseContinue = async (cfg, pauseCount = 2, pauseWaitMs = 150) => {
+window.__drivePauseContinue = async (cfg, pauseCount = 2, pauseWaitMs = 150, verifyUrl) => {
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const parseNum = (s) => Number(s.replace(/[^0-9]/g, ""));
@@ -290,6 +305,22 @@ window.__drivePauseContinue = async (cfg, pauseCount = 2, pauseWaitMs = 150) => 
         toggleText, toggleHidden, statusText, noticeText, firstResumedStart: null,
       });
       break;
+    }
+    if (verifyUrl) {
+      const frame = document.createElement("iframe");
+      frame.src = verifyUrl;
+      document.body.append(frame);
+      const tab = frame.contentWindow;
+      try {
+        for (let i = 0; i < 500; i++) {
+          if (tab.document.getElementById("engine-notice")?.textContent.includes("Verified linked seed 2.")) break;
+          await sleep(20);
+        }
+        if (tab.document.getElementById("inspection-seed")?.textContent !== "2" ||
+            !tab.document.getElementById("engine-notice").textContent.includes("Verified linked seed 2.")) {
+          throw Error("Verification failed during pause");
+        }
+      } finally { frame.remove(); }
     }
     // Edit form while paused: Continue must still keep the original job settings.
     $("clear-conditions").click();
@@ -729,19 +760,313 @@ try {
     return result.value.out;
   }
 
+  await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  for (const width of [1366, 390]) {
+    await command("Emulation.setDeviceMetricsOverride", { width, height: 844, mobile: width === 390, deviceScaleFactor: 2 });
+    await openTarget("wasm");
+    for (const type of ["keyDown", "keyUp"]) {
+      await command("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    }
+    await evalExpr("accessibility " + width, `(async () => {
+      const $ = id => document.getElementById(id);
+      const root = document.documentElement;
+      root.style.fontSize = "200%";
+      const check = (ok, message) => { if (!ok) throw Error(message); };
+      const luminance = color => color.match(/[0-9.]+/g).slice(0,3).reduce((sum, value, i) => {
+        const c = value / 255;
+        return sum + [0.2126,0.7152,0.0722][i] * (c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+      }, 0);
+      const reachable = el => {
+        el.scrollIntoView({block:"center", inline:"center"});
+        const r = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        let surface = el;
+        while (surface.parentElement && getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)") {
+          surface = surface.parentElement;
+        }
+        const fg = luminance(style.color), bg = luminance(getComputedStyle(surface).backgroundColor);
+        const contrast = (Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05);
+        check(contrast >= 4.5, "Low text contrast " + (el.id || el.textContent) + " " + contrast);
+        check(!el.disabled && r.width && r.height && r.left >= -1 && r.right <= innerWidth + 1 &&
+          el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)) &&
+          style.color !== style.backgroundColor && style.visibility === "visible",
+          "Unreachable " + (el.id || el.textContent) + " " + JSON.stringify(r));
+      };
+      check(matchMedia("(prefers-reduced-motion: reduce)").matches &&
+        getComputedStyle($("start-search")).transitionDuration === "0s" &&
+        !document.getAnimations().length, "Motion still enabled");
+      check($("target-spawn").ariaPressed === "true" && $("target-origin").ariaPressed === "false", "Target state");
+      for (const expanded of [false,true]) {
+        $("recipe-toggle").click();
+        check($("recipe-toggle").ariaExpanded === String(expanded) &&
+          !!$("search-form").getClientRects().length === expanded, "Disclosure state");
+      }
+      const notice = $("engine-notice");
+      let completions = 0;
+      new MutationObserver(() => { if (notice.textContent.startsWith("Search complete")) completions++; })
+        .observe(notice,{childList:true});
+      for (const theme of ["light","dark"]) {
+        if (root.dataset.theme !== theme) $("theme").click();
+        check(root.dataset.theme === theme && $("theme").textContent.includes(theme === "light" ? "Daylight" : "Candlelight"), "Theme");
+        if (${width} === 390) {
+          for (const tab of ["tab-inspector","tab-map","tab-recipe"]) {
+            reachable($(tab));
+            $(tab).click();
+            check($(tab).ariaSelected === "true" && document.querySelectorAll('[role=tab][aria-selected=true]').length === 1, tab);
+            if (tab === "tab-map") reachable(document.querySelector('[data-map-action=reset]'));
+          }
+        } else reachable(document.querySelector('[data-map-action=reset]'));
+        for (const id of ["version","goal-villages","share-recipe","start-search"]) reachable($(id));
+        $("start-search").focus();
+        const focus = getComputedStyle($("start-search"));
+        check(document.activeElement === $("start-search") && parseFloat(focus.outlineWidth) >= 2 &&
+          focus.outlineStyle !== "none", "Missing focus indicator");
+        $("seed-count").value = "256";
+        $("start-search").click();
+        location.hash = "about";
+        await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
+        check(!$("about").hidden && $("finder").hidden && __isRunning(), "About interrupted scan");
+        await __waitSettled();
+        check(notice.role === "status" && completions === (theme === "light" ? 1 : 2) &&
+          $("inline-progress").role === "progressbar" && Number($("inline-progress").ariaValueNow) === 100,
+          "Progress/announcement " + completions + " " + notice.textContent);
+        location.hash = "finder";
+        await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
+        $("inspect-seed-0").click();
+        if (${width} === 390) $("tab-recipe").click();
+      }
+    })()`);
+    console.log("ok accessibility themes, reduced motion and enlarged text " + width);
+  }
+  await command("Emulation.setEmulatedMedia", { features: [] });
+  await command("Emulation.clearDeviceMetricsOverride");
+  for (const name of Object.keys(targets)) {
+    await openTarget(name);
+    const source = new URL(targets[name]);
+    source.searchParams.set("runner", name === "wasm" ? "wasm" : "http");
+    await navigateUrl(source.href);
+    const run = body => evalExpr(name + "/sharing", `(async () => {
+      const $ = id => document.getElementById(id);
+      const sessions = "seedscope.sessions.v2";
+      const minimum = () => document.querySelector('[data-key="minimum"]');
+      const wait = async predicate => {
+        for (let i = 0; i < 500; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error($("engine-notice").textContent + " / " + $("recipe-error").textContent);
+      };
+      ${body}
+    })()`);
+    const links = await run(`
+      await __driveSearch({target:"spawn",mode:"general",startSeed:"0",count:"8",
+        minVillages:3,villageRadius:1024,maxResults:8,maxTime:60});
+      $("inspect-seed-0").click();
+      minimum().value = "5";
+      minimum().dispatchEvent(new Event("input",{bubbles:true}));
+      $("share-result").click();
+      $("share-recipe").click();
+      const generated = __copied.slice(-2);
+      navigator.clipboard.writeText = async () => { throw Error("Denied"); };
+      for (const [index,id] of ["share-result","share-recipe"].entries()) {
+        $(id).click();
+        await wait(() => $("share-dialog").open);
+        if ($("manual-share").value !== generated[index]) throw Error("Incomplete fallback URL");
+        $("share-dialog").close();
+      }
+      const saved = JSON.parse(localStorage.getItem(sessions));
+      Object.assign(saved.items[0], {status:"paused",scanned:4,completionReason:null});
+      localStorage.clear();
+      return [__copied.at(-2),__copied.at(-1),JSON.stringify(saved)];
+    `);
+    const [world, draft, paused] = links;
+    const params = new URL(world).searchParams;
+    assert.deepEqual(JSON.parse(params.get("result_v1")), {seed:"2",x:-24,z:8});
+    for (const key of ["runner","api"]) assert.equal(params.get(key), source.searchParams.get(key));
+    assert.equal(new URL(draft).searchParams.has("result_v1"), false);
+    // Open real same-origin tabs without the harness's injected clipboard or runner hooks.
+    for (const [tab, link] of [["worldTab", world], ["draftTab", draft]]) {
+      const opened = await command("Runtime.evaluate", {
+        expression: `!!(window.${tab} = window.open(${JSON.stringify(link)}))`, userGesture: true,
+      });
+      assert.equal(opened.result.value, true, "Chrome blocked " + tab);
+    }
+    const clean = await run(`
+      const world = window.worldTab;
+      const draft = window.draftTab;
+      try {
+        await wait(() => world.document.getElementById("inspection-counts")?.textContent &&
+          draft.document.querySelector('[data-key="minimum"]'));
+        const field = tab => tab.document.querySelector('[data-key="minimum"]').value;
+        return [field(world),world.document.getElementById("inspection-seed").textContent,
+          world.document.getElementById("inspection-counts").textContent,field(draft),
+          draft.document.getElementById("inspection-details").hidden,localStorage.getItem(sessions)];
+      } finally {
+        world?.close();
+        draft?.close();
+      }
+    `);
+    assert.match(clean.splice(2,1)[0], /4 qualifying centers.*estimated spawn/);
+    assert.deepEqual(clean, ["3","2","5",true,null]);
+    const verify = `await wait(() => !$("share-result").hidden && $("inspection-counts").textContent);
+      $("share-result").click();
+      return [$("inspection-seed").textContent,minimum().value,$("inspection-counts").textContent,
+        __copied.at(-1),localStorage.getItem(sessions)];`;
+    for (const stored of [null, paused]) {
+      if (stored) await run(`localStorage.setItem(sessions,${JSON.stringify(stored)});`);
+      await navigateUrl(world);
+      const [seed,min,summary,reshared,after] = await run(verify);
+      assert.deepEqual([seed,min,reshared,after], ["2","3",world,stored]);
+      assert.match(summary,/4 qualifying centers.*estimated spawn \(-24, 8\)/);
+      await navigateUrl(draft);
+      assert.deepEqual(await run(`return [minimum().value,$("start-seed").value,$("seed-count").value,
+        $("inspection-details").hidden,localStorage.getItem(sessions)];`), ["5","0","8",true,stored]);
+    }
+    for (const seed of ["-1", "8"]) {
+      const url = new URL(world);
+      url.searchParams.set("result_v1", JSON.stringify({seed,x:-24,z:8}));
+      await navigateUrl(url.href);
+      assert.deepEqual(await run(`return [$("engine-notice").textContent.includes("outside"),
+        $("inspection-details").hidden, __starts, localStorage.getItem(sessions)];`), [true,true,0,paused]);
+    }
+    const invalid = [
+      ["result_v1","{"],["result_v1",'{"seed":2,"x":-24,"z":8}'],
+      ["result_v1",'{"seed":"9223372036854775808","x":-24,"z":8}'],
+      ["result_v1",'{"seed":"2","x":0,"x":-24,"z":8}'],
+      ["result_v1",'{"seed":"2","x":1e999,"z":8}'],
+      ["result_v1",null],["min_villages","3"],["max_time","oops"],["count","0"]
+    ];
+    for (const [key,value] of invalid) {
+      const url = new URL(world);
+      if (value === null) url.searchParams.append(key,params.get(key));
+      else url.searchParams.set(key,value);
+      await navigateUrl(url.href);
+      assert.deepEqual(await run(`return [!!$("recipe-error").textContent,$("inspection-details").hidden,
+        window.__starts,localStorage.getItem(sessions)];`),[true,true,0,paused],url.href);
+    }
+    for (const [seed,x,reason] of [["2",0,"coordinates"],["0",-24,"does not match"]]) {
+      const url = new URL(world);
+      url.searchParams.set("result_v1",JSON.stringify({seed,x,z:8}));
+      await navigateUrl(url.href);
+      assert.deepEqual(await run(`await wait(() => $("engine-notice").textContent.includes("${reason}"));
+        return [$("inspection-details").hidden,localStorage.getItem(sessions)];`),[true,paused]);
+    }
+    await run('sessionStorage.testRunner = "fail";');
+    await navigateUrl(world);
+    assert.deepEqual(await run(`await wait(() => !$("retry-verification").hidden);
+      if (!$("inspection-details").hidden) throw Error("Unverified selection");
+      $("retry-verification").click();
+      ${verify}`).then(([seed,,,url,saved]) => [seed,url,saved]),["2",world,paused]);
+    await run('$("favorite-selected").click(); sessionStorage.testRunner = "delay";');
+    await navigateUrl(world);
+    assert.deepEqual(await run(`await wait(() => window.__release);
+      $("inspect-favorite-0").click();
+      window.__release();
+      await new Promise(resolve => setTimeout(resolve,150));
+      return [$("inspect-favorite-0").ariaPressed, $("inspection-details").hidden,
+        $("results-body").rows.length,localStorage.getItem(sessions)];`), ["true",false,0,paused]);
+    await run('sessionStorage.testRunner = "delay";');
+    await navigateUrl(world);
+    assert.deepEqual(await run(`await wait(() => window.__release);
+      location.hash = "about";
+      await wait(() => !$("about").hidden);
+      location.hash = "finder";
+      await wait(() => !$("finder").hidden);
+      window.__release();
+      await new Promise(resolve => setTimeout(resolve,150));
+      return [$("engine-notice").textContent.includes("canceled"), $("inspection-details").hidden,
+        $("results-body").rows.length,localStorage.getItem(sessions)];`), [true,true,0,paused]);
+    await run('sessionStorage.testRunner = "delay";');
+    await navigateUrl(world);
+    assert.deepEqual(await run(`await wait(() => window.__release);
+      minimum().value = "5";
+      $("start-search").click();
+      await __waitSettled();
+      window.__release();
+      await new Promise(resolve => setTimeout(resolve,150));
+      return [$("inspection-details").hidden,$("results-body").rows.length];`),[true,0]);
+    for (const startSeed of ["-9007199254754573","9007199254740992"]) {
+      await navigateUrl(source.href);
+      const [seed,link,manual] = await run(`
+        await __driveSearch({target:"origin",mode:"double",startSeed:"${startSeed}",
+          count:"${startSeed.startsWith("-") ? 1 : 20000}",maxResults:100,maxTime:60});
+        const row = [...$("results-body").rows].find(r => BigInt(r.cells[0].textContent)%2n !== 0n);
+        row.querySelector(".inspect-result").click();
+        $("share-result").click();
+        navigator.clipboard.writeText = async () => { throw Error("Denied"); };
+        $("share-result").click();
+        await wait(() => !$("manual-share").hidden);
+        return [row.cells[0].textContent,__copied.at(-1),$("manual-share").value];
+      `);
+      assert.equal(link,manual);
+      const query = new URL(link).searchParams;
+      assert.equal(JSON.parse(query.get("result_v1")).seed,seed);
+      assert.equal(query.get("max_results"),"100");
+      assert.equal(query.get("max_time"),"60");
+      await navigateUrl(link);
+      assert.equal(await run('await wait(() => !$("share-result").hidden); return $("inspection-seed").textContent;'),seed);
+    }
+    if (name !== "wasm") {
+      await openTarget(name);
+      const resumed = await run(`return __drivePauseContinue(
+        {target:"origin",mode:"double",threads:4,startSeed:"0",count:"200000"},1,0,${JSON.stringify(world)});`);
+      assert.ok(resumed.pauses[0].pausedScanned > 0 && resumed.pauses[0].pausedScanned < 200000);
+      assert.equal(await run('return $("scanned-label").textContent;'), "200,000");
+      assert.ok(!responses.some(({response}) => response.status === 409));
+    }
+    console.log("ok sharing-" + name);
+  }
   for (const runner of ["wasm", "native"]) {
     await openTarget(runner);
-    assert.deepEqual(await evalExpr("first visit", `(() => {
+    assert.deepEqual(await evalExpr("first visit clean start", `(() => {
       const $ = id => document.getElementById(id);
-      return [$("result-inspection-heading").textContent, $("inspection-seed").textContent,
-        $("mode").value, $("start-seed").value, $("seed-count").value,
-        $("results-body").rows.length, $("export-results").disabled, $("sessions-count").textContent,
-        window.__workerLog.scans.length];
-    })()`), ["Example seed", "2120", "double", "0", "10000", 0, true, "0", 0]);
+      const versions = [...$("version").options].map(o => o.value);
+      const shareResultHiddenOrDisabled = !$("share-result") || $("share-result").hidden || $("share-result").disabled;
+      const snap = () => [
+        $("result-inspection-heading").textContent,
+        $("inspection-seed").textContent,
+        $("mode").value,
+        $("results-body").rows.length,
+        $("export-results").disabled,
+        $("sessions-count").textContent,
+        window.__workerLog.scans.length,
+        !$("share-result") || $("share-result").hidden || $("share-result").disabled,
+      ];
+      const initial = snap();
+      const defaults = [$("version").value, $("preset").value, $("start-seed").value,
+        $("seed-count").value, $("target-spawn").getAttribute("aria-pressed"),
+        $("advanced-settings").open, $("toggle-search").hidden,
+        ["villages", "double", "quad", "custom"].every(goal => $("goal-" + goal)?.getClientRects().length)];
+      const goalDouble = $("goal-double");
+      const goalVillages = $("goal-villages");
+      if (!goalDouble || !goalVillages) {
+        return { error: "Missing goal buttons #goal-villages / #goal-double", initial, versionsVisible: $("version").getClientRects().length > 0, versions };
+      }
+      goalDouble.click();
+      const afterDouble = snap();
+      const hutDistances = Array.from(document.querySelectorAll(".hut-distance"), el => el.textContent);
+      goalVillages.click();
+      const afterVillages = snap();
+      return {
+        versionsVisible: $("version").getClientRects().length > 0,
+        versions,
+        shareResultHiddenOrDisabled,
+        initial, defaults,
+        afterDouble,
+        hutDistances,
+        afterVillages,
+      };
+    })()`), {
+      versionsVisible: true,
+      versions: ["1.21.4", "1.21.1"],
+      shareResultHiddenOrDisabled: true,
+      defaults: ["1.21.4", "villages", "0", "10000", "true", false, true, true],
+      initial: ["Example seed", "2", "general", 0, true, "0", 0, true],
+      afterDouble: ["Example seed", "2120", "double", 0, true, "0", 0, true],
+      hutDistances: ["108.8 / 128 blocks from AFK", "108.8 / 128 blocks from AFK"],
+      afterVillages: ["Example seed", "2", "general", 0, true, "0", 0, true],
+    });
     assert.ok(!responses.some(({ response }) => new URL(response.url).pathname.startsWith("/api/jobs/")));
-    assert.deepEqual(await evalExpr("example hut measurements", `Array.from(
-      document.querySelectorAll(".hut-distance"), el => el.textContent
-    )`), ["108.8 / 128 blocks from AFK", "108.8 / 128 blocks from AFK"]);
     await evalExpr("select real match", `window.__driveSearch({
       mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1", inspect: [0]
     })`);
@@ -756,7 +1081,233 @@ try {
       return [$("inspection-seed").textContent, $("inspection-details").hidden,
         $("start-seed").value, $("results-body").rows.length, window.__workerLog.scans.length];
     })()`), ["54382", false, "-9007199254754573", 1, 0]);
+    const explicit = new URL(targets[runner]);
+    explicit.searchParams.set("mode", "double");
+    explicit.searchParams.set("start_seed", "2120");
+    explicit.searchParams.set("count", "8");
+    await navigateUrl(explicit.href, "explicit recipe over session");
+    assert.deepEqual(await evalExpr("explicit recipe", `(() => {
+      const $ = id => document.getElementById(id);
+      return [$("mode").value, $("start-seed").value, $("advanced-settings").open,
+        $("inspection-details").hidden, $("results-body").rows.length, $("sessions-count").textContent];
+    })()`), ["double", "2120", true, true, 0, "1"]);
   }
+
+  await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
+  for (const runner of Object.keys(targets)) {
+    await openTarget(runner);
+    const journey = await evalExpr("phone village search", `(async () => {
+      const $ = id => document.getElementById(id);
+      const field = key => $("condition-rows").querySelector('[data-key="' + key + '"]');
+      const edit = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const seeds = () => [...$("results-body").rows].map(row => row.cells[0].textContent);
+      const visible = id => $(id)?.getClientRects().length > 0;
+      const announcements = [];
+      const observer = new MutationObserver(() => {
+        const notice = $("engine-notice").textContent;
+        if (notice.startsWith("Search complete")) announcements.push(notice);
+      });
+      observer.observe($("engine-notice"), {childList:true});
+      $("advanced-settings").open = true;
+      edit($("seed-count"), "8");
+      $("start-search").click();
+      await window.__waitSettled();
+      observer.disconnect();
+      const result = { seeds: seeds(), announcements, live: $("engine-notice").role,
+        progress: $("inline-progress").textContent };
+      if (!visible("view-matches")) return result;
+      result.distance = Math.abs($("view-matches").getBoundingClientRect().top -
+        $("engine-notice").getBoundingClientRect().bottom);
+      $("view-matches").click();
+      result.entry = document.activeElement.id;
+      $("inspect-seed-0").click();
+      $("tab-recipe")?.click();
+      edit(field("minimum"), "5");
+      result.edited = [$("inspection-seed").textContent, $("inspection-recipe").textContent,
+        $("draft-status").textContent];
+      $("restore-run").click();
+      result.restored = [field("minimum").value, $("draft-status").textContent];
+      edit(field("minimum"), "5");
+      $("start-search").click();
+      await window.__waitSettled();
+      result.zero = [seeds(), $("engine-notice").textContent, visible("edit-radius"),
+        visible("edit-range"), visible("reopen-session")];
+      $("edit-radius").click();
+      result.radius = document.activeElement.dataset.key;
+      $("advanced-settings").open = false;
+      $("edit-range").click();
+      result.range = document.activeElement.id;
+      $("reopen-session").click();
+      result.reopened = [seeds(), field("minimum").value, $("sessions-count").textContent];
+      return result;
+    })()`);
+    assert.deepEqual(journey.seeds, ["2", "3"]);
+    assert.equal(journey.live, "status");
+    assert.equal(journey.announcements.length, 1);
+    assert.match(journey.announcements[0], /2 confirmed matches/);
+    assert.match(journey.progress, /8 of 8/);
+    assert.equal(journey.entry, "inspect-seed-0");
+    assert.ok(journey.distance < 80);
+    assert.equal(journey.edited[0], "2");
+    assert.match(journey.edited[1], /At least 3 villages within 1024/);
+    assert.equal(journey.edited[2], "Changed since last run");
+    assert.deepEqual(journey.restored, ["3", ""]);
+    assert.match(journey.zero[1], /0 confirmed matches/);
+    assert.deepEqual(journey.zero.slice(2), [true, true, true]);
+    assert.deepEqual(journey.zero[0], []);
+    assert.equal(journey.radius, "radius");
+    assert.equal(journey.range, "seed-count");
+    assert.deepEqual(journey.reopened, [["2", "3"], "3", "2"]);
+    console.log("ok phone-village-search-" + runner);
+  }
+  for (const [width, height] of [[390, 844], [1366, 768]]) {
+    const phone = width === 390;
+    await command("Emulation.setDeviceMetricsOverride", { width, height, mobile: phone, deviceScaleFactor: 1 });
+    for (const runner of Object.keys(targets)) {
+      await openTarget(runner);
+      const check = await evalExpr("compare villages", `(async () => {
+        const $ = id => document.getElementById(id);
+        const one = selector => document.querySelector(selector);
+        const click = id => $(id).click();
+        const wait = async predicate => {
+          for (let i = 0; i < 250; i++) {
+            if (predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          throw Error("Timeout " + predicate + " " + $("inspection-counts")?.textContent);
+        };
+        const edit = (id, value) => {
+          $(id).value = value;
+          $(id).dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        edit("seed-count", "128");
+        click("start-search");
+        await window.__waitSettled();
+        click("view-matches");
+        click("inspect-seed-0");
+        const out = { total: $("results-body").rows.length, summary: $("inspection-counts")?.textContent };
+        if (!$("inspection-counts")) return out;
+        const summary = () => $("inspection-counts").textContent;
+        await wait(() => summary().includes("nearest"));
+        out.summary = summary();
+        out.target = $("inspection-target").textContent;
+        out.guide = $("minecraft-guide").textContent;
+        const tab = () => one('[role=tab][aria-selected=true]').textContent;
+        out.open = tab();
+        click("pin-seed");
+        click("next-match");
+        await wait(() => $("comparison-detail").textContent.includes("886"));
+        out.comparison = $("comparison-detail").textContent;
+        out.step = tab();
+        click("previous-match");
+        await wait(() => summary().includes("nearest"));
+        if (${phone}) click("tab-map");
+        const grid = one(".plot-grid");
+        const field = one(".plot-field").dataset;
+        const action = name => one('[data-map-action="' + name + '"]').click();
+        const view = () => [field.mapCenterX, field.mapCenterZ, field.mapHalfSpan];
+        const key = key => grid.dispatchEvent(new KeyboardEvent("keydown", {key}));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const ring = one(".plot-ring--structure").getBoundingClientRect();
+        out.shape = [grid.clientWidth, grid.clientHeight, ring.width, ring.height];
+        out.fit = view();
+        key("ArrowRight");
+        key("+");
+        out.pan = view();
+        click("expand-map");
+        await new Promise(requestAnimationFrame);
+        click("expand-map");
+        out.focus = document.activeElement.id;
+        click("inspector");
+        click("inspector");
+        out.restore = view();
+        key("-");
+        key("0");
+        out.reset = view();
+        action("zoom-in");
+        action("zoom-out");
+        action("reset");
+        out.tap = view();
+        await wait(() => field.structureState === "ready");
+        action("layers");
+        // Recreate the original square reference viewport from the dry run.
+        const chip = one('.plot-structure-chip[data-structure-kind=village]');
+        grid.style.aspectRatio = "1";
+        await wait(() => chip.textContent.includes("10 visible") && field.structureState === "ready");
+        out.pins = chip.textContent;
+        grid.style.removeProperty("aspect-ratio");
+        out.invariant = [];
+        for (const name of ["toggle-structures", "toggle-biomes", "toggle-highlights"]) {
+          action(name);
+          out.invariant.push(summary());
+          action(name);
+        }
+        chip.click();
+        if (chip.getAttribute("aria-pressed") !== "false" || chip.querySelector(".plot-structure-count").textContent !== "0 visible")
+          throw Error("Disabled village layer: " + chip.textContent);
+        out.invariant.push(summary());
+        const notices = [];
+        const observer = new MutationObserver(() => notices.push($("result-count").textContent));
+        observer.observe($("result-count"), {childList:true});
+        edit("match-query", "3");
+        await Promise.resolve();
+        observer.disconnect();
+        out.filtered = [notices, $("inspection-seed").textContent, $("outside-filter").innerText];
+        click("clear-filter");
+        out.rows = document.querySelectorAll("#results-body tr:not([hidden])").length;
+        const drawer = () => [$("results").dataset.drawer, $("ledger-toggle").ariaExpanded];
+        click("ledger-toggle");
+        out.collapsed = drawer();
+        click("ledger-toggle");
+        out.preview = drawer();
+        click("expand-results");
+        out.expanded = drawer();
+        one("[data-sort=seed]").click();
+        out.sort = one("[data-sort=seed]").closest("th").ariaSort;
+        const list = $("results-table-wrap");
+        const row = $("inspect-seed-40");
+        row.scrollIntoView({block:"center"});
+        const offset = list.scrollTop;
+        row.click();
+        click("inspection-back");
+        out.back = [offset, list.scrollTop, document.activeElement.id];
+        click("theme");
+        out.overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        return out;
+      })()`);
+      assert.equal(check.total, 67);
+      assert.match(check.summary, /4 qualifying centers within 1,024 blocks of estimated spawn \(-24, 8\).*3 required.*nearest.*453 blocks.*\(-408, 248\)/);
+      assert.match(check.target, /climate-selected chunk center.*terrain/);
+      assert.match(check.guide, /Java 1.21.4.*seed 2/);
+      assert.match(check.comparison, /453 blocks.*886 blocks/);
+      if (phone) assert.deepEqual([check.open, check.step], ["Inspector", "Inspector"]);
+      const [w, h, rx, rz] = check.shape;
+      assert.ok(w > h && rx > 0 && Math.abs(rx - rz) < 1, JSON.stringify(check.shape));
+      assert.notEqual(check.pan[0], check.fit[0]);
+      assert.notEqual(check.pan[2], check.fit[2]);
+      assert.equal(check.focus, "expand-map");
+      assert.deepEqual(check.restore, check.pan);
+      assert.deepEqual(check.reset, check.fit);
+      assert.deepEqual(check.tap, check.fit);
+      assert.match(check.pins, /10 visible/);
+      assert.deepEqual(check.invariant, Array(4).fill(check.summary));
+      assert.deepEqual(check.filtered.slice(0, 2), [["10 of 67"], "2"]);
+      assert.match(check.filtered[2], /Seed 2.*filter.*Clear filter/s);
+      assert.equal(check.rows, 67);
+      assert.deepEqual(check.collapsed, ["collapsed", "false"]);
+      assert.deepEqual(check.preview, ["preview", "true"]);
+      assert.deepEqual(check.expanded, ["expanded", "true"]);
+      assert.equal(check.sort, "ascending");
+      assert.ok(check.back[0] > 0);
+      assert.deepEqual(check.back.slice(1), [check.back[0], "inspect-seed-40"]);
+      assert.equal(check.overflow, 0);
+      console.log("ok compare-villages-" + width + "-" + runner);
+    }
+  }
+  await command("Emulation.clearDeviceMetricsOverride");
 
   await openTarget("wasm");
   await evalExpr("invalid workspace", 'localStorage.setItem("seedscope.workspace.v1", "broken")');
@@ -766,7 +1317,7 @@ try {
     $("target-spawn").click();
     return [$("inspection-seed").textContent, localStorage.getItem("seedscope.workspace.v1"),
       Boolean($("storage-warning").textContent)];
-  })()`), ["2120", "broken", true]);
+  })()`), ["2", "broken", true]);
 
   async function runScenario(targetName, scenario) {
     const out = await evaluateOnTarget(

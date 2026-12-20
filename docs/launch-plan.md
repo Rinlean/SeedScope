@@ -1,6 +1,6 @@
 # SeedScope launch plan
 
-**19 December 2026 · Public promotion deferred.** [Workshop V2.2](design-references/workshop-first-v2-2.html) is the proposed design baseline. The next step is a private comparison with the public app. Use the findings to scope the [first roadmap milestone](roadmap.md#1-find-and-explain-a-first-village-world). The four-week public pilot starts only after players repeat the tasks on the improved build and the readiness checks pass.
+**20 December 2026 · Public promotion deferred.** The [first roadmap milestone](roadmap.md#1-find-and-explain-a-first-village-world) can proceed from Workshop V2.2 and the production inventory while recruitment is on hold. Before the four-week public pilot, test the improved build with first-time players and complete the readiness checks.
 
 ## What the review found
 
@@ -11,13 +11,13 @@ A walkthrough of the public app in a private browser session used desktop and ph
 - Seed 2 showed ten village pins. Four centers fell within the requested circle by calculation from the displayed coordinates. The inspector repeated the requirement without reporting the qualifying count.
 - Loading a saved session restored its settings. Similar searches had the same generic title, and **Share recipe** reads the current draft even when the map shows a previous result.
 
-## Compare prototypes before implementation
+## Private comparison
 
-Use the [research notes and observation sheet](design-references/first-search.md) to compare the [public Workshop](https://seedscope-ahc.pages.dev/) with V2.2. Keep earlier alternatives for reference. The walkthrough identified risks, but we do not yet know how often players encounter them.
+When participants are available, use the [study kit](design-references/usability-study-kit.md) and [research notes and observation sheet](design-references/first-search.md) to compare the [public Workshop](https://seedscope-ahc.pages.dev/) with V2.2 or the improved build. Record which build each player saw. The walkthrough identified risks, but we do not yet know how often players encounter them.
 
 1. **First attempt.** Distribute first visits across the two interfaces and both device types. Give the [uncoached prompts](#first-visit-study) before pointing out any controls. If someone tries both interfaces, rotate the order and record their second attempt separately.
 2. **Controlled comparison.** After the first attempt, use Java 1.21.4, seeds 0–7, three villages within 1,024 blocks of estimated spawn. Compare seeds 2 and 3. Ask what changes when the minimum becomes five and what a friend would receive. Record which actions were unavailable or simulated. V2.2 fixes the version and previews sharing locally. Exclude simulated scan time from performance comparisons.
-3. **Decision.** Summarize failures by task and device, with participant counts and examples. Give wrong explanations and incorrect sharing priority over speed. Revise and retest troublesome interactions. Use the findings and the [production inventory](roadmap.md#production-capabilities-to-preserve) to scope the OpenSpec proposal. Revisit the overall layout only if the evidence warrants it.
+3. **Decision.** Summarize failures by task and device, with participant counts and examples. Give wrong explanations and incorrect sharing priority over speed. Revise and retest troublesome interactions. Use the findings and the [production inventory](roadmap.md#production-capabilities-to-preserve) to prioritize follow-up work. Revisit the overall layout only if the evidence warrants it.
 
 ### V2.2 follow-up checks
 
@@ -50,7 +50,7 @@ Also ask where players would enter a seed from a friend. Record the gap now and 
 
 ## Before inviting a wider audience
 
-- [ ] Repeat the first-visit study. Confirm unaided search, explanation and recovery on both desktop and phone. Resolve any incorrect match explanation or shared result and retest the affected task.
+- [ ] Run the first-visit study. Confirm unaided search, explanation and recovery on both desktop and phone. Resolve any incorrect match explanation or shared result and retest the affected task.
 - [ ] Complete the [production capability checks](roadmap.md#production-capabilities-to-preserve) on the release candidate. Test both themes on a laptop and a physical phone. Check touch controls, zoomed text, keyboard navigation, focus after inspection and screen-reader feedback for completion and filtering.
 - [ ] Repeat the larger scan on the working build with seeds 0–127. Check the village preset returns 67 matches and the filter scenario above preserves the selected world.
 - [ ] Use Java 1.21.4 villages near estimated spawn (seeds 0–7, matches 2 and 3) and double huts near origin (seed 2120). Recheck each on the public build using the [verification guide](verification.md). Record the Java version, seed, coordinates, settings and limitations. Capture the matching Minecraft world in game.
