@@ -13,7 +13,7 @@ const WORKSPACE_KEY = "seedscope.workspace.v1";
 const MAX_SAVED_SESSIONS = 8;
 const SESSION_SAVE_INTERVAL_MS = 500;
 const URL_RECIPE_PARAMS = [
-  "conditions_v1", "threads",
+  "conditions_v1", "threads", "result_v1",
   "version", "mode", "start_seed", "count", "spawn_radius", "hut_radius",
   "target", "target_x", "target_z", "target_dimension",
   "target_biome", "center_biome", "nearby_biome", "nearby_biome_radius",
@@ -391,6 +391,11 @@ function readConfig() {
   };
 }
 
+function revealAdvancedSettings() {
+  $("advanced-settings").open = Boolean($("max-time").value || $("max-results").value ||
+    $("start-seed").value !== "0" || $("seed-count").value !== "10000");
+}
+
 function applyConfigToForm(config) {
   $("version").value = config.version;
   delete $("mode").dataset.invalidRecipe;
@@ -408,7 +413,7 @@ function applyConfigToForm(config) {
   setRows(config.conditions);
   $("max-results").value = config.maxResults ? String(config.maxResults) : "";
   $("max-time").value = config.maxTimeSeconds ? String(config.maxTimeSeconds) : "";
-  document.querySelector(".limits").open = Boolean(config.maxTimeSeconds || config.maxResults);
+  revealAdvancedSettings();
   selectTarget(config.targetKind);
   if (config.targetKind === "custom" && config.target) {
     $("target-x").value = String(config.target.x);
@@ -1003,12 +1008,19 @@ function syncConditionCount() {
   $("overworld-count").textContent = `${rows.length} condition${rows.length === 1 ? "" : "s"}`;
   $("condition-prompt").hidden = rows.length > 0 || $("mode").value !== "general";
   $("restore-run").disabled = !state.lastRun;
+  $("edit-radius").hidden = !radiusField();
   let draft;
   try {
     draft = readConfig();
   } catch {
     // An incomplete edit is different from every accepted recipe.
   }
+  const rule = draft?.conditions[0];
+  const villages = draft?.mode === "general" && draft.targetKind === "spawn" &&
+    draft.conditions.length === 1 && Object.keys(villageRule).every(key => rule[key] === villageRule[key]);
+  const goal = $("mode").value === "general" ? (villages ? "villages" : "custom") : $("mode").value;
+  $("preset").value = villages ? "villages" : "custom";
+  for (const name of goals) $("goal-" + name).setAttribute("aria-pressed", String(name === goal));
   $("draft-status").textContent = state.lastRun && JSON.stringify(draft) !== JSON.stringify(state.lastRun)
     ? "Changed since last run" : "";
 }
@@ -1030,6 +1042,9 @@ function syncModeLabel() {
 
 function setProgress(scanned, total, rate = null) {
   const percent = total ? Math.min(100, scanned / total * 100) : 0;
+  $("inline-progress").setAttribute("aria-valuenow", percent.toFixed(1));
+  $("inline-progress").textContent = total
+    ? `${scanned.toLocaleString()} of ${total.toLocaleString()} seeds checked (${percent.toFixed(1)}%)` : "";
   $("progress-bar").style.width = `${percent}%`;
   $("progress-label").textContent = `${percent.toFixed(1)}%`;
   $("scanned-label").textContent = scanned.toLocaleString();
@@ -1037,6 +1052,47 @@ function setProgress(scanned, total, rate = null) {
 }
 
 // Keep a run-local reference. Row order and exact seed strings come from the ledger.
+// Sample the accepted radius independently of the map's viewport and layers.
+const measurements = new WeakMap();
+async function measureCenters({ config, result }, [x, z], rules) {
+  const radius = Math.max(...rules.map(row => row.radius));
+  const origin = config.targetKind === "spawn" ? "estimated spawn" : "Overworld target";
+  const { structures } = await runner.sampleStructures({
+    seed: result.seed, version: config.version,
+    minX: Math.floor(x - radius), maxX: Math.ceil(x + radius),
+    minZ: Math.floor(z - radius), maxZ: Math.ceil(z + radius),
+    structures: [...new Set(rules.map(row => row.structure))],
+  });
+  return rules.map(row => {
+    const centers = structures.filter(pin => pin.kind === row.structure)
+      .map(pin => ({ ...pin, distance: Math.hypot(pin.x - x, pin.z - z) }))
+      .filter(pin => pin.distance <= row.radius).sort((a, b) => a.distance - b.distance);
+    const first = centers[0];
+    const nearest = first ? ", nearest center " + Math.round(first.distance) +
+      " blocks away at (" + first.x + ", " + first.z + ")" : "";
+    return row.structure.replaceAll("_", " ") + " · " + centers.length +
+      " qualifying centers within " + row.radius.toLocaleString("en-US") + " blocks of " +
+      origin + " (" + x + ", " + z + "), " + row.minimum + " required" + nearest;
+  }).join(" · ");
+}
+
+async function explainCenters(selection, target) {
+  const { config, result } = selection;
+  const rules = config.conditions.filter(row => row.kind === "count");
+  const panel = $("inspection-counts");
+  panel.hidden = !rules.length;
+  panel.textContent = "";
+  if (!rules.length) return;
+  if (!measurements.has(result)) {
+    measurements.set(result, measureCenters(selection, target, rules).catch(() => {
+      measurements.delete(result);
+      return "Center measurements unavailable.";
+    }));
+  }
+  const summary = await measurements.get(result);
+  if (selection === state.inspected) panel.textContent = summary;
+}
+
 let pinnedMatch = null;
 let visibleMatches = [];
 
@@ -1049,8 +1105,10 @@ function updateMatchTools() {
   const active = selected?.classList.contains("inspect-result");
   $("match-tools").hidden = !active;
   $("comparison").hidden = !active || !pinnedMatch;
+  $("outside-filter").hidden = !active || !selected.closest("tr").hidden;
   if (!active) return;
   const result = state.inspected.result;
+  $("filter-note").textContent = "Seed " + result.seed + " remains selected but is outside this filter.";
   const idx = visibleMatches.indexOf(Number(selected.dataset.resultIndex));
   $("match-position").textContent = idx < 0 ? "Filtered out" : (idx + 1) + " / " + visibleMatches.length;
   $("previous-match").disabled = idx <= 0;
@@ -1061,7 +1119,16 @@ function updateMatchTools() {
   if (!pinnedMatch) return;
   $("pinned-label").textContent = "Pinned seed " + pinnedMatch.seed;
   if (state.resultConfig.mode === "general") {
-    $("comparison-detail").textContent = "Target X " + pinnedMatch.targetX + ", Z " + pinnedMatch.targetZ;
+    const pinned = pinnedMatch;
+    const detail = $("comparison-detail");
+    detail.textContent = "Target X " + pinned.targetX + ", Z " + pinned.targetZ;
+    if (measurements.has(pinned) && measurements.has(result)) {
+      Promise.all([measurements.get(pinned), measurements.get(result)]).then(([base, current]) => {
+        if (pinnedMatch === pinned && state.inspected?.result === result) {
+          detail.textContent = base + " · Seed " + result.seed + " · " + current;
+        }
+      });
+    }
   } else {
     const base = maxHutDistance(pinnedMatch);
     const delta = maxHutDistance(result) - base;
@@ -1148,6 +1215,13 @@ $("match-query").addEventListener("input", () => {
   applyResultFilters();
   $("results-table-wrap").scrollTop = 0;
 });
+
+$("clear-filter").onclick = () => {
+  state.filterResultsFavorites = false;
+  $("match-query").value = "";
+  applyResultFilters();
+  $("match-query").focus();
+};
 
 function applyResultFilters() {
   const filterButton = $("filter-favorites");
@@ -1294,10 +1368,11 @@ function inspectEntry(result, config, button, { focus = true, example = false } 
   state.selectedButton = button;
   button?.setAttribute("aria-pressed", "true");
   state.inspected?.areaController?.abort();
-  state.inspected = { result, config };
+  state.inspected = { result, config, example };
   $("result-inspection-heading").textContent = example ? "Example seed" : "Selected result";
   $("inspection-back").hidden = example;
   $("favorite-selected").hidden = example;
+  $("share-result").hidden = example;
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
@@ -1313,6 +1388,9 @@ function inspectEntry(result, config, button, { focus = true, example = false } 
   }
   let targetCoordinates = config.target ? [config.target.x, config.target.z] : [0, 0];
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
+  $("minecraft-guide").textContent = "In Minecraft Java " + config.version +
+    ", create a Normal world with the exact seed " + result.seed + ". Biomes sampled at Y=64.";
+  explainCenters(state.inspected, targetCoordinates);
   inspectAreas(state.inspected, targetCoordinates);
   renderCoordinatePlot(
     $("coordinate-plot"),
@@ -1334,16 +1412,19 @@ function inspectEntry(result, config, button, { focus = true, example = false } 
   updateMatchTools();
   if (focus) {
     saveWorkspace();
+    $("tab-inspector").click();
     $("result-inspection-heading").focus();
   }
 }
 
 function inspectResult(button) {
+  leaveVerification();
   const result = state.results[Number(button.dataset.resultIndex)];
   inspectEntry(result, state.resultConfig, button);
 }
 
 function inspectFavorite(button) {
+  leaveVerification();
   const fav = state.favorites.find((item) => item.key === button.dataset.favoriteKey);
   if (!fav) return;
   inspectEntry(fav, fav.recipe, button);
@@ -1379,12 +1460,45 @@ function showSearchStatus(notice, resultsStatus, emptyTitle, emptyDetail) {
   applyResultFilters();
 }
 
+function previousMatches() {
+  return state.sessions.items.find(item => item.id !== state.currentSessionId && item.results.length);
+}
+
+function radiusField() {
+  return $("condition-rows").querySelector('[data-key="radius"]:enabled') ||
+    ($("mode").value === "general" ? null : $("spawn-radius"));
+}
+
+$("edit-radius").onclick = () => radiusField()?.focus();
+$("edit-range").onclick = () => {
+  $("advanced-settings").open = true;
+  $("seed-count").focus();
+};
+$("reopen-session").onclick = () => {
+  restoreSession(previousMatches());
+  $("view-matches").focus();
+};
+$("view-matches").onclick = () => {
+  $("results").dispatchEvent(new Event("preview"));
+  const first = $("results-body").querySelector("tr:not([hidden]) .inspect-result");
+  const destination = first || $("match-query");
+  destination.focus();
+  destination.scrollIntoView({block: "center"});
+};
+
 function syncSearchButtons() {
+  const complete = !state.running && state.lastStatus.resultsStatus === "Search complete";
+  $("view-matches").hidden = !complete || !state.results.length;
+  $("search-recovery").hidden = !complete || state.results.length > 0;
+  $("reopen-session").hidden = !previousMatches();
   const toggle = $("toggle-search");
   const search = $("start-search");
   const focused = document.activeElement;
   $("reset-search").disabled = state.running;
   $("results").setAttribute("aria-busy", String(state.running));
+  for (const region of [$("result-count").parentElement]) {
+    region.setAttribute("aria-live", state.running ? "off" : "polite");
+  }
   toggle.hidden = state.job === null;
   toggle.setAttribute("aria-disabled", String(state.stopping));
   toggle.textContent = state.stopping ? "Stopping…" : state.running ? "Stop" : "Continue";
@@ -1393,6 +1507,8 @@ function syncSearchButtons() {
 }
 
 function clearResults(config) {
+  cancelVerification();
+  $("share-result").hidden = true;
   const focus = document.activeElement;
   const focusWasInResults = $("results-body").contains(focus) || $("inspection-details").contains(focus);
   state.results = [];
@@ -1404,9 +1520,11 @@ function clearResults(config) {
   $("match-query").value = "";
   $("distance-header").hidden = config?.mode === "general";
   $("results-table-wrap").classList.toggle("general-ledger", config?.mode === "general");
-  $("ledger-toggle").setAttribute("aria-expanded", "true");
+  $("results").dispatchEvent(new Event("preview"));
   state.inspected?.areaController?.abort();
   state.inspected = null;
+  $("outside-filter").hidden = true;
+  $("tab-recipe").click();
   $("result-inspection-heading").textContent = "Selected result";
   state.filterResultsFavorites = false;
   $("results-body").replaceChildren();
@@ -1468,6 +1586,7 @@ function startSearch(event) {
     return;
   }
 
+  cancelVerification();
   const previousJob = state.job?.started ? state.job : state.job?.previousJob ?? null;
   if (state.running) {
     state.cancelController?.abort("cancel");
@@ -1731,7 +1850,12 @@ async function runSearch() {
   }
 }
 
-function buildShareUrl(config) {
+function resultLocation(config, result) {
+  const { seed, targetX, targetZ, afkX, afkZ } = result;
+  return config.mode === "general" ? { seed, x: targetX, z: targetZ } : { seed, x: afkX, z: afkZ };
+}
+
+function buildShareUrl(config, result) {
   const currentParams = new URLSearchParams(window.location.search);
   const url = new URL(window.location.href);
   url.search = "";
@@ -1760,6 +1884,7 @@ function buildShareUrl(config) {
   params.set("conditions_v1", JSON.stringify(config.conditions));
   if (config.maxResults) params.set("max_results", String(config.maxResults));
   if (config.maxTimeSeconds) params.set("max_time", String(config.maxTimeSeconds));
+  if (result) params.set("result_v1", JSON.stringify(resultLocation(config, result)));
   return url.toString();
 }
 
@@ -1771,13 +1896,22 @@ async function shareRecipe() {
     $("engine-notice").textContent = error.message;
     return;
   }
-  const url = buildShareUrl(config);
+  return copyShareLink(config);
+}
+
+async function copyShareLink(config, result) {
+  const url = buildShareUrl(config, result);
   try {
     if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
     await navigator.clipboard.writeText(url);
-    $("engine-notice").textContent = "Recipe link copied to clipboard.";
+    $(result ? "copy-seed-status" : "engine-notice").textContent =
+      result ? "Result link copied to clipboard." : "Recipe link copied to clipboard.";
   } catch {
-    $("engine-notice").textContent = `Clipboard unavailable. Copy link: ${url}`;
+    const field = $("manual-share");
+    field.value = url;
+    field.hidden = false;
+    $("share-dialog").showModal();
+    field.select();
   }
 }
 
@@ -1786,12 +1920,92 @@ function hasUrlRecipeParams() {
   return [...params.keys()].some(key => URL_RECIPE_PARAMS.includes(key) || key.startsWith("conditions"));
 }
 
+function parseLinkedResult(params) {
+  const required = ["mode", "version", "start_seed", "count", "threads", "conditions_v1"];
+  if (params.get("mode") !== "general") required.push("spawn_radius", "hut_radius");
+  if (required.some(key => !params.get(key)?.trim())) throw new Error("Incomplete result recipe.");
+  for (const key of ["count", "max_results", "max_time"]) {
+    if (params.has(key) && !/^[0-9]+$/.test(params.get(key))) throw new Error("Invalid " + key + ".");
+  }
+  const json = params.get("result_v1");
+  let result;
+  try {
+    result = JSON.parse(json);
+  } catch {
+    throw new Error("Invalid result JSON.");
+  }
+  // Count key tokens before last-key-wins parsing can conceal escaped duplicates.
+  if (!result || Object.keys(result).length !== 3 || json.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length !== 3 ||
+      !isSigned64Decimal(result.seed) || !Number.isFinite(result.x) || !Number.isFinite(result.z)) {
+    throw new Error("Expected a signed decimal seed and finite X and Z coordinates without duplicate fields.");
+  }
+  return result;
+}
+
+let verification;
+function cancelVerification() {
+  verification?.abort();
+  verification = null;
+  $("retry-verification").hidden = true;
+  $("retry-verification").onclick = null;
+}
+
+function leaveVerification() {
+  if (!verification) return;
+  cancelVerification();
+  showSearchStatus("Linked seed verification canceled.", "Verification canceled", "", "");
+}
+window.addEventListener("hashchange", leaveVerification);
+$("phone-tabs").addEventListener("click", leaveVerification);
+
+async function verifyResult(config, expected) {
+  cancelVerification();
+  const seed = BigInt(expected.seed);
+  const start = BigInt(config.startSeed);
+  if (seed < start || seed >= start + BigInt(config.count)) {
+    const message = "The linked seed is outside the recipe's search range.";
+    showSearchStatus(message, "Verification failed", "Invalid result", message);
+    return;
+  }
+  const controller = new AbortController();
+  verification = controller;
+  const cancelSignal = controller.signal;
+  showSearchStatus("Verifying linked seed " + expected.seed + "...", "Verifying result", "Checking one world", "");
+  let match;
+  try {
+    match = await runner.verifySeed({ ...config, startSeed: expected.seed }, { signal: cancelSignal });
+    if (cancelSignal.aborted) return;
+  } catch (error) {
+    if (cancelSignal.aborted) return;
+    verification = null;
+    const message = error.unreachable ? runner.unreachableMessage : error.message;
+    showSearchStatus("Could not verify this result. " + message, "Verification failed", "Result unavailable", message);
+    $("retry-verification").hidden = false;
+    $("retry-verification").onclick = () => verifyResult(config, expected);
+    return;
+  }
+  verification = null;
+  const actual = match && resultLocation(config, match);
+  if (!actual || actual.x !== expected.x || actual.z !== expected.z) {
+    const message = actual ? "The linked coordinates disagree with the evaluated world." :
+      "The linked seed does not match this recipe.";
+    showSearchStatus(message, "Verification failed", "Invalid result", message);
+    return;
+  }
+  clearResults(config);
+  appendResults([match]);
+  inspectEntry(match, config, $("inspect-seed-0"), { focus: false });
+  showSearchStatus("Verified linked seed " + match.seed + ".", "Verified result", "", "");
+  $("tab-inspector").click();
+}
+
 function hydrateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   for (const key of params.keys()) {
     if (key.startsWith("conditions") && key !== "conditions_v1") throw new Error("Unsupported conditions version.");
     if (URL_RECIPE_PARAMS.includes(key) && params.getAll(key).length > 1) throw new Error("Duplicate recipe parameter.");
   }
+  const expected = params.has("result_v1") ? parseLinkedResult(params) : null;
   const custom = params.has("target_x") || params.has("target_z") || params.has("target_dimension");
   if (params.has("target") && (params.get("target") !== "estimated_spawn" || custom)) {
     throw new Error("Invalid or conflicting target settings.");
@@ -1849,8 +2063,10 @@ function hydrateFromUrl() {
     $("target-dimension").value = params.get("target_dimension") === "nether" ? "nether" : "overworld";
   }
   syncDefaultSeedCount();
+  revealAdvancedSettings();
   syncTargetLabel();
   syncModeLabel();
+  if (expected) verifyResult(readConfig(), expected);
 }
 
 function toggleSearch() {
@@ -1881,19 +2097,46 @@ $("target-dimension").addEventListener("change", syncTargetLabel);
 $("target-x").addEventListener("input", syncTargetLabel);
 $("target-z").addEventListener("input", syncTargetLabel);
 $("search-form").addEventListener("input", event => {
+  if (event.target === $("preset")) return;
   if (event.target.closest("#condition-rows, #mode, #target-coordinates")) customDraft();
   else syncConditionCount();
 });
-$("preset").addEventListener("change", () => {
-  if ($("preset").value !== "villages") return;
-  state.seedCountEdited = true;
-  $("mode").value = "general";
+const goals = ["villages", "double", "quad", "custom"];
+const villageRule = {kind: "count", structure: "village", minimum: 3, radius: 1024};
+
+function chooseGoal(goal) {
+  const villages = goal === "villages";
+  const huts = goal === "double" || goal === "quad";
+  $("mode").value = huts ? goal : "general";
   delete $("mode").dataset.invalidRecipe;
-  selectTarget("spawn");
-  setRows([{kind: "count", structure: "village", minimum: 3, radius: 1024}]);
-  $("preset").value = "villages";
+  if (huts) {
+    $("spawn-radius").value = "512";
+    $("hut-radius").value = "128";
+    $("center-biome").value = "";
+  }
+  selectTarget(huts ? "origin" : "spawn");
+  setRows(villages ? [villageRule] : []);
   syncModeLabel();
-});
+
+  if (state.lastRun || state.job || (state.inspected && !state.inspected.example)) return;
+  if (!villages && goal !== "double") {
+    clearResults(null);
+    return;
+  }
+  // Verified examples stay independent of the editable range and Java version.
+  const example = {
+    version: "1.21.4", mode: $("mode").value, targetKind: state.targetKind, target: null,
+    startSeed: "0", count: 10000, spawnRadius: 512, hutRadius: 128, centerBiome: "",
+    threads: Number($("threads").value), conditions: villages ? [villageRule] : [],
+    maxResults: 0, maxTimeSeconds: 0,
+  };
+  inspectEntry(villages ? { seed: "2", targetX: -24, targetZ: 8 } : {
+    seed: "2120", afkX: -96, afkZ: -360, huts: [[-200, -392], [8, -328]],
+  }, example, null, { focus: false, example: true });
+}
+
+for (const goal of goals) $("goal-" + goal).onclick = () => chooseGoal(goal);
+$("preset").addEventListener("change", () => chooseGoal($("preset").value));
 $("add-row").onclick = () => {
   addRow({kind: $("row-kind").value}, true);
   customDraft();
@@ -1907,6 +2150,10 @@ $("search-form").addEventListener("submit", startSearch);
 $("toggle-search").addEventListener("click", toggleSearch);
 $("reset-search").addEventListener("click", () => reset({ clearActivePointer: true }));
 $("share-recipe").addEventListener("click", shareRecipe);
+$("share-result").addEventListener("click", () => {
+  const selection = state.inspected;
+  if (selection && !selection.example) copyShareLink(selection.config, selection.result);
+});
 $("results-body").addEventListener("click", (event) => {
   const favorite = event.target.closest(".favorite-result");
   if (favorite) {
@@ -2005,16 +2252,9 @@ function restoreWorkspace() {
   }
   if (session) return;
 
-  // Show verified geometry with live terrain, without creating a job or a result.
-  const example = {
-    version: "1.21.4", mode: "double", targetKind: "origin", target: null,
-    startSeed: "0", count: 10000, spawnRadius: 512, hutRadius: 128, centerBiome: "",
-    threads: Number($("threads").value), conditions: [], maxResults: 0, maxTimeSeconds: 0,
-  };
-  applyConfigToForm(example);
-  inspectEntry({
-    seed: "2120", afkX: -96, afkZ: -360, huts: [[-200, -392], [8, -328]],
-  }, example, null, { focus: false, example: true });
+  state.seedCountEdited = true;
+  $("seed-count").value = "10000";
+  chooseGoal("villages");
 }
 
 state.favorites = loadFavorites();
@@ -2027,6 +2267,7 @@ if (hasUrlRecipeParams()) {
   try {
     hydrateFromUrl();
   } catch (error) {
+    $("engine-notice").textContent = error.message;
     state.linkError = error.message + " Clear conditions to start over.";
     $("recipe-error").textContent = state.linkError;
   }

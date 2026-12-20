@@ -30,10 +30,34 @@ export function selectRunner({ search, pathname, origin }) {
 }
 
 export function createHttpRunner(apiBase) {
+  function searchParams(config) {
+    const params = new URLSearchParams({
+      mode: config.mode,
+      version: config.version,
+      start_seed: config.startSeed,
+      count: config.count,
+      ...(config.mode === "general" ? {} : {
+        spawn_radius: config.spawnRadius,
+        hut_radius: config.hutRadius,
+      }),
+      threads: config.threads,
+    });
+    if (config.targetKind === "spawn") {
+      params.set("target", "estimated_spawn");
+    } else if (config.target) {
+      params.set("target_x", config.target.x);
+      params.set("target_z", config.target.z);
+      if (config.target.dimension === "nether") params.set("target_dimension", "nether");
+    }
+    if (config.centerBiome) params.set("center_biome", config.centerBiome);
+    params.set("conditions_v1", JSON.stringify(config.conditions));
+    return params;
+  }
+
   async function post(endpoint, params, fetchSignal) {
     let response;
     try {
-      response = await fetch(`${apiBase}/api/jobs/${endpoint}?${params}`, {
+      response = await fetch(`${apiBase}/api/${endpoint}?${params}`, {
         method: "POST",
         signal: fetchSignal,
       });
@@ -57,32 +81,17 @@ export function createHttpRunner(apiBase) {
     badgeLabel: "Local engine ready",
     stopNotice: "Stopping after the current request finishes…",
     unreachableMessage: "Could not connect to the local SeedScope server. Check that it is running.",
+    async verifySeed(config, { signal } = {}) {
+      const batch = await post("search", searchParams({ ...config, count: 1 }), signal);
+      return batch.results.find(row => row.seed === config.startSeed);
+    },
     async start({ id, config }, { pauseSignal, cancelSignal } = {}) {
       const signal = combineSignals(pauseSignal, cancelSignal);
       if (signal?.aborted) return { aborted: true };
-      const params = new URLSearchParams({
-        job: id,
-        mode: config.mode,
-        version: config.version,
-        start_seed: config.startSeed,
-        count: config.count,
-        ...(config.mode === "general" ? {} : {
-          spawn_radius: config.spawnRadius,
-          hut_radius: config.hutRadius,
-        }),
-        threads: config.threads,
-      });
-      if (config.targetKind === "spawn") {
-        params.set("target", "estimated_spawn");
-      } else if (config.target) {
-        params.set("target_x", config.target.x);
-        params.set("target_z", config.target.z);
-        if (config.target.dimension === "nether") params.set("target_dimension", "nether");
-      }
-      if (config.centerBiome) params.set("center_biome", config.centerBiome);
-      params.set("conditions_v1", JSON.stringify(config.conditions));
+      const params = searchParams(config);
+      params.set("job", id);
       try {
-        await post("start", params, signal);
+        await post("jobs/start", params, signal);
         return { aborted: false };
       } catch (error) {
         if (signal?.aborted) return { aborted: true };
@@ -94,7 +103,7 @@ export function createHttpRunner(apiBase) {
         // Pause lets the in-flight loopback batch finish cleanly; Cancel (new Search) aborts fetch immediately.
         while (!pauseSignal?.aborted && !cancelSignal?.aborted) {
           const batch = await post(
-            "batch",
+            "jobs/batch",
             new URLSearchParams({ job: job.id, offset: job.scanned }),
             cancelSignal,
           );
@@ -369,6 +378,19 @@ export function createWasmRunner({
     badgeLabel: "In-browser engine",
     stopNotice: "Stopping search…",
     unreachableMessage: "Could not load the in-browser search engine. Check that mc_seed_finder.wasm is available.",
+    async verifySeed(config, { signal } = {}) {
+      const job = {
+        id: "verify-" + nextRequest++, scanned: 0,
+        config: { ...config, count: 1, maxResults: 0, maxTimeSeconds: 0 },
+      };
+      if ((await this.start(job, { cancelSignal: signal })).aborted) return;
+      let match;
+      await this.run(job, {
+        cancelSignal: signal,
+        onProgress(batch) { match = batch.results.find(row => row.seed === config.startSeed); },
+      });
+      return match;
+    },
     async start(job, { pauseSignal, cancelSignal } = {}) {
       const signal = combineSignals(pauseSignal, cancelSignal);
       const prepared = await raceAbort(prepare(job), signal);

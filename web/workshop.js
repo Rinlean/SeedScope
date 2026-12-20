@@ -24,14 +24,52 @@
     button.onclick = () => button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
   }
   const wide = !matchMedia("(max-width: 900px)").matches;
-  disclosure("ledger-toggle", true);
-  function expandLedger() {
-    byId("ledger-toggle").setAttribute("aria-expanded", "true");
+  const results = byId("results");
+  const toggle = byId("ledger-toggle");
+  const expand = byId("expand-results");
+  function drawer(mode) {
+    results.dataset.drawer = mode;
+    toggle.setAttribute("aria-expanded", String(mode !== "collapsed"));
+    expand.setAttribute("aria-expanded", String(mode === "expanded"));
+    expand.textContent = mode === "expanded" ? "Preview results" : "Expand results";
   }
+  drawer("preview");
+  results.addEventListener("preview", () => drawer("preview"));
+  toggle.onclick = () => drawer(results.dataset.drawer === "collapsed" ? "preview" : "collapsed");
+  expand.onclick = () => drawer(results.dataset.drawer === "expanded" ? "preview" : "expanded");
+  function expandLedger() { drawer("expanded"); }
   document.querySelector('nav a[href="#results"]').addEventListener("click", expandLedger);
-  byId("inspection-back").addEventListener("click", expandLedger);
+  const tabs = [...byId("phone-tabs").querySelectorAll("[role=tab]")];
+  for (const [index, tab] of tabs.entries()) {
+    tab.onclick = () => {
+      byId("finder").dataset.tab = tab.id.slice(4);
+      for (const item of tabs) {
+        item.setAttribute("aria-selected", String(item === tab));
+        item.tabIndex = item === tab ? 0 : -1;
+      }
+    };
+    tab.onkeydown = event => {
+      const next = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1}[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      const item = tabs[(next + tabs.length) % tabs.length];
+      item.click();
+      item.focus();
+    };
+  }
+  tabs[0].click();
+  byId("inspection-back").addEventListener("click", event => {
+    const row = document.getElementById(event.currentTarget.hash.slice(1));
+    if (!row?.classList.contains("inspect-result")) return;
+    event.preventDefault();
+    if (results.dataset.drawer === "collapsed") drawer("preview");
+    const destination = row.closest("tr").hidden ? byId("outside-filter") : row;
+    destination.focus({preventScroll:true});
+    results.scrollIntoView({block:"start"});
+    if (destination === row) row.scrollIntoView({block:"nearest", inline:"nearest"});
+  });
   disclosure("inspector", wide);
-  disclosure("recipe-toggle", wide);
+  disclosure("recipe-toggle", true);
   const finder = byId("finder");
   const about = byId("about");
   let previousFocus;

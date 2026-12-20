@@ -276,7 +276,12 @@ body {background:var(--wood);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
 .limits[open] {grid-column:1/-1}
 .limits[open] + #share-recipe {grid-column:1/-1}
 .limits summary {cursor:pointer;color:var(--muted);font-size:13px;padding:4px 0}
-.limit-fields {margin-top:8px;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.limit-fields {margin-top:8px;gap:8px}
+.thread-field {grid-column:1/-1}
+.goals {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.goals .button {white-space:normal;height:auto;min-height:44px;padding:6px}
+.goals [aria-pressed=true] {box-shadow:inset 0 0 0 2px currentColor;font-weight:bold}
+#inline-progress {font-size:14px;font-variant-numeric:tabular-nums}
 .limit-fields :is(#max-results,#max-time) {width:100%}
 .search-actions {grid-column:1/-1;width:100%;position:sticky;bottom:0;padding:10px 0;margin:4px 0 0;border-top:1px solid var(--border);background:var(--panel);z-index:2;gap:8px;flex-wrap:wrap}
 .button,.plot-tool-btn,.plot-grid {border-radius:5px}
@@ -363,7 +368,7 @@ code,td,.seed-range input {font-family:Consolas,monospace}
 @media(prefers-reduced-motion:no-preference) {
   .plot-coordinates {animation:drawer .16s ease-out}
   .plot-marker--hut {animation:stamp .15s ease-out}
-  @keyframes drawer {from{opacity:.3;transform:translateX(8px)}}
+  @keyframes drawer {from{opacity:.3}}
   @keyframes stamp {from{scale:1.35}}
 }
 @media(prefers-reduced-motion:reduce) {
@@ -471,11 +476,6 @@ code,td,.seed-range input {font-family:Consolas,monospace}
 :is(.plot-highlight-select,.plot-palette) {display:block;width:100%;margin-top:5px}
 .plot-structure-chip {border-radius:4px;min-height:30px}
 #inspector[aria-expanded=false] + #coordinate-plot .plot-coordinates {display:none}
-#inspector[aria-expanded=false] + #coordinate-plot .map-layers {grid-column:1;grid-row:3;display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:8px 16px}
-#inspector[aria-expanded=false] + #coordinate-plot .map-layers::before {display:none}
-#inspector[aria-expanded=false] + #coordinate-plot .plot-highlight-label {display:flex}
-#inspector[aria-expanded=false] + #coordinate-plot .plot-highlight-bar {margin:0;min-width:0;flex:1 1 240px}
-#inspector[aria-expanded=false] + #coordinate-plot :is(.plot-highlight-select,.plot-palette) {margin:0}
 #match-tools {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 #match-position {font:13px Consolas,monospace;padding:0 4px}
 #comparison {order:2;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;width:100%;background:var(--selection);padding:8px 22px;font-size:13px;margin:0 0 10px}
@@ -638,3 +638,44 @@ input::placeholder {color:var(--muted);opacity:.87}
   #results .row-actions button {min-height:44px;min-width:44px}
   #results .row-actions .inspect-result {flex:1}
 }
+
+#phone-tabs {display:none}
+#inspection-counts,#minecraft-guide {order:2;width:100%;padding:0 18px 10px;margin:0;overflow-wrap:anywhere}
+#minecraft-guide {font-size:13px;color:var(--muted)}
+.plot-toolbar,.survey-frame,.plot-footer {width:100%}
+.plot-grid {aspect-ratio:5/4}
+.plot-toolbar .map-layers {width:100%;padding:12px;border-radius:6px;color:var(--text)}
+.map-layers:not([hidden]) {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.map-layers::before {content:none}
+.map-layers .plot-highlight-bar {flex:1 1 210px;min-width:0}
+.map-layers .plot-highlight-label {max-width:100%}
+.map-layers .plot-structure-bar {width:100%}
+.shell.map-expanded {grid-template-columns:minmax(0,1fr)}
+.map-expanded :is(.recipe-rail,#inspector,.plot-coordinates,#phone-tabs) {display:none}
+.map-expanded #coordinate-plot {grid-template-columns:minmax(0,1fr)}
+.map-expanded .plot-grid {aspect-ratio:3/2}
+.map-expanded :is(.plot-toolbar,.survey-frame,.plot-footer) {max-width:1100px}
+#results[data-drawer=preview] #results-table-wrap {max-height:clamp(150px,26dvh,280px)}
+#results[data-drawer=expanded] #results-table-wrap {max-height:68dvh}
+#outside-filter {background:var(--selection);padding:10px;overflow-wrap:anywhere}
+#results .results-actions {flex-wrap:wrap}
+:focus-visible,.plot-grid:focus-visible {outline:3px solid var(--green);outline-offset:2px}
+.plot-field :focus-visible {outline-color:var(--survey-gold)}
+@media(max-width:900px) {
+  #finder:not(.map-expanded) #phone-tabs {display:flex;flex-wrap:wrap;gap:6px;padding:8px}
+  #phone-tabs [aria-selected=true] {box-shadow:inset 0 -3px var(--green);background:var(--selection);color:var(--text)}
+  #finder:not([data-tab=recipe]) .recipe-rail,
+  #finder[data-tab=recipe] #result-inspection,
+  #finder[data-tab=map] :is(#inspection-recipe,#minecraft-guide,#inspection-counts,#inspection-target,#inspection-areas),
+  #finder[data-tab=inspector] .plot-field {display:none}
+  #finder[data-tab=inspector] #coordinate-plot {grid-template-rows:auto}
+  #match-tools,#comparison {padding:8px 12px}
+  #result-inspection .inspection-back {padding:12px}
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+
+#share-dialog { width:min(32rem,90vw); color:var(--text); background:var(--panel); border:1px solid var(--border); }
+#share-dialog::backdrop { background:#0008; }
+#manual-share { display:block; width:100%; margin:1rem 0; overflow-wrap:anywhere; }

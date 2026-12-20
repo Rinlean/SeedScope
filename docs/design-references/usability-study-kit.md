@@ -1,6 +1,6 @@
 # SeedScope usability study kit (private comparison)
 
-20 December 2026 · Facilitator packet for the [launch plan](../launch-plan.md#compare-prototypes-before-implementation) and [roadmap](../roadmap.md#uiux-research-before-implementation)
+20 December 2026 · Facilitator packet for the [launch plan](../launch-plan.md#private-comparison) and [roadmap](../roadmap.md#uiux-research-before-implementation)
 
 > **Authorization guardrail:** Do not recruit or contact external participants without explicit user authorization. Keep all participant notes anonymous (e.g., `P1`, `P2`) and keep observed behavior strictly separate from facilitator assumptions or proposed fixes.
 
@@ -33,7 +33,7 @@ Compare the [public Workshop](https://seedscope-ahc.pages.dev/) against [Worksho
 
 ## 2. Facilitator pre-session checklist
 
-- [ ] Open the assigned starting build in a clean private browser window (for V2.2 on a physical phone, serve locally over LAN or open the static file; do not rely solely on desktop 390 px emulation for phone slots).
+- [ ] Open the assigned starting build in a clean private browser window (for V2.2 on a physical phone, serve locally over LAN or open the static file; do not rely solely on desktop 390 px emulation for phone slots). Reload V2.2 between sessions. The First visit button retains recent searches.
 - [ ] Verify theme starts in default state (and note OS light/dark preference).
 - [ ] Keep this packet and the expected answers **out of the participant's view**.
 - [ ] Remind the participant: *"We are testing the tool, not you. Please think aloud as you go, and tell me what you expect to happen before clicking."*
@@ -99,4 +99,4 @@ Record **one row per task attempt**. Keep raw quotes/actions separate from inter
 2. **P1 — Recovery & navigation blocks:** Unable to return to a prior search, lost list position or unexpected tab jump on phone, inability to find the village goal or completion status unaided.
 3. **P2 — Polish & discoverability:** Pin button placement, map toolbar overlay overlap, label wording, speed differences.
 
-> **Decision rule:** Use recurring failures by task and device (with participant counts) plus [production-feature-inventory.md](production-feature-inventory.md) to scope the Milestone 1 OpenSpec proposal. Reopen the overall three-column Workshop layout only if evidence shows smaller targeted fixes cannot resolve a recurring P0/P1 failure.
+> **Decision rule:** Use recurring failures by task and device (with participant counts) plus [production-feature-inventory.md](production-feature-inventory.md) to prioritize Milestone 1 revisions. Reopen the overall three-column Workshop layout only if evidence shows smaller targeted fixes cannot resolve a recurring P0/P1 failure.

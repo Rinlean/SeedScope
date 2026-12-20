@@ -2,7 +2,7 @@
 
 20 December 2026 · Capability audit for the [roadmap](../roadmap.md#uiux-research-before-implementation) and [launch plan](../launch-plan.md)
 
-This inventory maps every shipped capability in the current SeedScope web app (`web/`) against [Workshop V2.2](workshop-first-v2-2.html), [Usage](../usage.md), and [Verification](../verification.md). Use it alongside player study findings to scope the OpenSpec proposal before editing production code.
+This inventory maps every shipped capability in the current SeedScope web app (`web/`) against [Workshop V2.2](workshop-first-v2-2.html), [Usage](../usage.md), and [Verification](../verification.md). Use these checks during Milestone 1 implementation and add player findings when available.
 
 **Status legend for V2.2:**
 - **Covered** — interactive in `workshop-first-v2-2.html` (may still use local fixture data).
@@ -27,6 +27,10 @@ This inventory maps every shipped capability in the current SeedScope web app (`
 | Share search vs Share result | `web/index.html` `#share-recipe`; `web/app.js` `buildShareUrl()` | **Share search** in Recipe footer (current draft) + **Share result** in selected-seed bar (evaluated seed + rule) | Simulated (local preview banner only) | [Launch plan](../launch-plan.md#before-inviting-a-wider-audience): inspect seed `2`, edit min `3→5` without rerunning; confirm **Share result** opens seed `2` under min `3` and **Share search** loads min `5`. | Must preserve `api`/`runner` params, encode `conditions_v1`, reject mixing legacy params with `conditions_v1`, and fall back cleanly if clipboard is unavailable. |
 
 ---
+
+### Connected areas added in Milestone 3
+
+Keep **Biome patch** and **Island size** in the condition editor and the selected measurements in the Inspector (`web/index.html`, `#inspection-areas`). V2.2 omits both. Replay [the connected-area fixtures](../../tests/known_seeds/connected-areas.md) in native and browser builds. Verify Y=64 sampling, incomplete measurements, saved settings and recipe link round trips.
 
 ## 2. Map
 

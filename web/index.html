@@ -48,9 +48,20 @@ SOFTWARE.
     </header>
 
     <main class="shell" id="finder">
-      <div class="recipe-rail">
+      <div role="tablist" aria-label="Workshop" id="phone-tabs">
+        <button role="tab" class="button" id="tab-recipe" aria-controls="recipe-panel">Recipe</button>
+        <button role="tab" class="button" id="tab-map" aria-controls="coordinate-plot">Map</button>
+        <button role="tab" class="button" id="tab-inspector" aria-controls="result-inspection">Inspector</button>
+      </div>
+      <div class="recipe-rail" id="recipe-panel">
         <h1><button id="recipe-toggle" aria-controls="search-form" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M17 18h5v2h-5v2h-2v-6h2v2Zm-4 2H2v-2h11v2Zm-4-5H7v-2H2v-2h5V9h2v6Zm13-2H11v-2h11v2Zm-7-9h7v2h-7v2h-2V2h2v2Zm-4 2H2V4h9v2Z"/></svg>Search recipe</button></h1>
         <form class="finder card" id="search-form" novalidate>
+          <div class="goals" role="group" aria-label="Search goal">
+            <button type="button" class="button secondary" id="goal-villages">Villages near spawn</button>
+            <button type="button" class="button secondary" id="goal-double">Double witch huts</button>
+            <button type="button" class="button secondary" id="goal-quad">Quad witch huts</button>
+            <button type="button" class="button secondary" id="goal-custom">Custom conditions</button>
+          </div>
           <div class="finder-top">
             <label class="field"><span>Version</span><select id="version"><option value="1.21.4">Java 1.21.4</option><option value="1.21.1">Java 1.21.1</option></select></label>
             <label class="field"><span>Preset</span><select id="preset"><option value="custom">Custom</option><option value="villages">Villages near estimated spawn</option></select></label>
@@ -102,12 +113,11 @@ SOFTWARE.
             </div>
           </div>
           <div class="finder-footer">
-            <strong class="range-heading">Seed range</strong>
-            <label class="field">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
-            <label class="field">Seeds to scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
-            <details class="limits">
-              <summary>Threads &amp; limits</summary>
+            <details class="limits" id="advanced-settings">
+              <summary>Advanced settings</summary>
               <div class="limit-fields">
+                <label class="field">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
+                <label class="field">Seeds to scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
                 <label class="field thread-field"><span>Threads</span><select id="threads"><option value="1">1 thread</option><option value="2">2 threads</option><option value="4">4 threads</option><option value="8" selected>8 threads</option><option value="16">16 threads</option></select></label>
                 <label class="field">Max matches <input id="max-results" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="∞" /></label>
                 <label class="field">Max time (s) <input id="max-time" type="number" min="1" max="3600" step="1" inputmode="numeric" placeholder="∞" /></label>
@@ -115,7 +125,7 @@ SOFTWARE.
             </details>
             <button type="button" class="button secondary" id="share-recipe"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
   <path d="M8 6h12v2H8zM4 2h12v2H4zm2 6h2v12H6zM2 4h2v12H2zm6 16h12v2H8zM20 8h2v12h-2zm-4-4h2v2h-2zM4 16h2v2H4z"/>
-</svg>Share recipe</button>
+</svg>Share search</button>
           </div>
           <div class="search-actions">
             <button type="button" class="button" id="toggle-search" hidden>Stop</button>
@@ -124,7 +134,15 @@ SOFTWARE.
 </svg>Search seeds</button>
           </div>
           <p class="row-error" id="storage-warning" role="alert"></p>
+          <div id="inline-progress" role="progressbar" aria-label="Seeds checked" aria-valuenow="0"></div>
+          <button type="button" class="button secondary" id="retry-verification" hidden>Retry verification</button>
           <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
+          <button type="button" class="button secondary" id="view-matches" hidden>View matches</button>
+          <div id="search-recovery" hidden>
+            <button type="button" class="button secondary" id="edit-radius">Widen radius</button>
+            <button type="button" class="button secondary" id="edit-range">Search a wider range</button>
+            <button type="button" class="button secondary" id="reopen-session">Reopen previous matches</button>
+          </div>
         </form>
 
         <aside class="controls card">
@@ -157,13 +175,14 @@ SOFTWARE.
               <button type="button" class="button small" id="copy-seed"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
   <path d="M8 6h12v2H8zM4 2h12v2H4zm2 6h2v12H6zM2 4h2v12H2zm6 16h12v2H8zM20 8h2v12h-2zm-4-4h2v2h-2zM4 16h2v2H4z"/>
 </svg>Copy seed</button>
+              <button type="button" class="button small" id="share-result" hidden>Share result</button>
               <button type="button" class="button small" id="favorite-selected" aria-pressed="false">☆ Favorite</button>
               <span id="copy-seed-status" role="status"></span>
             </div>
             <div id="match-tools" hidden>
               <button class="button small" id="pin-seed" aria-pressed="false">Pin seed</button>
               <button class="button small" id="previous-match" aria-label="Previous visible match">←</button>
-              <span id="match-position" aria-live="polite"></span>
+              <span id="match-position"></span>
               <button class="button small" id="next-match" aria-label="Next visible match">→</button>
             </div>
             <div id="comparison" hidden>
@@ -171,12 +190,14 @@ SOFTWARE.
               <span id="comparison-detail"></span>
               <button id="unpin" class="button small">Unpin</button>
             </div>
+            <p id="inspection-counts" hidden></p>
+            <p id="minecraft-guide"></p>
             <p id="inspection-recipe"></p>
             <p id="inspection-target" hidden></p>
             <div id="inspection-areas" role="status" hidden></div>
             <button class="button small" id="inspector" aria-controls="coordinates" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
   <path d="M7 2h10v2H7zM5 4h2v2H5zm14 0h-2v2h2zM7 17h2v2H7zm2 2h2v2H9zm6-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zm-6-7h2v3H5zm12 0h2v3h-2zM3 6h2v8H3zm18 0h-2v8h2zM10 6h4v2h-4zM8 8h2v4H8zm2 4h4v2h-4zm4-4h2v4h-2z"/>
-</svg>Inspector</button>
+</svg>Coordinates</button>
             <div id="coordinate-plot"></div>
             <a class="inspection-back" id="inspection-back" href="#results">Back to selected result</a>
           </div>
@@ -193,6 +214,7 @@ SOFTWARE.
             <div><h2><button id="ledger-toggle" aria-expanded="true" aria-controls="results-table-wrap empty-state"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M4 20h2v2H2V6h2v14Zm12 0h2v2h-4v-2h-2v-2h2V8h-2V6h4v14Zm-8 0H6v-2h2v2Zm12 0h-2v-2h2v2ZM10 4h2v2h-2v10h2v2H8V4H6V2h4v2Zm12 14h-2V4h-2V2h4v16ZM6 6H4V4h2v2Zm12 0h-2V4h2v2Z"/></svg>Matching seeds</button></h2><p id="results-status">Confirmed matches from the current search</p></div>
           </div>
           <div class="results-actions">
+            <button id="expand-results" class="button small" aria-controls="results-table-wrap">Expand results</button>
             <span class="result-count" aria-live="polite"><strong id="result-count">0</strong> found</span>
             <label class="match-filter"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
   <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
@@ -200,6 +222,9 @@ SOFTWARE.
             <button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button><button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button></div>
         </div>
         <div class="empty-state" id="empty-state"><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
+        <div id="outside-filter" tabindex="-1" hidden>
+          <span id="filter-note"></span> <button class="button small" id="clear-filter">Clear filter</button>
+        </div>
         <div class="table-wrap" hidden id="results-table-wrap">
           <table aria-label="Matching seeds">
             <thead><tr>
@@ -257,5 +282,12 @@ SOFTWARE.
     <script src="./workshop.js"></script>
     <script src="./workshop-art.js"></script>
     <script type="module" src="./app.js"></script>
+    <dialog id="share-dialog" aria-labelledby="share-caption">
+      <form method="dialog">
+        <label id="share-caption" for="manual-share">Clipboard unavailable. Copy the full link below.</label>
+        <textarea id="manual-share" rows="5" readonly hidden></textarea>
+        <button class="button small">Close</button>
+      </form>
+    </dialog>
   </body>
 </html>
