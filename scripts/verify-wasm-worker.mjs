@@ -145,8 +145,27 @@ const harnessHtml = `<!doctype html>
       };
       out.composed = await runWorkerScan(worker1, { jobId: "composed", params: composed, chunkSize: 2 });
       out.replay = await runWorkerScan(worker1, { jobId: "replay", params: composed, chunkSize: 8 });
+      out.terrain = [];
       out.areas = [];
       for (const version of ["1.21.1", "1.21.4"]) {
+        for (const [targetX, targetZ, height, median, spread] of [
+          [-12800, -11136, 64, 63, 17], [-12800, -9088, 66, 66, 4], [-12544, -7040, 196, 194, 14],
+        ]) {
+          const rows = [
+            { kind: "height", min_y: height, max_y: height + 1 },
+            { kind: "elevation", radius: 32, min_y: median, max_y: median + 1 },
+            { kind: "flatness", radius: 32, max_spread: spread },
+          ];
+          for (const index of [-1, 0, 1, 2]) {
+            const conditions = structuredClone(rows);
+            if (index >= 0) conditions[index][index === 2 ? "max_spread" : "max_y"]--;
+            out.terrain.push(await runWorkerScan(worker1, {
+              jobId: "terrain-" + out.terrain.length, chunkSize: 1,
+              params: { ...composed, version, startSeed: "0", count: "1", targetKind: "overworld",
+                targetX, targetZ, conditions_v1: JSON.stringify(conditions) },
+            }));
+          }
+        }
         for (const startSeed of ["945", "1"]) {
           out.areas.push(await runWorkerScan(worker1, {
             jobId: "areas-" + version + "-" + startSeed, chunkSize: 1,
@@ -158,6 +177,12 @@ const harnessHtml = `<!doctype html>
           }));
         }
       }
+      out.netherTerrain = await runWorkerScan(worker1, {
+        jobId: "nether-terrain", chunkSize: 1,
+        params: { ...composed, conditions_v1: JSON.stringify([
+          { kind: "height", dimension: "nether", min_y: -64, max_y: 320 },
+        ]) },
+      });
       // Exact negative 64-bit seed
       out.negativeSeed = await runWorkerScan(worker1, {
         jobId: "neg-64",
@@ -739,6 +764,13 @@ try {
   // Verify incremental progress and confirmed matches on 0..10000
   assert.equal(suite.general.terminal.type, "done");
   assert.deepEqual(suite.general.matches, [{ seed: "257", targetX: 4000, targetZ: 3920 }]);
+  assert.equal(suite.terrain.length, 24);
+  for (const [index, result] of suite.terrain.entries()) {
+    assert.equal(result.terminal.type, "done");
+    assert.equal(result.matches.length, index % 4 === 0 ? 1 : 0);
+  }
+  assert.equal(suite.netherTerrain.terminal.type, "error");
+  assert.equal(suite.netherTerrain.terminal.errorName, "RangeError");
   for (const result of suite.areas) assert.equal(result.terminal.type, "done");
   const island = [{ seed: "945", targetX: -1.5, targetZ: -0.5 }];
   assert.deepEqual(suite.areas.map(result => result.matches), [island, [], island, []]);

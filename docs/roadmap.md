@@ -84,7 +84,7 @@ At Y=64, count side-connected blocks across the selected biomes. One chunk of ar
 
 ### 6. Verify terrain measurements
 
-**Planned.** Is this site level enough to build on? Validate a surface-height provider per profile before adding point height, nearby median elevation or flatness. Publish the height convention, sampling grid and flatness formula.
+**Verified locally (Cubiomes spline surface provider).** SeedScope exposes Overworld approximate surface heights via Cubiomes `mapApproxHeight` (`np[NP_DEPTH] / 76.0` at 1:4 quart-block coordinates, sea level ≈ `Y=63`) for Java 1.21.1 and 1.21.4 across native Rust, loopback HTTP, and browser WASM (`ABI v12`). Players can add **Point height** (`height`), **Median elevation** (`elevation`, radius 4–128 blocks), and **Terrain flatness** (`flatness`, spread `max - min` over the inclusive quart-block circle) conditions in Overworld recipes (unavailable in the Nether with explanation), inspect measured values and sample counts in the Inspector, and compare or sort results by height, median elevation, or spread. The height convention, 1:4 quart-block sampling grid, flatness formula, and coast/mountain/plains boundary fixtures are published in [docs/architecture.md](architecture.md#capability-table) and [tests/known_seeds/terrain-measurements.md](../tests/known_seeds/terrain-measurements.md) (noting that `mapApproxHeight` is a spline estimate and live in-game world error logs remain tracked separately).
 
 **Acceptance** — Compare coast, mountain and plain samples with generated worlds. Record errors and check thresholds on both sides of the boundary.
 

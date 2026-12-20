@@ -69,7 +69,24 @@ impl Dimension {
         }
     }
 }
+#[derive(Debug, PartialEq)]
+pub(crate) struct SurfaceStats {
+    pub min_y: f32,
+    pub max_y: f32,
+    pub median_y: f32,
+    pub spread: f32,
+    pub sample_count: usize,
+}
+
 extern "C" {
+    fn oracle_approx_surface_heights(
+        handle: *const c_void,
+        out: *mut f32,
+        qx: i32,
+        qz: i32,
+        width: i32,
+        height: i32,
+    ) -> c_int;
     fn oracle_apply_seed_dim(handle: *mut c_void, dim: c_int, seed: i64);
     fn oracle_valid_nether_biome_id(id: c_int, patch: c_int) -> c_int;
     fn oracle_java_nether_biome(name: *const c_char, patch: c_int) -> c_int;
@@ -987,6 +1004,7 @@ pub struct BiomeOracle {
     version: JavaVersion,
     handle: *mut c_void,
     nearby_cache: Vec<c_int>,
+    height_cache: Vec<f32>,
     area_cells: Vec<u8>,
     area_traversal: areas::Traversal,
     #[cfg(test)]
@@ -1011,6 +1029,7 @@ impl BiomeOracle {
             handle,
             version,
             nearby_cache: Vec::new(),
+            height_cache: Vec::new(),
             area_cells: Vec::new(),
             area_traversal: areas::Traversal::default(),
             #[cfg(test)]
@@ -1059,6 +1078,58 @@ impl BiomeOracle {
     pub(crate) fn apply_dimension(&mut self, seed: i64, dimension: Dimension) {
         unsafe { oracle_apply_seed_dim(self.handle, dimension as i32, seed) }
     }
+    // Requires the Overworld seed to be active.
+    pub(crate) fn approx_surface_height(&mut self, target: (f64, f64)) -> f32 {
+        let mut y = 0.;
+        let status = unsafe {
+            oracle_approx_surface_heights(
+                self.handle,
+                &mut y,
+                (target.0.floor() as i32).div_euclid(4),
+                (target.1.floor() as i32).div_euclid(4),
+                1,
+                1,
+            )
+        };
+        assert_eq!(status, 0);
+        y
+    }
+
+    pub(crate) fn sample_surface_stats(&mut self, target: (f64, f64), radius: u16) -> SurfaceStats {
+        let (x, z) = (target.0.floor() as i32, target.1.floor() as i32);
+        let r = i32::from(radius);
+        let bounds = |v: i32| {
+            let start = (v - r).div_euclid(4);
+            (start, (v + r).div_euclid(4) - start + 1)
+        };
+        let (qx, w) = bounds(x);
+        let (qz, h) = bounds(z);
+        let values = &mut self.height_cache;
+        values.resize((w * h) as usize, 0.);
+        let status = unsafe {
+            oracle_approx_surface_heights(self.handle, values.as_mut_ptr(), qx, qz, w, h)
+        };
+        assert_eq!(status, 0);
+        // At radius >= 4 the target cell center is always inside (distance <= sqrt(8)).
+        let mut i = 0;
+        values.retain(|_| {
+            let dx = (qx + i % w) * 4 + 2 - x;
+            let dz = (qz + i / w) * 4 + 2 - z;
+            i += 1;
+            dx * dx + dz * dz <= r * r
+        });
+        values.sort_unstable_by(f32::total_cmp);
+        let n = values.len();
+        let (min_y, max_y) = (values[0], values[n - 1]);
+        SurfaceStats {
+            min_y,
+            max_y,
+            median_y: (values[(n - 1) / 2] + values[n / 2]) * 0.5,
+            spread: max_y - min_y,
+            sample_count: n,
+        }
+    }
+
     fn allowed(&self, structure: OverworldStructure, biomes: &[u8], x: i32, z: i32) -> bool {
         biomes.is_empty()
             || biomes.contains(
@@ -2222,6 +2293,61 @@ fn nether_cluster_restrictions_and_map_heights() {
         for (d, lo, hi) in [(Overworld, -64, 319), (Nether, 0, 127)] {
             assert!(grid.at(d, lo).is_some() && grid.at(d, hi).is_some());
             assert!(grid.at(d, lo - 1).is_none() && grid.at(d, hi + 1).is_none());
+        }
+    }
+}
+
+#[test]
+fn coast_plains_and_mountain_surface_samples() {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut o = BiomeOracle::for_java_version(version);
+        o.apply_seed(0);
+        let mut previous = f32::NEG_INFINITY;
+        for (t, id, y, min_y, max_y, median_y, spread) in [
+            (
+                (-12800., -11136.),
+                16,
+                64.82895,
+                49.5,
+                66.4079,
+                63.888157,
+                16.907898,
+            ),
+            (
+                (-12800., -9088.),
+                1,
+                66.3421,
+                64.14474,
+                67.97369,
+                66.19079,
+                3.828949,
+            ),
+            (
+                (-12544., -7040.),
+                181,
+                196.42105,
+                183.47368,
+                196.86842,
+                194.63158,
+                13.394745,
+            ),
+        ] {
+            assert_eq!(o.biome_at_target(t, 64), id);
+            assert!(y > previous);
+            previous = y;
+            for _ in 0..2 {
+                assert_eq!(o.approx_surface_height(t), y);
+                assert_eq!(
+                    o.sample_surface_stats(t, 32),
+                    SurfaceStats {
+                        min_y,
+                        max_y,
+                        median_y,
+                        spread,
+                        sample_count: 208
+                    }
+                );
+            }
         }
     }
 }

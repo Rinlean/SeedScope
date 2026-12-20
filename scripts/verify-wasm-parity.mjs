@@ -218,14 +218,14 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, 11);
+  assert.equal(engine.abiVersion, 12);
   // Minimal stale module exporting wasm_abi_version() -> i32.const 10.
   await assert.rejects(instantiateWasmEngine(Uint8Array.of(
     0, 97, 115, 109, 1, 0, 0, 0,
     1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
     7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
     10, 6, 1, 4, 0, 65, 10, 11,
-  )), /Expected WASM ABI version 11, got 10/);
+  )), /Expected WASM ABI version 12, got 10/);
 
   const server = await startNativeServer(nativeBin);
   try {
@@ -943,12 +943,37 @@ async function main() {
       const req = { mode: "general", version, targetKind: "overworld", targetX, targetZ,
         startSeed: String(seed), count: "1", conditions_v1: JSON.stringify(rows) };
       const label = version + " seed " + seed + " " + req.conditions_v1;
-      cases.push({ label, req, check(res) {
+      const terrain = rows.some(row => ["height", "elevation", "flatness"].includes(row.kind));
+      cases.push({ label, req, terrain, check(res) {
         if (expected !== undefined) assert.equal(res.results.length, Number(expected), label);
       } });
-      coverage.push({ label, req, qs: buildApiQuery(req) });
+      coverage.push({ label, req, qs: buildApiQuery(req), terrain, rows, expected });
     };
     for (const version of ["1.21.1", "1.21.4"]) {
+      // Additional radius-4 fixtures have integral observations exactly at the thresholds.
+      for (const delta of [0, 1]) {
+        feature(version, 0, [
+          { kind: "height", min_y: 66 + delta, max_y: 320 },
+          { kind: "elevation", radius: 4, min_y: -64, max_y: 66 - delta },
+        ], !delta, -398, -118);
+        feature(version, 0, [{ kind: "flatness", radius: 4, max_spread: 4 - delta }], !delta, -398, 226);
+      }
+      for (const [x, z, height, median, spread] of [
+        [-12800, -11136, 64, 63, 17], [-12800, -9088, 66, 66, 4], [-12544, -7040, 196, 194, 14],
+      ]) {
+        const rows = [
+          { kind: "height", min_y: height, max_y: height + 1 },
+          { kind: "elevation", radius: 32, min_y: median, max_y: median + 1 },
+          { kind: "flatness", radius: 32, max_spread: spread },
+        ];
+        feature(version, 0, rows, true, x, z);
+        for (const [index, key, delta] of [[0, "min_y", 1], [0, "max_y", -1],
+          [1, "min_y", 1], [1, "max_y", -1], [2, "max_spread", -1]]) {
+          const miss = structuredClone(rows);
+          miss[index][key] += delta;
+          feature(version, 0, miss, false, x, z);
+        }
+      }
       for (const [structure, pass, miss, radius, biome] of [
         ["monument", 4, 5, 420, "deep_frozen_ocean"], ["mansion", 8, 9, 584, "dark_forest"],
         ["ancient_city", 2, 3, 751, "deep_dark"], ["trial_chambers", 0, 1, 249, "beach"],
@@ -987,6 +1012,15 @@ async function main() {
       const wasmRes = engine.scan(testCase.req);
       assertMatchesApi(testCase.label, wasmRes, apiJson, testCase.req);
       testCase.check?.(wasmRes);
+      if (testCase.terrain) {
+        const job = cases.indexOf(testCase).toString(16).padStart(32, "0");
+        const url = server.url + "/api/jobs/";
+        const start = await fetch(url + "start?job=" + job + "&" + buildApiQuery(testCase.req), { method: "POST" });
+        assert.equal(start.status, 200, testCase.label);
+        const batch = await fetch(url + "batch?job=" + job + "&offset=0", { method: "POST" });
+        assert.equal(batch.status, 200, testCase.label);
+        assert.deepEqual((await batch.json()).results, apiJson.results);
+      }
     }
 
     // 4. Native CLI parity on known seeds (2120, negative -9007199254754573, and 9007199254740992 window)
@@ -1727,6 +1761,15 @@ async function main() {
 
     // Biome grid byte-for-byte parity between WASM wasm_biomes and native GET /api/biomes
     const invalidRows = [
+      { kind: "height", dimension: "nether", min_y: -64, max_y: 320 },
+      { kind: "elevation", dimension: "nether", radius: 32, min_y: 0, max_y: 64 },
+      { kind: "flatness", dimension: "nether", radius: 32, max_spread: 17 },
+      { kind: "height", min_y: -65, max_y: 320 },
+      { kind: "height", min_y: 64, max_y: 63 },
+      { kind: "elevation", radius: 3, min_y: 0, max_y: 64 },
+      { kind: "elevation", radius: 128, min_y: 0, max_y: 321 },
+      { kind: "flatness", radius: 129, max_spread: 0 },
+      { kind: "flatness", radius: 4, max_spread: 385 },
       { ...row, dimension: "end" }, { ...patch, dimension: "nether" }, { ...island, dimension: "nether" },
       { ...row, dimension: "nether" }, { ...row, biomes: ["warped_forest"] },
       ...["fortress", "village", "village"].map((structure, index) => ({
@@ -1889,6 +1932,18 @@ async function main() {
         true,
         `${ic.label}: expected non-negative integer targetBiomeId`,
       );
+      if (ic.terrain) {
+        assert.equal(apiPayload.conditions.length, ic.rows.length);
+        assert.equal(apiPayload.matched, ic.expected);
+        for (const [index, row] of apiPayload.conditions.entries()) {
+          const input = ic.rows[index];
+          assert.equal(row.kind, input.kind);
+          if (input.radius) assert.equal(row.sampleCount, input.radius === 4 ? 5 : 208);
+          const y = row.observedY ?? row.medianY;
+          assert.equal(row.passed, row.kind === "flatness" ? row.spread <= input.max_spread
+            : y >= input.min_y && y <= input.max_y);
+        }
+      }
       const wasmPayload = engine.inspect(ic.req);
       assert.deepEqual(wasmPayload, apiPayload, `${ic.label}: WASM inspect differs from native /api/inspect`);
     }

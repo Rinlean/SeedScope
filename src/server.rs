@@ -259,6 +259,8 @@ impl LoopbackJobs {
                     | crate::Condition::Diversity { .. }
                     | crate::Condition::Patch { .. }
                     | crate::Condition::Island { .. }
+                    | crate::Condition::Elevation { .. }
+                    | crate::Condition::Flatness { .. }
             )
         }) {
             batch_size.min(BIOME_GRID_BATCH_SIZE)

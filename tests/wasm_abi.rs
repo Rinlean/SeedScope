@@ -1253,7 +1253,7 @@ fn general_records_omit_hut_geometry_and_require_a_valid_condition() {
 }
 
 #[test]
-fn abi_v11_area_rows_roundtrip() {
+fn abi_v12_area_rows_roundtrip() {
     let mut raw = encode_request(&ScanRequest {
         mode: JobMode::General,
         target_kind: AbiTargetKind::CustomNether,
@@ -1270,7 +1270,7 @@ fn abi_v11_area_rows_roundtrip() {
     ];
     raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
     raw.extend(section);
-    assert_eq!(ABI_VERSION, 11);
+    assert_eq!(ABI_VERSION, 12);
     let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
     let AbiResponse::Ok { matches, .. } = scan(&raw) else {
         panic!("area scan failed")
@@ -1303,4 +1303,31 @@ fn abi_v11_area_rows_roundtrip() {
     }
     raw[132] = 29;
     assert!(matches!(scan(&raw), AbiResponse::Ok {matches,..} if matches.is_empty()));
+}
+
+#[test]
+fn terrain_rows_roundtrip_and_reject_nether_tags() {
+    let mut raw = encode_request(&ScanRequest {
+        mode: JobMode::General,
+        target_kind: AbiTargetKind::CustomOverworld,
+        target_x: -12800.,
+        target_z: -11136.,
+        target_radius: 0.,
+        hut_radius: 0.,
+        ..base_request(0, 1)
+    });
+    let section = [
+        3, 0, 5, 0, 7, 192, 255, 65, 0, // height -64..65
+        7, 0, 8, 32, 0, 63, 0, 64, 0, // elevation 63..64
+        5, 0, 9, 32, 0, 17, 0, // spread <= 17
+    ];
+    raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    raw.extend(section);
+    let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
+    assert!(matches!(scan(&raw),AbiResponse::Ok{matches,..} if matches.len()==1));
+    for tag in [120, 127, 136] {
+        let mut bad = raw.clone();
+        bad[tag] |= 128;
+        assert!(matches!(scan(&bad), AbiResponse::Err { .. }));
+    }
 }

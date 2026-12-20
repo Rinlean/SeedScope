@@ -108,6 +108,8 @@ pub enum Command {
 #[derive(Args, Debug)]
 pub struct SearchAreaArgs {
     /// Ordered JSON condition array (maximum 4096 percent-encoded bytes).
+    /// Overworld terrain rows use height or elevation (min_y, max_y) and flatness (max_spread).
+    /// Elevation and flatness require a radius of 4-128 blocks.
     /// Patch and island areas use units of 256 blocks at Y=64.
     /// Example: [{"kind":"patch","scope":"nearby","radius":64,"biomes":["forest"],"minimum":4},{"kind":"island","minimum":1,"maximum":30}]
     /// For a patch at the target, use scope "target" and omit radius.

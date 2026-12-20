@@ -245,6 +245,12 @@ function legacyRows(raw) {
   return rows;
 }
 
+const terrainMetrics = {
+  height: { label: "Surface height", key: "observedY" },
+  elevation: { label: "Median elevation", key: "medianY" },
+  flatness: { label: "Terrain spread", key: "spread" },
+};
+
 let nextRowId = 0;
 function addRow({kind, ...values}, focus = false) {
   const row = document.createElement("fieldset");
@@ -276,14 +282,24 @@ function addRow({kind, ...values}, focus = false) {
     row.querySelector(".row-fields").append(label);
     return input;
   }
-  const connected = kind === "patch" || kind === "island";
+  const terrain = terrainMetrics[kind];
+  if (terrain) row.classList.add("terrain");
+  const overworldOnly = !!terrain || kind === "patch" || kind === "island";
   const dimension = field("dimension", "Dimension", "overworld", {
-    overworld: "Overworld", nether: connected ? "Nether (requires Overworld terrain)" : "Nether", end: "End (unsupported)",
+    overworld: "Overworld", nether: overworldOnly ? "Nether (requires Overworld terrain)" : "Nether", end: "End (unsupported)",
   });
   dimension.options[2].disabled = true;
-  dimension.options[1].disabled = connected;
-  dimension.disabled = connected;
-  if (kind === "patch") {
+  dimension.options[1].disabled = overworldOnly;
+  dimension.disabled = overworldOnly;
+  if (terrain) {
+    if (kind !== "height") field("radius", "Radius (blocks)", 32, null, 4, 128);
+    if (kind === "flatness") {
+      field("max_spread", "Max spread (blocks)", 4, null, 0, 384);
+    } else {
+      field("min_y", "Minimum Y", 64, null, -64, 320);
+      field("max_y", "Maximum Y", 68, null, -64, 320);
+    }
+  } else if (kind === "patch") {
     field("biomes", "Connected biomes, comma-separated");
     field("scope", "Patch must touch", "target", {target: "Target block", nearby: "Search circle"});
     field("radius", "Radius (blocks)", 32, null, 1, 127);
@@ -521,7 +537,7 @@ function readConfig() {
   }
   const conditions = readRows();
   if (general && !conditions.length) {
-    throw new Error("General searches need at least one biome or structure condition.");
+    throw new Error("General searches need at least one biome, structure or terrain condition.");
   }
   return {
     mode,
@@ -590,6 +606,9 @@ function structureLabel(kind, count = 1) {
 
 function describeRow(row) {
   const dim = dimensionLabel(row);
+  if (row.kind === "height") return `Point height Y=${row.min_y}–${row.max_y} at target`;
+  if (row.kind === "elevation") return `Median elevation Y=${row.min_y}–${row.max_y} within ${row.radius} blocks`;
+  if (row.kind === "flatness") return `Terrain spread ≤${row.max_spread} blocks within ${row.radius} blocks`;
   if (row.kind === "patch") {
     const scope = row.scope === "target" ? "at target" : `within ${row.radius} blocks`;
     return `Patch of ${row.biomes.join(", ")} ${scope}, at least ${row.minimum} chunk equivalents at Y=64`;
@@ -1022,6 +1041,7 @@ function formatCompactCondition(row) {
   if (row.kind === "diversity") return `${row.minimum}+ biomes ≤${row.radius}`;
   if (row.kind === "patch") return `Patch ${row.biomes.slice(0, 2).join(", ")} ≥${row.minimum}ch`;
   if (row.kind === "island") return `Island ${row.minimum}–${row.maximum}ch`;
+  if (terrainMetrics[row.kind]) return describeRow(row);
   return row.kind;
 }
 
@@ -1220,7 +1240,7 @@ function selectTarget(kind) {
 function syncDefaultSeedCount() {
   if (state.seedCountEdited) return;
   const count = $("seed-count");
-  const nearby = $("condition-rows").querySelector('[data-kind="nearby"],[data-kind="diversity"],[data-kind="patch"],[data-kind="island"]');
+  const nearby = $("condition-rows").querySelector('[data-kind="nearby"],[data-kind="diversity"],[data-kind="elevation"],[data-kind="flatness"],[data-kind="patch"],[data-kind="island"]');
   count.value = state.targetKind === "spawn" || nearby || $("mode").value === "general" ? "10000" : count.defaultValue;
 }
 
@@ -1239,7 +1259,11 @@ function syncConditionCount() {
     row.querySelector("button").setAttribute("aria-label", `Remove condition ${index + 1}, ${name}`);
     const kind = row.dataset.kind;
     const warning = row.querySelector(".sample-warning");
-    if (kind === "patch" || kind === "island") {
+    if (terrainMetrics[kind]) {
+      warning.textContent = "Terrain measurements are unavailable in the Nether. " +
+        (kind === "height" ? "Uses the estimated surface at the target."
+          : "Samples a circle on a 4-block grid. Spread is the highest minus the lowest surface Y.");
+    } else if (kind === "patch" || kind === "island") {
       const rule = kind === "patch"
         ? "Selected biomes connect along sides, even beyond the circle. A patch reaching the edge can prove a minimum."
         : "Island estimate only. Oceans bound land and rivers connect it.";
@@ -1274,7 +1298,7 @@ function syncModeLabel() {
   const general = $("mode").value === "general";
   $("hut-fields").hidden = general;
   for (const field of $("hut-fields").querySelectorAll("input")) field.disabled = general;
-  $("mode-tip").textContent = general ? "Choose at least one biome or structure condition. All selected conditions must match." : hutTip;
+  $("mode-tip").textContent = general ? "Choose at least one biome, structure or terrain condition. All selected conditions must match." : hutTip;
   syncConditionCount();
   const mode = state.resultConfig?.mode ?? $("mode").value;
   const headers = $("results-table-wrap").querySelectorAll("th");
@@ -1473,6 +1497,11 @@ function configureMetrics(config) {
     const metric = (key, name, read, format) => add(key + "_" + i, (i + 1) + ". " + name + restriction + " · " + dimensionLabel(rule),
       report => read(report.conditions[i]), format);
     const structure = rule.structure && structureLabel(rule.structure);
+    const terrain = terrainMetrics[rule.kind];
+    if (terrain) {
+      metric(rule.kind, terrain.label, item => item[terrain.key], value => value.toFixed(2) + " blocks");
+      return;
+    }
     switch (rule.kind) {
       case "count":
         metric("nearest", "Nearest " + structure, item => item.nearestQualifying?.distance ?? Infinity,
@@ -1756,7 +1785,29 @@ function formatConditionEvaluation(item) {
   return { title: title + " · " + dimensionLabel(item) + (item.kind === "target" ? "" : " blocks"), detail: detail + restriction };
 }
 
+function formatTerrainMeasurement(item, value) {
+  const rounded = Number(value.toFixed(2));
+  const obscuredMiss = !item.passed && (
+    item.kind === "flatness"
+      ? rounded <= item.maxSpread
+      : rounded >= item.minY && rounded <= item.maxY
+  );
+  if (!obscuredMiss) return value.toFixed(2);
+  return Number(value.toPrecision(8)).toString();
+}
+
 function conditionDetail(item) {
+  const terrain = terrainMetrics[item.kind];
+  if (terrain) {
+    const title = `${item.index}. ${terrain.label}`;
+    const threshold = item.kind === "flatness" ? `≤${item.maxSpread} blocks` : `Y=${item.minY}–${item.maxY}`;
+    let detail = `${formatTerrainMeasurement(item, item[terrain.key])} blocks (required ${threshold}).`;
+    if (item.kind !== "height") {
+      const other = item.kind === "flatness" ? `median Y=${item.medianY.toFixed(2)}` : `spread ${item.spread.toFixed(2)} blocks`;
+      detail += ` Min Y=${item.minObservedY.toFixed(2)}, max Y=${item.maxObservedY.toFixed(2)}, ${other}. ${item.sampleCount} samples within ${item.radius} blocks.`;
+    }
+    return { title, detail: detail + " Cubiomes spline surface estimate." };
+  }
   const formatBiomes = (ids) => (ids?.length ? ids.map(biomeLabel).join(", ") : "none");
   if (item.kind === "count") {
     const unit = structureLabel(item.structure);
