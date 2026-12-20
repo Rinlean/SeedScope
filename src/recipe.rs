@@ -50,6 +50,7 @@ pub enum Condition {
     },
     Count(StructureCountFilter),
     Cluster(StructureClusterFilter),
+    SlimeCluster(crate::slime::SlimeClusterFilter),
 }
 
 impl Condition {
@@ -64,7 +65,8 @@ impl Condition {
             | Self::Island { .. }
             | Self::Height { .. }
             | Self::Elevation { .. }
-            | Self::Flatness { .. } => Dimension::Overworld,
+            | Self::Flatness { .. }
+            | Self::SlimeCluster(_) => Dimension::Overworld,
         }
     }
     fn restriction(&self) -> Option<&[u8]> {
@@ -211,6 +213,7 @@ pub fn validate_conditions(
             }
             Condition::Count(f) => target.is_none_or(|t| f.supports_target(t)),
             Condition::Cluster(f) => target.is_none_or(|t| f.supports_target(t)),
+            Condition::SlimeCluster(f) => target.is_none_or(|t| f.supports_target(t)),
         };
         if !valid {
             return Err(format!(
@@ -235,6 +238,7 @@ pub(crate) fn candidates(
         Condition::Cluster(f) => {
             f.has_candidate_cluster(seed, row.dimension().target(target), version)
         }
+        Condition::SlimeCluster(f) => crate::slime::matches_slime_cluster(seed, target.0, target.1, f),
         _ => true,
     })
 }
@@ -638,6 +642,36 @@ pub(crate) fn inspect_seed(
                 .unwrap();
                 report.passed
             }
+            Condition::SlimeCluster(filter) => {
+                let report = crate::slime::inspect_slime_cluster(seed, target.0, target.1, filter);
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"slime_cluster","passed":{},"qualifyingCount":{},"totalInSearch":{},"minimum":{},"radius":{},"clusterRadius":{},"measuredRadius":{},"afk":"#,
+                    report.passed,
+                    report.qualifying_count,
+                    report.total_in_search,
+                    filter.min_count(),
+                    filter.search_radius(),
+                    filter.cluster_radius(),
+                    report
+                        .measured_radius
+                        .map_or_else(|| "null".into(), |r| format!("{r}")),
+                )
+                .unwrap();
+                match report.afk {
+                    Some((ax, az)) => write!(conds_json, "[{ax},{az}]").unwrap(),
+                    None => conds_json.push_str("null"),
+                }
+                conds_json.push_str(r#","chunks":["#);
+                for (i, (cx, cz)) in report.chunks.iter().enumerate() {
+                    if i > 0 {
+                        conds_json.push(',');
+                    }
+                    write!(conds_json, "[{cx},{cz}]").unwrap();
+                }
+                conds_json.push(']');
+                report.passed
+            }
         };
 
         write!(conds_json, r#","dimension":"{dimension}""#).unwrap();
@@ -789,6 +823,9 @@ pub(crate) fn matches(
             }
             Condition::Count(f) => oracle.matches_structure_count(seed, target, f),
             Condition::Cluster(f) => oracle.matches_structure_cluster(seed, target, f),
+            Condition::SlimeCluster(f) => {
+                crate::slime::matches_slime_cluster(seed, target.0, target.1, f)
+            }
         }
     })
 }
@@ -1230,5 +1267,117 @@ fn terrain_boundaries() {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+#[test]
+fn slime_cluster_candidates_matches_and_inspect_json() {
+    use crate::jobs::{JobMode, JobRecipe};
+    use crate::slime::{inspect_slime_cluster, SlimeClusterFilter};
+
+    let seed = 2120_i64;
+    let probe = SlimeClusterFilter::new(4, 128, 128).unwrap();
+    let insp = inspect_slime_cluster(seed, 0.0, 0.0, &probe);
+    let measured = insp
+        .measured_radius
+        .expect("seed 2120 should have >= 4 slime chunks within r=128");
+    let pass_r = (measured.ceil() as u16).max(17);
+    let fail_r = pass_r - 1;
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let pass_rows = crate::parse_conditions_v1(
+            &format!(
+                r#"[{{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":{pass_r}}}]"#
+            ),
+            version,
+        )
+        .unwrap();
+        let fail_rows = crate::parse_conditions_v1(
+            &format!(
+                r#"[{{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":{fail_r}}}]"#
+            ),
+            version,
+        )
+        .unwrap();
+
+        // Fixed-target candidates prefilter agrees with exact boundary.
+        assert!(candidates(&pass_rows, seed, (0.0, 0.0), version));
+        assert!(!candidates(&fail_rows, seed, (0.0, 0.0), version));
+
+        let recipe = crate::GeneralRecipe {
+            target: Some((0.0, 0.0)),
+            target_biome: None,
+        };
+        assert_eq!(
+            crate::find_general_with_conditions(seed, 1, recipe, version, &pass_rows, Some(1))
+                .len(),
+            1
+        );
+        assert!(
+            crate::find_general_with_conditions(seed, 1, recipe, version, &fail_rows, Some(1))
+                .is_empty()
+        );
+
+        let pass_json = inspect_seed(
+            seed,
+            version,
+            JobMode::General,
+            JobRecipe::General(recipe),
+            &pass_rows,
+        )
+        .unwrap();
+        let pass_val: serde_json::Value = serde_json::from_str(&pass_json).unwrap();
+        assert_eq!(pass_val["matched"], true);
+        let cond = &pass_val["conditions"][0];
+        assert_eq!(cond["index"], 1);
+        assert_eq!(cond["kind"], "slime_cluster");
+        assert_eq!(cond["dimension"], "overworld");
+        assert_eq!(cond["passed"], true);
+        assert_eq!(cond["minimum"], 4);
+        assert_eq!(cond["radius"], 128);
+        assert_eq!(cond["clusterRadius"], pass_r);
+        assert_eq!(cond["totalInSearch"], insp.total_in_search);
+        assert!(cond["qualifyingCount"].as_u64().unwrap() >= 4);
+        assert!(cond["measuredRadius"].as_f64().unwrap() <= f64::from(pass_r) + 1e-9);
+        assert_eq!(cond["afk"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            cond["chunks"].as_array().unwrap().len(),
+            cond["qualifyingCount"].as_u64().unwrap() as usize
+        );
+
+        let fail_json = inspect_seed(
+            seed,
+            version,
+            JobMode::General,
+            JobRecipe::General(recipe),
+            &fail_rows,
+        )
+        .unwrap();
+        let fail_val: serde_json::Value = serde_json::from_str(&fail_json).unwrap();
+        assert_eq!(fail_val["matched"], false);
+        let fcond = &fail_val["conditions"][0];
+        assert_eq!(fcond["passed"], false);
+        assert!(fcond["measuredRadius"].as_f64().unwrap() > f64::from(fail_r));
+        assert_eq!(fcond["afk"].as_array().unwrap().len(), 2);
+        assert!(fcond["chunks"].as_array().unwrap().len() >= 4);
+        assert!(fcond["qualifyingCount"].as_u64().unwrap() < 4);
+
+        // Estimated-spawn evaluation works too.
+        let est_recipe = crate::GeneralRecipe {
+            target: None,
+            target_biome: None,
+        };
+        let est_json = inspect_seed(
+            seed,
+            version,
+            JobMode::General,
+            JobRecipe::General(est_recipe),
+            &pass_rows,
+        )
+        .unwrap();
+        let est_val: serde_json::Value = serde_json::from_str(&est_json).unwrap();
+        assert_eq!(est_val["target"]["estimatedSpawn"], true);
+        assert_eq!(est_val["conditions"][0]["kind"], "slime_cluster");
     }
 }

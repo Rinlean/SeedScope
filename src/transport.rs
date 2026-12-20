@@ -105,6 +105,14 @@ enum Row {
         radius: u16,
         cluster_radius: u16,
     },
+    #[serde(rename = "slime_cluster")]
+    SlimeCluster {
+        #[serde(default)]
+        dimension: Dimension,
+        minimum: u16,
+        radius: u16,
+        cluster_radius: u16,
+    },
 }
 
 // An omitted radius selects no disk. Explicit null is not an integer.
@@ -277,11 +285,22 @@ impl Row {
                         .map(CenterBiome::id),
                 ),
             ),
+            Row::SlimeCluster {
+                dimension: Dimension::Overworld,
+                minimum,
+                radius,
+                cluster_radius,
+            } => Condition::SlimeCluster(crate::slime::SlimeClusterFilter::new(
+                minimum,
+                radius,
+                cluster_radius,
+            )?),
             Row::Patch { .. }
             | Row::Island { .. }
             | Row::Height { .. }
             | Row::Elevation { .. }
-            | Row::Flatness { .. } => return None,
+            | Row::Flatness { .. }
+            | Row::SlimeCluster { .. } => return None,
         })
     }
 }
@@ -306,10 +325,30 @@ pub fn parse_conditions_v1(json: &str, version: JavaVersion) -> Result<Vec<Condi
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            serde_json::from_str::<Row>(r.get())
-                .ok()
-                .and_then(|row| row.convert(version))
-                .ok_or_else(|| format!("invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island and terrain measurements require overworld)", i + 1))
+            let row = serde_json::from_str::<Row>(r.get()).map_err(|_| {
+                format!(
+                    "invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island and terrain measurements require overworld)",
+                    i + 1
+                )
+            })?;
+            if matches!(
+                row,
+                Row::SlimeCluster {
+                    dimension: Dimension::Nether,
+                    ..
+                }
+            ) {
+                return Err(format!(
+                    "invalid condition at row {}: slime chunks require overworld",
+                    i + 1
+                ));
+            }
+            row.convert(version).ok_or_else(|| {
+                format!(
+                    "invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island and terrain measurements require overworld)",
+                    i + 1
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     crate::validate_conditions(&rows, None, false, version)?;
@@ -333,6 +372,47 @@ fn terrain_requires_overworld() {
             } else {
                 result.unwrap();
             }
+        }
+    }
+}
+
+#[test]
+fn slime_cluster_parses_overworld_and_rejects_nether_and_out_of_range() {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let default_dim = parse_conditions_v1(
+            r#"[{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":64}]"#,
+            version,
+        )
+        .unwrap();
+        assert_eq!(default_dim.len(), 1);
+        assert_eq!(default_dim[0].dimension(), Dimension::Overworld);
+
+        let explicit_ow = parse_conditions_v1(
+            r#"[{"kind":"slime_cluster","dimension":"overworld","minimum":1,"radius":16,"cluster_radius":16}]"#,
+            version,
+        )
+        .unwrap();
+        assert_eq!(explicit_ow.len(), 1);
+
+        let nether_err = parse_conditions_v1(
+            r#"[{"kind":"slime_cluster","dimension":"nether","minimum":4,"radius":128,"cluster_radius":64}]"#,
+            version,
+        )
+        .unwrap_err();
+        assert!(
+            nether_err.contains("slime chunks require overworld"),
+            "unexpected error: {nether_err}"
+        );
+
+        for bad in [
+            r#"[{"kind":"slime_cluster","minimum":0,"radius":128,"cluster_radius":64}]"#,
+            r#"[{"kind":"slime_cluster","minimum":65,"radius":128,"cluster_radius":64}]"#,
+            r#"[{"kind":"slime_cluster","minimum":4,"radius":15,"cluster_radius":64}]"#,
+            r#"[{"kind":"slime_cluster","minimum":4,"radius":513,"cluster_radius":64}]"#,
+            r#"[{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":15}]"#,
+            r#"[{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":129}]"#,
+        ] {
+            assert!(parse_conditions_v1(bad, version).is_err(), "expected err for {bad}");
         }
     }
 }

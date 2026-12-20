@@ -601,6 +601,46 @@ const harnessHtml = `<!doctype html>
           }),
         ),
       );
+      const slimeRanges = [
+        ["2118", "2"],
+        ["2120", "1"],
+        ["2121", "1"],
+        ["2122", "2"],
+      ];
+      out.poolSlimeScans = await Promise.all(
+        pool.map((worker, index) =>
+          runWorkerScan(worker, {
+            jobId: "pool-slime",
+            taskId: "slime-slice-" + index,
+            chunkSize: 1,
+            params: {
+              mode: "general",
+              version: "1.21.4",
+              targetKind: "origin",
+              startSeed: slimeRanges[index][0],
+              count: slimeRanges[index][1],
+              conditions_v1: JSON.stringify([
+                { kind: "slime_cluster", minimum: 4, radius: 128, cluster_radius: 26 },
+              ]),
+            },
+          }),
+        ),
+      );
+      out.poolSlimeMiss = await runWorkerScan(pool[0], {
+        jobId: "pool-slime-miss",
+        taskId: "slime-miss",
+        chunkSize: 1,
+        params: {
+          mode: "general",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          conditions_v1: JSON.stringify([
+            { kind: "slime_cluster", minimum: 4, radius: 128, cluster_radius: 25 },
+          ]),
+        },
+      });
     } finally {
       for (const worker of pool) worker.terminate();
     }
@@ -935,6 +975,16 @@ try {
     origin.matches,
     "4 independent workers must match single-worker ordered results exactly",
   );
+  const mergedSlimeMatches = suite.poolSlimeScans.flatMap((slice) => {
+    assert.equal(slice.terminal.type, "done");
+    return slice.matches;
+  });
+  assert.ok(
+    mergedSlimeMatches.some((m) => m.seed === "2120" && m.targetX === 0 && m.targetZ === 0),
+    `expected seed 2120 to match slime_cluster in worker pool, got ${JSON.stringify(mergedSlimeMatches)}`,
+  );
+  assert.equal(suite.poolSlimeMiss.terminal.type, "done");
+  assert.equal(suite.poolSlimeMiss.matches.length, 0, "seed 2120 must miss at cluster_radius=25");
 
   const totalPoolMemoryMiB = (
     suite.poolReady.reduce((sum, r) => sum + r.memoryBytes, 0) / 1048576

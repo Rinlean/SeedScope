@@ -10,6 +10,7 @@ import {
   parseSignedI64,
   parseConditionsV1,
 } from "../web/wasm-abi.mjs";
+import { isSlimeChunk } from "../web/coordinate-plot.mjs";
 
 const execFileAsync = promisify(execFile);
 const wasmPath = resolve(
@@ -218,14 +219,30 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, 12);
+  assert.equal(engine.abiVersion, 13);
   // Minimal stale module exporting wasm_abi_version() -> i32.const 10.
   await assert.rejects(instantiateWasmEngine(Uint8Array.of(
     0, 97, 115, 109, 1, 0, 0, 0,
     1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
     7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
     10, 6, 1, 4, 0, 65, 10, 11,
-  )), /Expected WASM ABI version 12, got 10/);
+  )), /Expected WASM ABI version 13, got 10/);
+
+  // 2b. Verify JS isSlimeChunk() against verified Java Edition 1.21.1 / 1.21.4 fixtures in [-4..=4]^2
+  const slimeChunkFixtures = [
+    { seed: 0n, expected: [[-2, 0], [1, -3], [2, -3], [2, 2], [2, 4], [4, 2]] },
+    { seed: 2120n, expected: [[-4, -2], [-3, 2], [1, -3], [1, 0], [2, -3], [3, -2]] },
+    { seed: -9007199254754573n, expected: [[-2, -2], [0, 0], [1, -2], [2, -2], [3, -4], [4, -4], [4, 2]] },
+  ];
+  for (const { seed, expected } of slimeChunkFixtures) {
+    const actual = [];
+    for (let cx = -4; cx <= 4; cx++) {
+      for (let cz = -4; cz <= 4; cz++) {
+        if (isSlimeChunk(seed, cx, cz)) actual.push([cx, cz]);
+      }
+    }
+    assert.deepEqual(actual, expected, `isSlimeChunk mismatch for seed ${seed}`);
+  }
 
   const server = await startNativeServer(nativeBin);
   try {
@@ -1001,6 +1018,14 @@ async function main() {
         { kind: "nearby", dimension: "nether", biomes, radius: 16, y: 0 },
         { kind: "diversity", dimension: "nether", minimum: 2, radius: 128, step: 4, y: 127 },
       ]);
+      for (const [seed, minimum, passRadius, missRadius] of [
+        ["0", 4, 42, 41],
+        ["2120", 4, 26, 25],
+        ["-9007199254754573", 5, 44, 43],
+      ]) {
+        feature(version, seed, [{ kind: "slime_cluster", minimum, radius: 128, cluster_radius: passRadius }], true);
+        feature(version, seed, [{ kind: "slime_cluster", minimum, radius: 128, cluster_radius: missRadius }], false);
+      }
     }
 
     for (const testCase of cases) {
@@ -1182,7 +1207,7 @@ async function main() {
     for (const { req, label } of coverage) {
       const { stdout } = await execFileAsync(nativeBin, [
         "search", req.count, "--mode", "general", "--threads", "1", "--java-version", req.version,
-        "--start-seed", req.startSeed, "--target-x=" + req.targetX, "--target-z=" + req.targetZ,
+        "--start-seed=" + req.startSeed, "--target-x=" + req.targetX, "--target-z=" + req.targetZ,
         "--conditions-v1", req.conditions_v1,
       ], { windowsHide: true });
       const matches = [...stdout.matchAll(/^Match #\d+: seed (-?\d+)  Target: X: (.*), Z: (.*)$/gm)]
@@ -1770,6 +1795,13 @@ async function main() {
       { kind: "elevation", radius: 128, min_y: 0, max_y: 321 },
       { kind: "flatness", radius: 129, max_spread: 0 },
       { kind: "flatness", radius: 4, max_spread: 385 },
+      { kind: "slime_cluster", dimension: "nether", minimum: 4, radius: 128, cluster_radius: 42 },
+      { kind: "slime_cluster", minimum: 0, radius: 128, cluster_radius: 42 },
+      { kind: "slime_cluster", minimum: 65, radius: 128, cluster_radius: 42 },
+      { kind: "slime_cluster", minimum: 4, radius: 15, cluster_radius: 42 },
+      { kind: "slime_cluster", minimum: 4, radius: 513, cluster_radius: 42 },
+      { kind: "slime_cluster", minimum: 4, radius: 128, cluster_radius: 15 },
+      { kind: "slime_cluster", minimum: 4, radius: 128, cluster_radius: 129 },
       { ...row, dimension: "end" }, { ...patch, dimension: "nether" }, { ...island, dimension: "nether" },
       { ...row, dimension: "nether" }, { ...row, biomes: ["warped_forest"] },
       ...["fortress", "village", "village"].map((structure, index) => ({
@@ -1946,6 +1978,26 @@ async function main() {
       }
       const wasmPayload = engine.inspect(ic.req);
       assert.deepEqual(wasmPayload, apiPayload, `${ic.label}: WASM inspect differs from native /api/inspect`);
+      const slimeExpectedBySeed = {
+        "0": { totalInSearch: 16, measuredRadius: 41.2063, afk: [85.7143, 1.1429], chunks: [[4, 2], [5, -3], [6, -1], [7, 1]] },
+        "2120": { totalInSearch: 15, measuredRadius: 25.2982, afk: [32, -16], chunks: [[1, -3], [1, 0], [2, -3], [3, -2]] },
+        "-9007199254754573": { totalInSearch: 19, measuredRadius: 43.5187, afk: [18.2857, -34.2857], chunks: [[-2, -2], [0, 0], [1, -2], [2, -2], [3, -4]] },
+      };
+      for (const cond of wasmPayload.conditions ?? []) {
+        if (cond.kind === "slime_cluster") {
+          const seedBig = BigInt(ic.req.startSeed);
+          const expected = slimeExpectedBySeed[ic.req.startSeed];
+          if (expected) {
+            assert.equal(cond.totalInSearch, expected.totalInSearch, `${ic.label}: totalInSearch`);
+            assert.ok(Math.abs(cond.measuredRadius - expected.measuredRadius) < 1e-3, `${ic.label}: measuredRadius ${cond.measuredRadius}`);
+            assert.ok(Math.abs(cond.afk[0] - expected.afk[0]) < 1e-3 && Math.abs(cond.afk[1] - expected.afk[1]) < 1e-3, `${ic.label}: afk ${JSON.stringify(cond.afk)}`);
+            assert.deepEqual(cond.chunks, expected.chunks, `${ic.label}: chunks`);
+          }
+          for (const [cx, cz] of cond.chunks ?? []) {
+            assert.equal(isSlimeChunk(seedBig, cx, cz), true, `${ic.label}: chunk (${cx},${cz}) must be a slime chunk`);
+          }
+        }
+      }
     }
     const badInspectApi = await fetch(`${server.url}/api/inspect?mode=general&start_seed=2&count=2`);
     assert.equal(badInspectApi.status, 400);

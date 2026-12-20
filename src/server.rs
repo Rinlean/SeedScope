@@ -1932,4 +1932,55 @@ mod tests {
             assert_eq!(status, 400, "{invalid}");
         }
     }
+
+    #[test]
+    fn slime_cluster_api_search_jobs_and_inspect() {
+        use crate::slime::{inspect_slime_cluster, SlimeClusterFilter};
+
+        let seed = 0_i64;
+        let probe = SlimeClusterFilter::new(4, 128, 128).unwrap();
+        let insp = inspect_slime_cluster(seed, 0.0, 0.0, &probe);
+        let measured = insp.measured_radius.unwrap();
+        let pass_r = measured.ceil() as u16;
+        let fail_r = pass_r - 1;
+
+        let pass_q = format!(
+            r#"mode=general&start_seed={seed}&count=1&conditions_v1=[{{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":{pass_r}}}]"#
+        );
+        let fail_q = format!(
+            r#"mode=general&start_seed={seed}&count=1&conditions_v1=[{{"kind":"slime_cluster","minimum":4,"radius":128,"cluster_radius":{fail_r}}}]"#
+        );
+        let nether_q = r#"mode=general&start_seed=0&count=1&conditions_v1=[{"kind":"slime_cluster","dimension":"nether","minimum":4,"radius":128,"cluster_radius":64}]"#;
+
+        let (status, body) = execute_search_query(&pass_q);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""seed":"0""#), "{body}");
+
+        let (status, body) = execute_search_query(&fail_q);
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#""results":[]"#), "{body}");
+
+        let (status, body) = execute_search_query(nether_q);
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("slime chunks require overworld"), "{body}");
+
+        let mut jobs = LoopbackJobs::new(10);
+        let (start_status, start_body) = jobs.start(&format!("job={JOB}&{pass_q}"));
+        assert_eq!(start_status, 200, "{start_body}");
+        let (batch_status, batch_body) = jobs.batch(&format!("job={JOB}&offset=0"));
+        assert_eq!(batch_status, 200, "{batch_body}");
+        assert!(batch_body.contains(r#""seed":"0""#), "{batch_body}");
+
+        let parsed = super::parse_search(&pass_q).unwrap();
+        let json = crate::recipe::inspect_seed(
+            parsed.start_seed,
+            parsed.version,
+            parsed.mode,
+            parsed.recipe,
+            &parsed.rows,
+        )
+        .unwrap();
+        assert!(json.contains(r#""kind":"slime_cluster""#), "{json}");
+        assert!(json.contains(r#""passed":true"#), "{json}");
+    }
 }

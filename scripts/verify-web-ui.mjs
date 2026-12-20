@@ -1470,6 +1470,147 @@ try {
     console.log("ok terrain-" + targetName);
   }
 
+  // Milestone 7: Slime chunk cluster search, single-seed check, map layer, shared AFK rings, pinning, and ledger sort
+  for (const targetName of ["wasm", "native"]) {
+    await openTarget(targetName);
+    await openRecipe();
+    await evalExpr(targetName + "/slime-cluster", `(async () => {
+      const $ = id => document.getElementById(id);
+      const wait = async (predicate, label) => {
+        for (let i = 0; i < 200; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        throw Error(label + ": " + $("inspection-breakdown").textContent + " | " + $("engine-notice").textContent);
+      };
+      const fillSlime = (clusterRadius, startSeed = "2120", count = 1) => window.__fillForm({
+        target: "origin", mode: "general", startSeed, count,
+        conditions: [{ kind: "slime_cluster", minimum: 4, radius: 128, cluster_radius: clusterRadius }],
+      });
+
+      // 1. Workshop editor gating (Nether option disabled with explanation) + pass/miss single-seed & search on 2120
+      for (const limit of [26, 25]) {
+        fillSlime(limit);
+        const row = $("condition-rows").querySelector('[data-kind="slime_cluster"]');
+        const dim = row?.querySelector('[data-key="dimension"]');
+        const netherOpt = dim?.querySelector('option[value="nether"]');
+        if (!row || !dim?.disabled || !netherOpt?.disabled || !netherOpt.textContent.includes("Overworld-only")) {
+          throw Error("Expected slime_cluster Nether option disabled with Overworld-only explanation");
+        }
+        $("check-seed-input").value = "2120";
+        $("check-seed-button").click();
+        const verdict = limit === 26 ? "Match" : "Missed";
+        await wait(() =>
+          $("result-inspection-heading").textContent.includes("Checked seed · " + verdict) &&
+          $("inspection-breakdown").textContent.includes("/ " + limit + " blocks"),
+          "slime check " + verdict,
+        );
+        const evalRow = $("inspection-breakdown").querySelector(".condition-eval-row");
+        const text = evalRow?.textContent ?? "";
+        const expectedQualifying = limit === 26 ? "4 qualifying slime chunks (4 required)" : "0 qualifying slime chunks (4 required)";
+        if (!text.includes("Slime chunk cluster") ||
+            !text.includes(expectedQualifying) ||
+            !text.includes("15 total in 128-block search radius") ||
+            !text.includes("candidate AFK (32, -16)") ||
+            !text.includes("enclosing radius 25.30 / " + limit + " blocks") ||
+            !evalRow.querySelector(limit === 26 ? ".pass" : ".fail")) {
+          throw Error("Unexpected slime breakdown (" + verdict + "): " + text);
+        }
+
+        if (limit === 26) {
+          // 2. Overworld Slime chunks layer auto-enables, renders matched chunks + shared 24/128 AFK rings, disables in Nether
+          await wait(() =>
+            $("coordinate-plot").querySelector(".plot-field")?.dataset.slimeState === "ready",
+            "slime layer ready",
+          );
+          const slimeBtn = () => $("coordinate-plot").querySelector('[data-map-action="toggle-slime"]');
+          if (!slimeBtn() || slimeBtn().disabled || slimeBtn().getAttribute("aria-pressed") !== "true") {
+            throw Error("Expected Slime chunks layer auto-enabled in Overworld");
+          }
+          const allSlime = $("coordinate-plot").querySelectorAll(".plot-slime-chunk").length;
+          const matchSlime = $("coordinate-plot").querySelectorAll(".plot-slime-chunk--match").length;
+          const innerRings = $("coordinate-plot").querySelectorAll(".plot-ring--afk-inner").length;
+          const despawnRings = $("coordinate-plot").querySelectorAll(".plot-ring--afk-despawn").length;
+          if (allSlime < 4 || matchSlime !== 4 || innerRings !== 1 || despawnRings !== 1) {
+            throw Error("Unexpected Overworld slime map overlay: " + JSON.stringify({ allSlime, matchSlime, innerRings, despawnRings }));
+          }
+
+          // Switch to Nether view: Slime chunks button disables and slime/AFK overlays clear
+          $("map-dimension").value = "nether";
+          $("map-dimension").dispatchEvent(new Event("change", { bubbles: true }));
+          await wait(() => slimeBtn()?.disabled === true, "nether slime disabled");
+          if (slimeBtn().getAttribute("aria-pressed") !== "false" ||
+              $("coordinate-plot").querySelectorAll(".plot-slime-chunk").length !== 0 ||
+              $("coordinate-plot").querySelectorAll(".plot-ring--afk-inner").length !== 0 ||
+              $("coordinate-plot").querySelectorAll(".plot-ring--afk-despawn").length !== 0) {
+            throw Error("Slime chunks and AFK rings must be disabled/hidden in Nether view");
+          }
+          $("map-dimension").value = "overworld";
+          $("map-dimension").dispatchEvent(new Event("change", { bubbles: true }));
+          await wait(() =>
+            $("coordinate-plot").querySelector(".plot-field")?.dataset.slimeState === "ready" &&
+            $("coordinate-plot").querySelectorAll(".plot-slime-chunk--match").length === 4,
+            "overworld slime restored",
+          );
+        }
+
+        $("start-search").click();
+        await window.__waitSettled();
+        if ($("results-body").rows.length !== (limit === 26 ? 1 : 0)) {
+          throw Error("Unexpected slime search count for limit " + limit + ": " + $("results-body").rows.length);
+        }
+      }
+
+      // 3. Pinned comparison and ledger sorting by slime_cluster metric
+      fillSlime(128, "2118", 6);
+      $("start-search").click();
+      await window.__waitSettled();
+      $("view-matches").click();
+      $("inspect-seed-0").click();
+      await wait(() => $("inspection-breakdown").textContent.includes("Slime chunk cluster"), "inspect slime match");
+      $("pin-seed").click();
+      $("next-match").click();
+      await wait(() =>
+        $("comparison-detail").children.length === 2 &&
+        $("comparison-detail").textContent.includes("Slime chunk cluster"),
+        "pinned slime comparison",
+      );
+
+      const sort = $("ledger-sort");
+      sort.value = "slime_radius_0";
+      if (!sort.selectedOptions[0]?.textContent.includes("Slime cluster radius")) {
+        throw Error("Missing Slime cluster radius sort option");
+      }
+      sort.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(() => !$("measurement-status").textContent, "slime sort settled");
+      const rows = [...$("results-body").rows];
+      const values = rows.map(r => parseFloat(r.querySelector(".metric-cell").textContent));
+      if (rows.length < 2 || !values.every((v, j) => Number.isFinite(v) && (!j || values[j - 1] <= v))) {
+        throw Error("Slime ledger sort out of order: " + JSON.stringify(values));
+      }
+      const row2120 = rows.find(r => r.cells[0].textContent === "2120");
+      if (!row2120 || !row2120.querySelector(".metric-cell").textContent.includes("25.30 blocks")) {
+        throw Error("Expected seed 2120 metric cell '25.30 blocks', got: " + row2120?.querySelector(".metric-cell")?.textContent);
+      }
+      if (!sort.querySelector('option[value="slime_chunks_0"]')) {
+        throw Error("Missing Slime chunks in cluster sort option");
+      }
+
+      // 4. Shared 24-block and 128-block AFK rings also draw for witch-hut (2120) inspection
+      window.__fillForm({ target: "origin", mode: "double", startSeed: "2120", count: 1 });
+      $("start-search").click();
+      await window.__waitSettled();
+      $("inspect-seed-0").click();
+      await wait(() =>
+        $("inspection-seed").textContent === "2120" &&
+        $("coordinate-plot").querySelectorAll(".plot-ring--afk-inner").length === 1 &&
+        $("coordinate-plot").querySelectorAll(".plot-ring--afk-despawn").length === 1,
+        "witch-hut 2120 shared AFK rings",
+      );
+    })()`);
+    console.log("ok slime-cluster-" + targetName);
+  }
+
   let referenceMap;
   for (const targetName of Object.keys(targets)) {
     await openTarget(targetName);
@@ -2661,7 +2802,7 @@ try {
     assert.ok(m.initialCanvas.distinctColors >= 3, `${targetName}: expected multiple biome colors, got ${m.initialCanvas.distinctColors}`);
     assert.equal(m.hasRecipeOption, true, `${targetName}: recipe biome highlight option missing`);
     assert.notEqual(m.highlightedCanvas.hash, m.initialCanvas.hash, `${targetName}: biome highlight must visually update canvas`);
-    assert.equal(m.initialRings, 2, `${targetName}: expected target + AFK match rings`);
+    assert.equal(m.initialRings, 4, `${targetName}: expected target + AFK inner/despawn/configured match rings`);
     assert.equal(m.initialLinks, 4, `${targetName}: expected 4 AFK-to-hut connector lines for quad`);
     assert.equal(m.ringsWhenHidden, 0, `${targetName}: hiding highlights must remove rings`);
     assert.deepEqual(m.pointBiomes.slice(1), ["swamp", "swamp", "swamp", "swamp", "swamp"], `${targetName}: expected swamp at AFK + all 4 huts`);
