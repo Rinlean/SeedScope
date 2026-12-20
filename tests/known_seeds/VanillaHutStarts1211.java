@@ -4,6 +4,7 @@ import java.util.Arrays;
 
 class VanillaHutStarts1211 {
     public static void main(String[] args) throws Exception {
+        boolean area = args.length > 0 && args[0].equals("--area");
         boolean sampleCenters = args.length > 0 && args[0].equals("--center-biomes");
         boolean climateSpawn = args.length > 0 && args[0].equals("--spawn-climate");
         boolean villages = args.length > 0 && args[0].equals("--villages");
@@ -12,17 +13,17 @@ class VanillaHutStarts1211 {
         if (args.length > 1 && args[0].equals("--structure-set")) {
             structureSetName = args[1];
             fixtureArgs = Arrays.copyOfRange(args, 2, args.length);
-        } else if (sampleCenters || climateSpawn || villages) {
+        } else if (area || sampleCenters || climateSpawn || villages) {
             if (villages) structureSetName = "villages";
             fixtureArgs = Arrays.copyOfRange(args, 1, args.length);
         } else {
             fixtureArgs = args;
         }
-        if (climateSpawn ? fixtureArgs.length != 1 : fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
+        if (area ? fixtureArgs.length != 3 : climateSpawn ? fixtureArgs.length != 1 : fixtureArgs.length < 3 || fixtureArgs.length % 2 == 0) {
             throw new IllegalArgumentException("Usage: VanillaHutStarts1211 SEED REGION_X REGION_Z ..."
                 + " or VanillaHutStarts1211 --villages SEED REGION_X REGION_Z ..."
                 + " or VanillaHutStarts1211 --structure-set SET_NAME SEED REGION_X REGION_Z ..."
-                + " or VanillaHutStarts1211 --center-biomes SEED BLOCK_X BLOCK_Z ..."
+                + " or VanillaHutStarts1211 --area SEED BLOCK_X BLOCK_Z or --center-biomes SEED BLOCK_X BLOCK_Z ..."
                 + " or VanillaHutStarts1211 --spawn-climate SEED");
         }
         final String selectedSet = structureSetName;
@@ -41,7 +42,7 @@ class VanillaHutStarts1211 {
             (resources, reloadables, registries, dimensions) -> {
                 try (resources) {
                     inspect(seed, fixtureArgs, resources, registries.a(), dimensions,
-                        sampleCenters, climateSpawn, villages, selectedSet);
+                        area, sampleCenters, climateSpawn, villages, selectedSet);
                     return null;
                 } catch (Exception error) {
                     throw new RuntimeException(error);
@@ -50,7 +51,7 @@ class VanillaHutStarts1211 {
     }
 
     static void inspect(long seed, String[] args, atu resources, ka registry, dzt dimensions,
-            boolean sampleCenters, boolean climateSpawn, boolean villages, String structureSetName) throws Exception {
+            boolean area, boolean sampleCenters, boolean climateSpawn, boolean villages, String structureSetName) throws Exception {
         var stem = dimensions.a(dwz.b).orElseThrow();
         var generator = dimensions.a();
         var height = dcy.e(stem.a().a().n(), stem.a().a().o());
@@ -61,6 +62,30 @@ class VanillaHutStarts1211 {
             System.out.printf("seed=%d climate=(%d,%d) chunkCenter=(%d,%d)%n",
                 seed, point.u(), point.w(),
                 Math.floorDiv(point.u(), 16) * 16 + 8, Math.floorDiv(point.w(), 16) * 16 + 8);
+            return;
+        }
+        if (area) {
+            int cx = Integer.parseInt(args[1]), cz = Integer.parseInt(args[2]);
+            // Generate vanilla ProtoChunk biome palettes, including neighbors
+            // selected by BiomeManager across the edge of the sample.
+            var chunks = new java.util.HashMap<dcd, dvs>();
+            var manager = new ddy((x, y, z) -> {
+                var key = new dcd(x >> 2, z >> 2); // quart coordinates to chunks
+                return chunks.computeIfAbsent(key, pos -> {
+                    var chunk = new dvs(pos, dvv.a, height, registry.d(lu.aF), null);
+                    chunk.a(generator.d(), noise.b()); // fillBiomesFromNoise
+                    chunk.a(dvz.f); // setPersistedStatus(BIOMES)
+                    return chunk;
+                }).getNoiseBiome(x, y, z);
+            }, ddy.a(seed));
+            try (var out = Files.newBufferedWriter(Path.of(seed + ".txt"))) {
+                for (int z = -128; z <= 128; z++) {
+                    for (int x = -128; x <= 128; x++) {
+                        var biome = manager.a(new jd(cx + x, 64, cz + z));
+                        out.write(biome.e().orElseThrow().a() + "\n");
+                    }
+                }
+            }
             return;
         }
         if (sampleCenters) {

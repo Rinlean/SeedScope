@@ -1241,3 +1241,56 @@ fn general_records_omit_hut_geometry_and_require_a_valid_condition() {
         assert!(decode_response(&raw).is_err());
     }
 }
+
+#[test]
+fn abi_v10_area_rows_roundtrip() {
+    let mut raw = encode_request(&ScanRequest {
+        mode: JobMode::General,
+        target_kind: AbiTargetKind::CustomNether,
+        target_x: -0.1875,
+        target_z: -0.0625,
+        target_radius: 0.,
+        hut_radius: 0.,
+        ..base_request(945, 1)
+    });
+    let section = [
+        2, 0, // row count
+        7, 0, 5, 1, 127, 5, 0, 1, 12, // nearby snowy plains
+        5, 0, 6, 29, 0, 30, 0, // island
+    ];
+    raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    raw.extend(section);
+    assert_eq!(ABI_VERSION, 10);
+    let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
+    let AbiResponse::Ok { matches, .. } = scan(&raw) else {
+        panic!("area scan failed")
+    };
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].seed, 945);
+    assert_eq!(matches[0].target, (-1.5, -0.5));
+    for (offset, value) in [
+        (0, 9),
+        (112, 17),
+        (118, 6),
+        (121, 0),
+        (122, 0),
+        (125, 2),
+        (127, 6),
+    ] {
+        let mut bad = raw.clone();
+        bad[offset] = value;
+        for response in [handle_validate(&bad), handle_scan(&bad)] {
+            let expected = if offset == 0 {
+                AbiErrorCode::UnsupportedAbiVersion
+            } else {
+                AbiErrorCode::MalformedRequest
+            };
+            assert!(
+                matches!(decode_response(&response).unwrap(), AbiResponse::Err { code, .. } if code == expected),
+                "offset {offset}"
+            );
+        }
+    }
+    raw[132] = 29;
+    assert!(matches!(scan(&raw), AbiResponse::Ok {matches,..} if matches.is_empty()));
+}

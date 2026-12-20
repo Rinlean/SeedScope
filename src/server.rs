@@ -20,7 +20,7 @@ use std::{
 
 const BATCH_SIZE: i64 = 50_000;
 const SPAWN_BATCH_SIZE: i64 = 5_000;
-const NEARBY_BIOME_BATCH_SIZE: i64 = 100;
+const BIOME_GRID_BATCH_SIZE: i64 = 100;
 // No geometry prefilter. Even spawn estimates may run for every seed.
 const GENERAL_BATCH_SIZE: i64 = 100;
 
@@ -99,6 +99,31 @@ fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()>
             return search_response(&mut stream, query);
         }
         if method == Some("GET") {
+            if let Some(query) = path
+                .strip_prefix("/api/areas?")
+                .or_else(|| (path == "/api/areas").then_some(""))
+            {
+                let body = parse_search(query).ok().and_then(|p| {
+                    if p.mode != JobMode::General || p.count != 1 {
+                        return None;
+                    }
+                    crate::recipe::inspect_areas(
+                        p.start_seed,
+                        p.version,
+                        p.recipe.target()?,
+                        &p.rows,
+                    )
+                });
+                return match body {
+                    Some(json) => respond(&mut stream, 200, "application/json", &json),
+                    None => respond(
+                        &mut stream,
+                        400,
+                        "application/json",
+                        r#"{"error":"Invalid area request"}"#,
+                    ),
+                };
+            }
             if let Some(query) = path.strip_prefix("/api/biomes?") {
                 return biomes_response(&mut stream, query);
             }
@@ -210,10 +235,13 @@ impl LoopbackJobs {
         let batch_size = if params.rows.iter().any(|row| {
             matches!(
                 row,
-                crate::Condition::Nearby { .. } | crate::Condition::Diversity { .. }
+                crate::Condition::Nearby { .. }
+                    | crate::Condition::Diversity { .. }
+                    | crate::Condition::Patch { .. }
+                    | crate::Condition::Island { .. }
             )
         }) {
-            batch_size.min(NEARBY_BIOME_BATCH_SIZE)
+            batch_size.min(BIOME_GRID_BATCH_SIZE)
         } else {
             batch_size
         };
@@ -913,6 +941,8 @@ mod tests {
             format!("[{row}]&hut_radius=128"),
             "[]".into(),
             "%GG".into(),
+            r#"[{"kind":"island","minimum":2,"maximum":1}]"#.into(),
+            r#"[{"kind":"patch","scope":"nearby","biomes":["forest"],"minimum":1}]"#.into(),
             format!("[{row},{}]", row.replace("plains", "unknown")),
         ] {
             let query = format!("mode=general&count=1&conditions_v1={extra}");
@@ -949,6 +979,8 @@ mod tests {
     #[test]
     fn general_rows_keep_exact_seeds_and_resolved_targets_without_hut_data() {
         for (query, expected) in [
+            (r#"start_seed=945&target_x=-0.1875&target_z=-0.0625&target_dimension=nether&conditions_v1=[{"kind":"island","minimum":29,"maximum":30},{"kind":"patch","scope":"target","biomes":["snowy_beach"],"minimum":11}]"#,
+             r#"{"seed":"945","targetX":-1.5,"targetZ":-0.5}"#),
             ("start_seed=9223372036854775807&min_villages=1&village_radius=1024",
              r#"{"seed":"9223372036854775807","targetX":0,"targetZ":0}"#),
             ("start_seed=257&target_x=500&target_z=490&target_dimension=nether&target_biome=swamp",
@@ -960,6 +992,17 @@ mod tests {
             assert_eq!(status, 200);
             assert!(body.contains(expected), "{body}");
         }
+    }
+
+    #[test]
+    fn hut_area_jobs_limit_sampling_batches() {
+        let mut jobs = LoopbackJobs::new(500);
+        let query =
+            r#"mode=double&count=101&conditions_v1=[{"kind":"island","minimum":1,"maximum":255}]"#;
+        assert_eq!(jobs.start(&format!("job={JOB}&{query}")).0, 200);
+        let (status, body) = jobs.batch(&format!("job={JOB}&offset=0"));
+        assert_eq!(status, 200);
+        assert!(body.contains(r#""scanned":100"#), "{body}");
     }
 
     #[test]

@@ -72,7 +72,15 @@ Choose a **Condition type** and select **Add condition**. Repeat as needed. Each
 
 ### General searches
 
-Choose **General (no huts required)** and at least one condition. Combine target biome, nearby biome, minimum distinct biomes, village count, structure count and structure cluster as needed. All enabled checks must pass. Results and CSV identify each seed and its evaluated Overworld target.
+Choose **General (no huts required)** and at least one condition. Combine biome, patch, island and structure conditions as needed. All enabled checks must pass. Results and CSV identify each seed and its evaluated Overworld target.
+
+**Biome patch** counts blocks of the selected biomes that share sides at Y=64. Choose the target block or a circle of radius 1–127 blocks. A patch touching the circle can extend beyond it. One patch must reach the minimum of 1–258 chunk equivalents, each 256 blocks.
+
+**Island size** estimates connected land at the target using the same height. Oceans stop the count. Rivers and frozen rivers connect land. Choose a minimum of 1–254 and a maximum up to 255 chunk equivalents. This measures biomes, so it cannot guarantee dry ground.
+
+Both rules sample 128 blocks each way from the floored Overworld target. A patch reaching the sample edge can prove a minimum. An island must fit inside the sample. Incomplete measurements do not pass. Try [seed 945 and the seed 1 counterexample](../tests/known_seeds/connected-areas.md).
+
+Select a match or favorite to measure each area in the accepted recipe. The inspector shows blocks and chunk equivalents in row order. A nearby row reports the largest qualifying patch observed within the sample. If two patches tie, the inspector prefers one enclosed by the sample. **At least** means the patch reaches the edge and may continue beyond it. The inspector rounds those chunk values down to two decimal places. For seed 945 the nearby snowy plains patch covers at least 1,401 blocks, and the island estimate is 7,484 blocks (29.23 chunk equivalents).
 
 Try a village within 1,024 blocks of estimated spawn, or check the biome at a projected Nether coordinate.
 

@@ -162,7 +162,22 @@ function addRow({kind, ...values}, focus = false) {
     label.append(input);
     row.querySelector(".row-fields").append(label);
   }
-  if (kind === "count" || kind === "cluster") {
+  if (kind === "patch") {
+    field("biomes", "Connected biomes, comma-separated");
+    field("scope", "Patch must touch", "target", {target: "Target block", nearby: "Search circle"});
+    field("radius", "Radius (blocks)", 32, null, 1, 127);
+    field("minimum", "Minimum (chunks)", 1, null, 1, 258);
+    const scope = row.querySelector('[data-key="scope"]');
+    const radius = row.querySelector('[data-key="radius"]');
+    function syncRadius() {
+      radius.disabled = radius.parentElement.hidden = scope.value !== "nearby";
+    }
+    scope.oninput = syncRadius;
+    syncRadius();
+  } else if (kind === "island") {
+    field("minimum", "Minimum (chunks)", 1, null, 1, 254);
+    field("maximum", "Maximum (chunks)", 255, null, 1, 255);
+  } else if (kind === "count" || kind === "cluster") {
     const cluster = kind === "cluster";
     field("structure", "Structure", "village", {village: "Village", igloo: "Igloo", pillager_outpost: "Pillager outpost"});
     field("minimum", "Minimum", cluster ? 2 : 1, null, cluster ? 2 : 1, cluster ? 32 : 256);
@@ -205,6 +220,7 @@ function readRows() {
     fieldset.querySelector(".row-error").textContent = "";
     const row = {kind: fieldset.dataset.kind};
     for (const input of fieldset.querySelectorAll("[data-key]")) {
+      if (input.disabled) continue;
       const key = input.dataset.key;
       if (key === "biomes") row.biomes = input.value.split(",").map(name => name.trim());
       else if (input.type === "number" || key === "step") row[key] = input.value === "" ? null : Number(input.value);
@@ -409,6 +425,11 @@ function applyConfigToForm(config) {
 }
 
 function describeRow(row) {
+  if (row.kind === "patch") {
+    const scope = row.scope === "target" ? "at target" : `within ${row.radius} blocks`;
+    return `Patch of ${row.biomes.join(", ")} ${scope}, at least ${row.minimum} chunk equivalents at Y=64`;
+  }
+  if (row.kind === "island") return `Estimated island at target, ${row.minimum}–${row.maximum} chunk equivalents at Y=64`;
   if (row.kind === "target") return `Target biome ${row.rule} ${row.biomes.join(", ")} at Y=${row.y}`;
   if (row.structure) {
     const name = row.structure.replaceAll("_", " ") + (row.minimum === 1 ? "" : "s");
@@ -958,7 +979,7 @@ function selectTarget(kind) {
 function syncDefaultSeedCount() {
   if (state.seedCountEdited) return;
   const count = $("seed-count");
-  const nearby = $("condition-rows").querySelector('[data-kind="nearby"],[data-kind="diversity"]');
+  const nearby = $("condition-rows").querySelector('[data-kind="nearby"],[data-kind="diversity"],[data-kind="patch"],[data-kind="island"]');
   count.value = state.targetKind === "spawn" || nearby || $("mode").value === "general" ? "10000" : count.defaultValue;
 }
 
@@ -968,7 +989,14 @@ function syncConditionCount() {
     const name = $("row-kind").querySelector(`[value="${row.dataset.kind}"]`).textContent;
     row.querySelector("legend").textContent = `${index + 1}. ${name}`;
     row.querySelector("button").setAttribute("aria-label", `Remove condition ${index + 1}, ${name}`);
-    row.querySelector(".sample-warning").textContent = row.querySelector('[data-key="step"]')?.value > 1
+    const kind = row.dataset.kind;
+    const warning = row.querySelector(".sample-warning");
+    if (kind === "patch" || kind === "island") {
+      const rule = kind === "patch"
+        ? "Selected biomes connect along sides, even beyond the circle. A patch reaching the edge can prove a minimum."
+        : "Island estimate only. Oceans bound land and rivers connect it.";
+      warning.textContent = `${rule} At Y=64, one chunk equivalent is 256 blocks. We sample 128 blocks each way (257 × 257). Incomplete measurements do not pass.`;
+    } else warning.textContent = row.querySelector('[data-key="step"]')?.value > 1
       ? "Sampled grid. Larger steps can miss biomes, including excluded ones." : "";
   });
   $("overworld-count").hidden = rows.length === 0;
@@ -1219,11 +1247,53 @@ function appendResults(results) {
   updateResultCount();
 }
 
+async function inspectAreas(selection, [x, z]) {
+  const { result, config } = selection;
+  const panel = $("inspection-areas");
+  const rows = config.conditions.map((row, index) => ({ row, number: index + 1 }))
+    .filter(({ row }) => row.kind === "patch" || row.kind === "island");
+  panel.hidden = !rows.length;
+  panel.replaceChildren();
+  if (!rows.length) return;
+
+  selection.areaController = new AbortController();
+  const { signal } = selection.areaController;
+  panel.textContent = "Measuring connected areas…";
+  try {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Missing target");
+    const measurements = await runner.measureAreas({
+      seed: result.seed, version: config.version, x, z, conditions: rows.map(({ row }) => row),
+    }, { signal });
+    if (signal.aborted) return;
+    const lines = rows.map(({ row, number }, index) => {
+      const line = document.createElement("div");
+      const label = row.kind === "island" ? "Island estimate"
+        : row.scope === "nearby" ? "Largest observed nearby patch" : "Target patch";
+      const area = measurements[index];
+      let value = "Unavailable";
+      if (area && !(row.kind === "island" && area.lowerBound)) {
+        const chunks = area.blocks / 256;
+        const estimate = area.lowerBound ? Math.floor(chunks * 100) / 100 : chunks;
+        value = `${area.lowerBound ? "at least " : ""}${area.blocks.toLocaleString("en-US")} blocks (${estimate.toFixed(2)} chunk equivalents)`;
+      }
+      line.textContent = `${number}. ${label} · ${value}`;
+      return line;
+    });
+    const note = document.createElement("div");
+    note.textContent = "Biome estimates at Y=64, sampled 128 blocks each way from the target.";
+    if (measurements.some(area => area?.lowerBound)) note.textContent += " Patches at the edge may extend farther.";
+    panel.replaceChildren(...lines, note);
+  } catch {
+    if (!signal.aborted) panel.textContent = "Area measurements unavailable.";
+  }
+}
+
 function inspectEntry(result, config, button, { focus = true, example = false } = {}) {
   if (!result || !config) return;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button?.setAttribute("aria-pressed", "true");
+  state.inspected?.areaController?.abort();
   state.inspected = { result, config };
   $("result-inspection-heading").textContent = example ? "Example seed" : "Selected result";
   $("inspection-back").hidden = example;
@@ -1243,6 +1313,7 @@ function inspectEntry(result, config, button, { focus = true, example = false } 
   }
   let targetCoordinates = config.target ? [config.target.x, config.target.z] : [0, 0];
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
+  inspectAreas(state.inspected, targetCoordinates);
   renderCoordinatePlot(
     $("coordinate-plot"),
     {
@@ -1334,6 +1405,7 @@ function clearResults(config) {
   $("distance-header").hidden = config?.mode === "general";
   $("results-table-wrap").classList.toggle("general-ledger", config?.mode === "general");
   $("ledger-toggle").setAttribute("aria-expanded", "true");
+  state.inspected?.areaController?.abort();
   state.inspected = null;
   $("result-inspection-heading").textContent = "Selected result";
   state.filterResultsFavorites = false;

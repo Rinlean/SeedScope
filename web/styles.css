@@ -186,6 +186,7 @@ h1 { margin: 0 0 8px; font-size: clamp(32px, 5vw, 54px); letter-spacing: -.055em
 #condition-rows legend { color:var(--green); font-size:13px; font-weight:700; padding:0 6px; }
 .row-fields { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr)); align-items:end; }
 .row-fields .field { min-width:0; }
+.row-fields .field[hidden] { display:none; }
 .row-fields .biomes { grid-column:1/-1; }
 #condition-rows .button { margin-top:10px; }
 .row-error, .sample-warning { font-size:12px; color:var(--orange); overflow-wrap:anywhere; margin:8px 0 0; }
@@ -298,7 +299,7 @@ button:active:not(:disabled) {translate:0 1px}
 #result-inspection-heading {font-size:18px;color:var(--brass)}
 .inspection-seed code {margin:0;font:600 22px/1.2 Consolas,monospace}
 #inspector {order:1;margin-left:auto}
-#inspection-recipe,#inspection-target,#coordinate-plot,.inspection-back,.inspection-empty {order:2;width:100%;margin:0}
+#inspection-recipe,#inspection-target,#inspection-areas,#coordinate-plot,.inspection-back,.inspection-empty {order:2;width:100%;margin:0}
 #inspection-recipe {font-size:13px;padding-bottom:14px;border-bottom:1px solid var(--border)}
 #copy-seed-status:empty {display:none}
 #coordinate-plot {grid-template-columns:minmax(0,1fr) minmax(212px,27%);gap:20px}
@@ -414,7 +415,9 @@ code,td,.seed-range input {font-family:Consolas,monospace}
 #result-inspection-heading {font:600 14px "Segoe UI",sans-serif;text-transform:none;color:var(--muted)}
 .inspection-seed code {font-size:23px}
 #inspector {margin-right:18px}
-#inspection-recipe,#inspection-target {padding:0 22px 12px;color:var(--muted);border:none}
+#inspection-recipe,#inspection-target,#inspection-areas {padding:0 22px 12px;color:var(--muted);border:none}
+#inspection-areas {font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#inspection-areas > div:not(:last-child) {color:var(--text);font-weight:600;margin-bottom:4px}
 #inspection-empty {padding:16px 22px;margin:0;border:0;border-top:1px solid var(--border);border-radius:0}
 #coordinate-plot {
   display:grid;gap:0;align-items:stretch;background:var(--survey);
@@ -517,7 +520,7 @@ code,td,.seed-range input {font-family:Consolas,monospace}
   .plot-field {padding:10px}
   #result-inspection {gap:8px;padding:12px 0 0}
   #result-inspection>.card-heading {padding:0 0 0 14px}
-  #inspection-recipe,#inspection-target {padding:0 14px 4px;font-size:12px}
+  #inspection-recipe,#inspection-target,#inspection-areas {padding:0 14px 4px;font-size:12px}
   #match-tools {padding-left:14px}
   #inspector {margin:0 12px 0 auto}
   #results,#favorites {padding:16px}

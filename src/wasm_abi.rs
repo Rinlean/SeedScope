@@ -15,10 +15,10 @@ use crate::{
     search::last_seed,
     spawn::EstimatedSpawnRecipe,
     structures::OverworldStructure,
-    Condition, GeneralRecipe, HutSearchRecipe, SearchFilters,
+    Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 9;
+pub const ABI_VERSION: u32 = 10;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 28;
@@ -518,15 +518,20 @@ fn decode_selection(bytes: &[u8], version: JavaVersion) -> Option<Selection> {
     let &[rule, count, ref ids @ ..] = bytes else {
         return None;
     };
+    let rule = *[Rule::Any, Rule::All, Rule::Only, Rule::None].get(usize::from(rule))?;
+    Some(Selection {
+        rule,
+        biomes: decode_biomes(count, ids, version)?,
+    })
+}
+
+fn decode_biomes(count: u8, ids: &[u8], version: JavaVersion) -> Option<Vec<CenterBiome>> {
     if count == 0 || ids.len() != usize::from(count) {
         return None;
     }
-    let rule = *[Rule::Any, Rule::All, Rule::Only, Rule::None].get(usize::from(rule))?;
-    let biomes = ids
-        .iter()
+    ids.iter()
         .map(|&id| CenterBiome::from_id(id, version))
-        .collect::<Option<Vec<_>>>()?;
-    Some(Selection { rule, biomes })
+        .collect()
 }
 
 fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
@@ -567,6 +572,19 @@ fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
             u16::from_le_bytes([c, d]),
         )
         .map(Condition::Cluster),
+        [5, scope, radius, lo, hi, count, ref ids @ ..] => Some(Condition::Patch {
+            scope: match (scope, radius) {
+                (0, 0) => PatchScope::Target,
+                (1, 1..=127) => PatchScope::Nearby(radius.into()),
+                _ => return None,
+            },
+            minimum: u16::from_le_bytes([lo, hi]),
+            biomes: decode_biomes(count, ids, version)?,
+        }),
+        [6, a, b, c, d] => Some(Condition::Island {
+            minimum: u16::from_le_bytes([a, b]),
+            maximum: u16::from_le_bytes([c, d]),
+        }),
         _ => None,
     }
 }
@@ -1654,6 +1672,22 @@ mod ffi {
             unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
         };
         WasmBuffer::into_raw(handle_scan(slice))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_areas(req_ptr: *const u8, req_len: usize) -> *mut WasmBuffer {
+        let raw = if req_ptr.is_null() || req_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        let json = super::decode_and_validate(raw).ok().and_then(|p| {
+            if p.mode != super::JobMode::General || p.count != 1 {
+                return None;
+            }
+            crate::recipe::inspect_areas(p.start_seed, p.version, p.recipe.target()?, &p.rows)
+        });
+        WasmBuffer::into_raw(json.unwrap_or_else(|| "null".into()).into_bytes())
     }
 
     #[no_mangle]

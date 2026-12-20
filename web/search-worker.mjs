@@ -112,6 +112,15 @@ async function handleBiomes({ requestId, params }) {
   }
 }
 
+async function handleAreas({ requestId, params }) {
+  try {
+    const engine = await ensureEngine();
+    self.postMessage({ type: "areas", requestId, areas: engine.areas(params) });
+  } catch (error) {
+    postError({ requestId }, error);
+  }
+}
+
 async function handleStructures({ requestId, params }) {
   try {
     const engine = await ensureEngine();
@@ -243,6 +252,9 @@ self.onmessage = ({ data }) => {
       break;
     case "biomes":
       handleBiomes(data);
+      break;
+    case "areas":
+      handleAreas(data);
       break;
     case "structures":
       handleStructures(data);

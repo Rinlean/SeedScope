@@ -24,6 +24,7 @@ fn independent_legacy_counts() {
     .is_err());
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn repeated_rows_intersect_in_either_order() {
     for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
@@ -58,6 +59,7 @@ fn repeated_rows_intersect_in_either_order() {
     }
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn hut_rows_keep_geometry_and_spawn_targets() {
     for v in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
@@ -77,6 +79,30 @@ fn hut_rows_keep_geometry_and_spawn_targets() {
         )
         .1;
         assert_eq!(hits.len(), 12);
+        let patch = parse_conditions_v1(r#"[{"kind":"patch","scope":"nearby","radius":127,"biomes":["forest","plains","swamp"],"minimum":1}]"#,v).unwrap();
+        let doubles = |threads| {
+            find_confirmed_double_with_conditions(
+                0,
+                10000,
+                HutSearchRecipe::default(),
+                v,
+                &patch,
+                Some(threads),
+            )
+            .1
+            .into_iter()
+            .map(|h| (h.seed, h.hut_coords()))
+            .collect::<Vec<_>>()
+        };
+        let filtered = doubles(1);
+        assert_eq!(filtered.len(), 10);
+        assert_eq!(filtered, doubles(4));
+        let retained = hits
+            .iter()
+            .map(|h| (h.seed, h.hut_coords()))
+            .filter(|hit| filtered.contains(hit))
+            .collect::<Vec<_>>();
+        assert_eq!(filtered, retained);
         let recipe = spawn::EstimatedSpawnRecipe {
             target_radius: 512.,
             hut_radius: 256.,
@@ -93,10 +119,30 @@ fn hut_rows_keep_geometry_and_spawn_targets() {
         )
         .1;
         assert_eq!(hits[0].target, (120, 8));
+        for (biome, expected) in [("forest", 1), ("plains", 0)] {
+            let json = format!(
+                r#"[{{"kind":"patch","scope":"target","biomes":["{biome}"],"minimum":1}}]"#
+            );
+            let area = parse_conditions_v1(&json, v).unwrap();
+            let result = spawn::find_confirmed_quad_near_spawn_with_conditions(
+                54382,
+                1,
+                recipe,
+                v,
+                &area,
+                Some(1),
+            )
+            .1;
+            assert_eq!(result.len(), expected);
+            if let Some(found) = result.first() {
+                assert_eq!(found.hit.hut_coords(), hits[0].hit.hut_coords());
+            }
+        }
         assert_eq!((hits[0].hit.afk_x, hits[0].hit.afk_z), (-68., 380.));
     }
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn strict_json_and_encoded_budget() {
     let v = JavaVersion::default();
@@ -117,6 +163,7 @@ fn strict_json_and_encoded_budget() {
     assert!(parse_conditions_v1(&json.replace(":1}", ":12}"), v).is_err());
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn cli_runs_composed_rows_and_reports_the_bad_row() {
     let run = |json: &str| {
@@ -148,11 +195,20 @@ fn cli_runs_composed_rows_and_reports_the_bad_row() {
         String::from_utf8_lossy(&ok.stderr)
     );
     assert!(String::from_utf8_lossy(&ok.stdout).contains("seed 257  Target: X: 4000, Z: 3920"));
-    let bad = run(&json.replace("plains", "unknown"));
-    assert!(!bad.status.success());
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("row 2"));
+    let area = r#"[{"kind":"target","biomes":["swamp"]},{"kind":"patch","scope":"target","biomes":["swamp"],"minimum":1}]"#;
+    assert!(
+        String::from_utf8_lossy(&run(area).stdout).contains("seed 257  Target: X: 4000, Z: 3920")
+    );
+    for bad in [
+        run(&json.replace("plains", "unknown")),
+        run(&area.replace("minimum\":1", "minimum\":0")),
+    ] {
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("row 2"));
+    }
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn row_apis_reject_legacy_target_biomes_before_scanning() {
     let version = JavaVersion::default();
@@ -177,4 +233,81 @@ fn row_apis_reject_legacy_target_biomes_before_scanning() {
         .seeds_scanned,
         0
     );
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn area_rows_use_resolved_targets_and_require_every_row() {
+    for v in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let run = |seed, target, json: &str| {
+            let rows = parse_conditions_v1(json, v).unwrap();
+            find_general_with_conditions(
+                seed,
+                1,
+                GeneralRecipe {
+                    target,
+                    target_biome: None,
+                },
+                v,
+                &rows,
+                Some(1),
+            )
+        };
+        let spawn = r#"[{"kind":"patch","scope":"target","biomes":["forest"],"minimum":128},{"kind":"patch","scope":"nearby","radius":127,"biomes":["plains"],"minimum":11}]"#;
+        assert_eq!(run(0, None, spawn)[0].target, (-24., 8.));
+        assert!(run(0, None, &spawn.replace("128", "129")).is_empty());
+        let target = Some((-1.5, -0.5));
+        let mixed = r#"[{"kind":"target","biomes":["snowy_beach"]},{"kind":"island","minimum":29,"maximum":30},{"kind":"patch","scope":"nearby","radius":127,"biomes":["snowy_plains"],"minimum":5},{"kind":"island","minimum":1,"maximum":255}]"#;
+        assert_eq!(run(945, target, mixed)[0].seed, 945);
+        assert!(run(945, target, &mixed.replace("255", "29")).is_empty());
+        assert!(run(1, target, mixed).is_empty());
+    }
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn invalid_area_rows_report_their_position() {
+    for row in [
+        r#"{"kind":"patch","scope":"target","radius":null,"biomes":["forest"],"minimum":1}"#,
+        r#"{"kind":"patch","scope":"target","radius":1,"biomes":["forest"],"minimum":1}"#,
+        r#"{"kind":"patch","scope":"nearby","biomes":["forest"],"minimum":1}"#,
+        r#"{"kind":"patch","scope":"nearby","radius":128,"biomes":["forest"],"minimum":1}"#,
+        r#"{"kind":"patch","scope":"other","biomes":["forest"],"minimum":1}"#,
+        r#"{"kind":"patch","scope":"target","biomes":["pale_garden"],"minimum":1}"#,
+        r#"{"kind":"island","minimum":1.5,"maximum":2}"#,
+        r#"{"kind":"island","minimum":3,"maximum":2}"#,
+        r#"{"kind":"island","minimum":1,"maximum":2,"radius":5}"#,
+    ] {
+        let json = format!(r#"[{{"kind":"target","biomes":["forest"]}},{row}]"#);
+        assert!(
+            parse_conditions_v1(&json, JavaVersion::V1_21_1)
+                .unwrap_err()
+                .contains("row 2"),
+            "{row}"
+        );
+    }
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn general_patches_keep_signed_seed_order_across_workers() {
+    let v = JavaVersion::default();
+    let rows = parse_conditions_v1(r#"[{"kind":"patch","scope":"nearby","radius":127,"biomes":["forest","plains","ocean","deep_ocean"],"minimum":1}]"#,v).unwrap();
+    let run = |threads| {
+        find_general_with_conditions(
+            -5,
+            11,
+            GeneralRecipe {
+                target: Some((0., 0.)),
+                target_biome: None,
+            },
+            v,
+            &rows,
+            Some(threads),
+        )
+    };
+    let hits = run(1);
+    assert!(hits.iter().any(|h| h.seed < 0) && hits.iter().any(|h| h.seed > 0));
+    assert!(hits.windows(2).all(|pair| pair[0].seed < pair[1].seed));
+    assert_eq!(hits, run(4));
 }

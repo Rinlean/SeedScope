@@ -137,6 +137,19 @@ const harnessHtml = `<!doctype html>
       };
       out.composed = await runWorkerScan(worker1, { jobId: "composed", params: composed, chunkSize: 2 });
       out.replay = await runWorkerScan(worker1, { jobId: "replay", params: composed, chunkSize: 8 });
+      out.areas = [];
+      for (const version of ["1.21.1", "1.21.4"]) {
+        for (const startSeed of ["945", "1"]) {
+          out.areas.push(await runWorkerScan(worker1, {
+            jobId: "areas-" + version + "-" + startSeed, chunkSize: 1,
+            params: { ...composed, version, startSeed, count: "1", targetKind: "nether",
+              targetX: -0.1875, targetZ: -0.0625, conditions_v1: JSON.stringify([
+                { kind: "patch", scope: "nearby", radius: 127, minimum: 5, biomes: ["snowy_plains"] },
+                { kind: "island", minimum: 29, maximum: 30 },
+              ]) },
+          }));
+        }
+      }
       // Exact negative 64-bit seed
       out.negativeSeed = await runWorkerScan(worker1, {
         jobId: "neg-64",
@@ -412,6 +425,14 @@ const harnessHtml = `<!doctype html>
       });
 
       // Cooperative cancel between chunks without SharedArrayBuffer, then reuse same worker
+      out.cancelledArea = await runWorkerScan(worker1, {
+        jobId: "cancel-area", chunkSize: 2, cancelAfterFirstProgress: true,
+        params: { ...composed, startSeed: "0", count: "1000", targetKind: "origin",
+          conditions_v1: JSON.stringify([
+            { kind: "patch", scope: "target", minimum: 1, biomes: ["forest", "plains"] },
+            { kind: "island", minimum: 1, maximum: 255 },
+          ]) },
+      });
       out.cancelledScan = await runWorkerScan(worker1, {
         jobId: "cancel-me",
         chunkSize: 1000,
@@ -708,6 +729,9 @@ try {
   // Verify incremental progress and confirmed matches on 0..10000
   assert.equal(suite.general.terminal.type, "done");
   assert.deepEqual(suite.general.matches, [{ seed: "257", targetX: 4000, targetZ: 3920 }]);
+  for (const result of suite.areas) assert.equal(result.terminal.type, "done");
+  const island = [{ seed: "945", targetX: -1.5, targetZ: -0.5 }];
+  assert.deepEqual(suite.areas.map(result => result.matches), [island, [], island, []]);
   assert.equal(suite.composed.terminal.type, "done");
   assert.equal(suite.composed.progressEvents.length, 4);
   assert.ok(suite.composed.matches.length > 0);
@@ -815,6 +839,10 @@ try {
   assert.equal(suite.scanUnsafeNumber.terminal.errorName, "RangeError");
 
   // Verify cooperative cancellation between chunks without SharedArrayBuffer
+  const cancelledArea = suite.cancelledArea.terminal;
+  assert.equal(cancelledArea.type, "cancelled");
+  assert.ok(BigInt(cancelledArea.scanned) >= 2n && BigInt(cancelledArea.scanned) < 1000n);
+  assert.equal(cancelledArea.nextSeed, cancelledArea.scanned);
   assert.equal(suite.cancelledScan.terminal.type, "cancelled");
   assert.ok(
     BigInt(suite.cancelledScan.terminal.scanned) < 500000n,
