@@ -1,6 +1,6 @@
 # Roadmap
 
-[Verification guide](verification.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md)
+[Verification guide](verification.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md) · [Launch plan](launch-plan.md)
 
 ## Status
 
@@ -24,33 +24,65 @@ Keep search, inspection and comparison in one workspace. A player should be able
 
 For each rule, define what counts as a match and show the measurement in the inspector. Provide a reproducible example, verify generation against [versioned Minecraft worlds](verification.md#verify-a-search-rule) and replay the same recipe in native and browser builds. Record [where the expected values came from](verification.md#sources-of-evidence).
 
-### 1. Measure connected biomes and islands
+### UI/UX research before implementation
 
-**In progress.** Can I start in a large forest, or reach one within walking distance? Let players choose whether a patch must contain the target or intersect a nearby circle. The engine and worker changes are under development. The condition editor and end-to-end checks are still pending.
+**Proposed baseline — [Workshop V2.2](design-references/workshop-first-v2-2.html).** The [reference review and mockup comparisons](design-references/first-search.md) favor keeping the Workshop, with guidance inside the recipe panel, a rectangular map, a compact inspector and a results drawer. No independent players have tested the design yet. Reopen the layout decision only if testing reveals a problem that smaller changes cannot solve.
+
+1. **Validate the workflow.** Compare the public app with V2.2 in the [private study](launch-plan.md#compare-prototypes-before-implementation). Record mistakes, assistance and recovery by task and device. Continue connected-biome engine work in parallel.
+2. **Inventory the current app.** For each capability below, record its current entry point, proposed location and a repeatable check against the [usage guide](usage.md) and [verification guide](verification.md). Include functions the mockup omits.
+3. **Prepare an OpenSpec proposal after the study.** Document which interactions to keep or revise, the evidence for each decision and remaining gaps. Include responsive layouts, accessibility checks and feature coverage before scheduling implementation.
+
+#### Production capabilities to preserve
+
+| Area | Check in the redesigned Workshop |
+| --- | --- |
+| Search | Both supported Java profiles, General mode, double and quad huts, origin, estimated spawn, custom X/Z, ordered and repeated conditions, ranges, workers and limits. |
+| Map | Accurate coordinates and rulers, pan and zoom, interactive pins, individual structure layers, biome highlighting, map styles, pixel artwork and both lighting themes. |
+| Results and recovery | Local browser execution, pause and restore, saved sessions, persistent favorites, comparison pins, filtering, sorting, keyboard navigation, CSV export and existing recipe links. |
+| Accessibility | Visible focus, labeled controls, keyboard return to the selected row, status announcements and meaningful selected and expanded states. |
+
+### 1. Find and explain a first village world
+
+**Next release priority.** Start with one complete journey through the Workshop. The [first-visit review](launch-plan.md#what-the-review-found) found that the map can show more villages than qualify and that a changed draft can be shared alongside an older result. Address those risks before adding more choices to the editor.
+
+- **Start.** Preview seed 2 for villages and 2120 for double huts. Label each as an example before the first scan. Keep the evaluated world visible when editing a completed search. Make “Villages near spawn” and the supported Java versions visible without opening a menu. Keep witch hut farms and custom conditions easy to reach. Put seed ranges, worker settings and limits under advanced controls.
+- **Find.** Keep progress and completion visible beside the search action. On a phone, take players from the match count to the results, open the selected world at its summary and return to the same list position. For zero matches, offer to widen the radius or change the range without guessing why the search failed.
+- **Explain.** Show how many village centers qualified, the minimum required, the radius and the nearest qualifying village's distance and coordinates. Identify estimated spawn and explain that terrain can change actual spawn. Highlight qualifying pins and keep unrelated layers optional. Label any map-wide totals separately.
+- **Compare.** Offer collapsed, preview and expanded results. Show the nearest village distance and qualifying count. Keep the selected world visible when filtered out, show the visible and total counts and offer to clear the filter. Preserve the active phone tab when stepping between seeds.
+- **Inspect.** Fit the map to its rectangular panel without distorting distances. Group layers in the map toolbar, place comparison beside the selected seed and keep additional coordinates expandable. Preserve the seed, target and view when panels reopen.
+- **Share.** Offer **Share result** for the selected seed, Java version, evaluated settings and coordinates, and **Share search** for the current draft. Make the difference visible when settings change. Include brief instructions for using the seed in Minecraft Java.
+
+**Design checks** — Refine spacing, pixel headings, field labels and touch targets in both themes. Explain estimated spawn, radius and AFK where players encounter them. Test keyboard and tap alternatives to dragging, focus restoration, enlarged text and screen-reader announcements of completion and filtered counts.
+
+**Acceptance** — Run the Java 1.21.4 village preset over seeds 0–7. Expect seeds 2 and 3. For seed 2, the four centers within 1,024 blocks of estimated spawn (−24, 8) are now verified against Java 1.21.4 and 1.21.1 in [tests/known_seeds/java-1.21.4.md](../tests/known_seeds/java-1.21.4.md#seed-2-villages-near-estimated-spawn) (with saved-world spawn (−32, 66, 0) and nearest excluded village at 1,027.12 blocks). Change the minimum from three to five. Before rerunning, verify that sharing the result still reproduces seed 2 under the original rule. Run the edited search and expect no matches. Repeat the [first-visit tasks](launch-plan.md#first-visit-study) and confirm that the double-hut search still finds seed 2120.
+
+### 2. Explore and explain any single seed
+
+**Planned.** Why did this seed miss my village requirement? Let a player enter a signed seed or select a match, then inspect each condition against the evaluated recipe. Show the resolved target, eligible structure distances, thresholds and sampling limits. Distinguish an estimated spawn from a fixed target. Name recent searches after their conditions and target so players can recover a previous search even when the scan ranges are identical.
+
+**Acceptance** — Test a village center exactly on the radius, then shrink the radius by one block. Explain both outcomes. Changing a draft must leave the previous result and its explanation intact. Restore two similarly configured searches and check that each recovers its own settings and results.
+
+### 3. Measure connected biomes and islands
+
+**In progress.** Can I start in a large forest, or reach one within walking distance? Let players choose whether a patch must contain the target or intersect a nearby circle. The engine and worker changes are under development. Continue that work while the first-search improvements are tested. Use the single-seed explanation format for measurements before exposing these conditions in the editor. End-to-end checks are still pending.
 
 At Y=64, count side-connected blocks across the selected biomes. One chunk of area equals 256 blocks. Follow a patch outside the search circle within a 257 × 257 sample. Oceans bound island estimates and rivers connect land. Show a proven minimum as a lower bound. If the sample ends before the rule can be decided, report an incomplete measurement.
 
 **Acceptance** — Check one-block intersections, mixed paths, diagonal contact and incomplete islands. Verify a passing and rejected case in each supported Java version. Show the estimate and sampling limits in the inspector. Measure search time and cancellation latency with each filter, both and neither.
 
-### 2. Explain a single seed
+### 4. Continue a search and compare results
 
-**Planned.** Why did this seed miss my village requirement? Let a player enter a signed seed or select a match, then inspect each condition against the evaluated recipe. Show the resolved target, eligible structure distances, thresholds and sampling limits. Distinguish an estimated spawn from a fixed target.
+**Partly available.** Players can already filter, sort, step through results and pin a comparison. Extend the first milestone’s village comparison to spawn biome and other measured conditions. Allow sorting by these measurements. Extend capped searches with a fresh budget and keep favorites across restoration. Test a smaller initial result limit only once players can find more without losing progress. Extend keyboard navigation across filtered results and support copying the visible list.
 
-**Acceptance** — Test a village center exactly on the radius, then shrink the radius by one block. Explain both outcomes. Changing a draft must leave the previous result and its explanation intact.
+**Acceptance** — Compare a restored, extended scan with one uninterrupted scan. Check for gaps and duplicates. Compare the displayed measurements with the inspector and measure the cost on a large result set. Verify that keys and copy follow the visible order while CSV retains the full scan order. Test recovery with unavailable storage and malformed data. Let players review diagnostics before exporting and reset only the affected data.
 
-### 3. Continue a search and compare results
-
-**Partly available.** Players can already filter, sort, step through results and pin a comparison. Extend capped searches with a fresh budget and keep favorites across restoration. Add keyboard navigation, filtered list copy and an expanded map that retains the evaluated seed, version and target.
-
-**Acceptance** — Compare a restored, extended scan with one uninterrupted scan. Check for gaps and duplicates. Verify that keys and copy follow the visible order while CSV retains the full scan order. Test recovery with unavailable storage and malformed data. Let players review diagnostics before exporting and reset only the affected data.
-
-### 4. Expand feature and generation coverage
+### 5. Expand feature and generation coverage
 
 **Planned.** Let players restrict a structure to suitable biomes. Verify more structure starts and publish a capability table before enabling newer Java profiles. Add Nether generation, then joint Overworld and Nether conditions with distances in each dimension's blocks. Add dimension and height controls to inspection as providers become available.
 
 **Acceptance** — For every enabled combination, publish positive and rejected fixtures. Exercise a cross-dimension recipe where only one dimension passes. Keep unsupported controls unavailable and explain why.
 
-### 5. Verify terrain measurements
+### 6. Verify terrain measurements
 
 **Planned.** Is this site level enough to build on? Validate a surface-height provider per profile before adding point height, nearby median elevation or flatness. Publish the height convention, sampling grid and flatness formula.
 

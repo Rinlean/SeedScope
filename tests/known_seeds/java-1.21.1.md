@@ -90,6 +90,16 @@ Desert pyramids and jungle temples are therefore excluded from the supported
 structure-count filter. Reproduce these candidates with
 `VanillaHutStarts1211 --structure-set desert_pyramids 28 1 -1 0 1`.
 
+## Seed 2 villages near estimated spawn
+
+Checked on 20 December 2026 across all 16 candidate regions in `[-2..1] × [-2..1]`
+with `VanillaHutStarts1211 --spawn-climate 2` and `VanillaHutStarts1211 --villages 2`.
+Climate spawn `(-31, 6)` (estimated chunk center `(-24, 8)`), all four
+qualifying villages within 1,024 blocks (`(-408, 248)`, `(264, -424)`,
+`(296, 760)`, `(-872, -440)`), the nearest outside village `(952, -312)` at
+1,027.12 blocks, and saved-world spawn `(-32, 66, 0)` (`DataVersion 3955`) are
+identical to [Java 1.21.4](java-1.21.4.md#seed-2-villages-near-estimated-spawn).
+
 ## Reproduce the vanilla checks
 
 Place the [official server jar][server] at `target/vanilla-1.21.1/server.jar`.

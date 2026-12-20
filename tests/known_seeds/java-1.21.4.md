@@ -121,6 +121,31 @@ rows:
 | Off-origin meadow | `257` | (7, 5) | (260, 189) | (4156, 135, 3028), `meadow` | `minecraft:village_plains` |
 | Precision 64-bit seed | `-9007199254754573` | (-1, 0) | (-11, 9) | (-172, 73, 140), `plains` | `minecraft:village_plains` |
 
+### Seed 2 villages near estimated spawn
+
+Checked on 20 December 2026 across all 16 candidate regions in `[-2..1] × [-2..1]`
+with `VanillaHutStarts --spawn-climate 2` and `VanillaHutStarts --villages 2`
+(identical on Java 1.21.4 and 1.21.1). Climate spawn is `(-31, 6)`, giving
+estimated spawn chunk center `(-24, 8)`. A saved Normal Overworld created by
+the official 1.21.4 dedicated server (`DataVersion 4189`; identical on 1.21.1,
+`DataVersion 3955`) set actual world spawn to `(-32, 66, 0)`.
+
+| Role relative to `(-24, 8)` | Region (X, Z) | Chunk (X, Z) | Chunk center (X, Z) | Distance (blocks) | Start |
+| --- | --- | --- | --- | ---: | --- |
+| Qualifying #1 | (-1, 0) | (-26, 15) | (-408, 248) | 452.83 | `minecraft:village_plains` |
+| Qualifying #2 | (0, -1) | (16, -27) | (264, -424) | 519.20 | `minecraft:village_snowy` |
+| Qualifying #3 | (0, 1) | (18, 47) | (296, 760) | 817.25 | `minecraft:village_taiga` |
+| Qualifying #4 | (-2, -1) | (-55, -28) | (-872, -440) | 959.07 | `minecraft:village_plains` |
+| Nearest outside 1,024 | (1, -1) | (59, -20) | (952, -312) | 1,027.12 | `minecraft:village_snowy` |
+
+The other two confirmed villages in the 4×4 region grid are `(-776, -984)`
+(1,244.82 blocks) and `(-1016, 904)` (1,336.74 blocks); the remaining nine
+candidate regions had no start. Native CLI replay matched every threshold:
+around `(-24, 8)`, `min=4` passes at radius `960` and fails at `959`, while
+`min=5` passes at `1028` and fails at `1027`. From fixed target `(-24, 248)` to
+`(-408, 248)` (exact distance `384`), `min=1` passes at radius `384` and fails
+at `383`.
+
 ## Overworld igloo starts
 
 The `igloos` structure set uses linear random spread (spacing 32 chunks,
