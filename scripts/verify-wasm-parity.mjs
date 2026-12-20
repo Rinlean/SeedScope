@@ -1746,8 +1746,79 @@ async function main() {
     const badStructApi = await fetch(`${server.url}/api/structures?seed=2120&min_x=0&max_x=16385&min_z=0&max_z=100`);
     assert.equal(badStructApi.status, 400);
 
+    // Single-seed inspection parity between WASM wasm_inspect and native GET /api/inspect
+    const inspectCases = [
+      {
+        label: "inspect-seed-2-boundary-pass",
+        req: {
+          mode: "general",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "2",
+          count: "1",
+          conditions_v1: JSON.stringify([{ kind: "count", structure: "village", minimum: 1, radius: 453 }]),
+        },
+        qs: "mode=general&version=1.21.4&target=estimated_spawn&start_seed=2&count=1&conditions_v1=" +
+          encodeURIComponent(JSON.stringify([{ kind: "count", structure: "village", minimum: 1, radius: 453 }])),
+      },
+      {
+        label: "inspect-seed-2-boundary-miss",
+        req: {
+          mode: "general",
+          version: "1.21.4",
+          targetKind: "estimated_spawn",
+          startSeed: "2",
+          count: "1",
+          conditions_v1: JSON.stringify([
+            { kind: "count", structure: "village", minimum: 1, radius: 452 },
+            { kind: "count", structure: "village", minimum: 3, radius: 1024 },
+          ]),
+        },
+        qs: "mode=general&version=1.21.4&target=estimated_spawn&start_seed=2&count=1&conditions_v1=" +
+          encodeURIComponent(JSON.stringify([
+            { kind: "count", structure: "village", minimum: 1, radius: 452 },
+            { kind: "count", structure: "village", minimum: 3, radius: 1024 },
+          ])),
+      },
+      {
+        label: "inspect-seed-2120-double-origin",
+        req: {
+          mode: "double",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "2120",
+          count: "1",
+          targetRadius: 512,
+          hutRadius: 128,
+        },
+        qs: "mode=double&version=1.21.4&start_seed=2120&count=1&spawn_radius=512&hut_radius=128",
+      },
+      {
+        label: "inspect-neg64-general-origin",
+        req: {
+          mode: "general",
+          version: "1.21.4",
+          targetKind: "origin",
+          startSeed: "-9007199254754573",
+          count: "1",
+          conditions_v1: JSON.stringify([{ kind: "count", structure: "village", minimum: 1, radius: 256 }]),
+        },
+        qs: "mode=general&version=1.21.4&start_seed=-9007199254754573&count=1&conditions_v1=" +
+          encodeURIComponent(JSON.stringify([{ kind: "count", structure: "village", minimum: 1, radius: 256 }])),
+      },
+    ];
+    for (const ic of inspectCases) {
+      const apiResp = await fetch(`${server.url}/api/inspect?${ic.qs}`);
+      assert.equal(apiResp.status, 200, `${ic.label}: expected /api/inspect 200`);
+      const apiPayload = await apiResp.json();
+      const wasmPayload = engine.inspect(ic.req);
+      assert.deepEqual(wasmPayload, apiPayload, `${ic.label}: WASM inspect differs from native /api/inspect`);
+    }
+    const badInspectApi = await fetch(`${server.url}/api/inspect?mode=general&start_seed=2&count=2`);
+    assert.equal(badInspectApi.status, 400);
+
     console.log(
-      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, and ${invalidCases.length + 5} validation error cases matched native output.`,
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, ${inspectCases.length} inspect parity cases, and ${invalidCases.length + 6} validation error cases matched native output.`,
     );
   } finally {
     await server.stop();

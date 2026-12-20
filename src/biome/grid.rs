@@ -113,6 +113,27 @@ impl BiomeOracle {
             count >= minimum
         })
     }
+
+    pub(crate) fn biome_at_target(&mut self, target: (f64, f64), y: i32) -> u8 {
+        let (x, z) = circle_square_origin(target, 0).expect("validated biome target");
+        unsafe { oracle_biome_at(self.handle, x, y, z) as u8 }
+    }
+
+    pub(crate) fn sample_seen_biomes(
+        &mut self,
+        target: (f64, f64),
+        grid: BiomeGrid,
+    ) -> ([bool; 256], usize) {
+        let mut seen = [false; 256];
+        let mut distinct = 0usize;
+        self.any_sample(target, grid, |id| {
+            if !std::mem::replace(&mut seen[id as usize], true) {
+                distinct += 1;
+            }
+            false
+        });
+        (seen, distinct)
+    }
 }
 
 #[cfg(test)]

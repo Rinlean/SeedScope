@@ -666,7 +666,7 @@ input::placeholder {color:var(--muted);opacity:.87}
   #phone-tabs [aria-selected=true] {box-shadow:inset 0 -3px var(--green);background:var(--selection);color:var(--text)}
   #finder:not([data-tab=recipe]) .recipe-rail,
   #finder[data-tab=recipe] #result-inspection,
-  #finder[data-tab=map] :is(#inspection-recipe,#minecraft-guide,#inspection-counts,#inspection-target,#inspection-areas),
+  #finder[data-tab=map] :is(#inspection-recipe,#minecraft-guide,#inspection-counts,#inspection-target,#inspection-breakdown,#inspection-areas),
   #finder[data-tab=inspector] .plot-field {display:none}
   #finder[data-tab=inspector] #coordinate-plot {grid-template-rows:auto}
   #match-tools,#comparison {padding:8px 12px}
@@ -679,3 +679,15 @@ input::placeholder {color:var(--muted);opacity:.87}
 #share-dialog { width:min(32rem,90vw); color:var(--text); background:var(--panel); border:1px solid var(--border); }
 #share-dialog::backdrop { background:#0008; }
 #manual-share { display:block; width:100%; margin:1rem 0; overflow-wrap:anywhere; }
+.seed-check { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid var(--border); }
+.seed-check-field { flex:1 1 160px; min-width:0; }
+#inspection-breakdown { order:2; width:100%; padding:0 18px 12px; display:grid; gap:6px; overflow-wrap:anywhere; }
+.breakdown-verdict { margin:0; font-weight:700; font-size:13px; }
+.breakdown-verdict.pass { color:var(--green); }
+.breakdown-verdict.fail { color:var(--danger, #b42318); }
+.condition-eval-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+.condition-eval-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; padding:6px 8px; border:1px solid var(--border); border-radius:4px; background:var(--surface, var(--panel)); font-size:13px; }
+.eval-badge { display:inline-block; padding:1px 6px; border-radius:3px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.03em; }
+.eval-badge.pass { background:var(--selection); color:var(--green); }
+.eval-badge.fail { background:color-mix(in srgb, var(--danger, #b42318) 14%, transparent); color:var(--danger, #b42318); }
+.eval-detail { color:var(--muted); font-size:12px; }

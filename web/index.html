@@ -133,6 +133,11 @@ SOFTWARE.
   <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
 </svg>Search seeds</button>
           </div>
+          <div class="seed-check">
+            <label class="field seed-check-field"><span>Check a seed</span><input id="check-seed-input" type="text" inputmode="text" placeholder="Any signed seed (e.g. 2)" /></label>
+            <button type="button" class="button secondary" id="check-seed-button">Check seed</button>
+          </div>
+          <p class="row-error" id="check-seed-error" role="alert"></p>
           <p class="row-error" id="storage-warning" role="alert"></p>
           <div id="inline-progress" role="progressbar" aria-label="Seeds checked" aria-valuenow="0"></div>
           <button type="button" class="button secondary" id="retry-verification" hidden>Retry verification</button>
@@ -194,6 +199,7 @@ SOFTWARE.
             <p id="minecraft-guide"></p>
             <p id="inspection-recipe"></p>
             <p id="inspection-target" hidden></p>
+            <div id="inspection-breakdown" class="inspection-breakdown" hidden></div>
             <div id="inspection-areas" role="status" hidden></div>
             <button class="button small" id="inspector" aria-controls="coordinates" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
   <path d="M7 2h10v2H7zM5 4h2v2H5zm14 0h-2v2h2zM7 17h2v2H7zm2 2h2v2H9zm6-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zm-6-7h2v3H5zm12 0h2v3h-2zM3 6h2v8H3zm18 0h-2v8h2zM10 6h4v2h-4zM8 8h2v4H8zm2 4h4v2h-4zm4-4h2v4h-2z"/>

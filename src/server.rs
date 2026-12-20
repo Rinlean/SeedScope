@@ -124,6 +124,32 @@ fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()>
                     ),
                 };
             }
+            if let Some(query) = path
+                .strip_prefix("/api/inspect?")
+                .or_else(|| (path == "/api/inspect").then_some(""))
+            {
+                let body = parse_search(query).ok().and_then(|p| {
+                    if p.count != 1 {
+                        return None;
+                    }
+                    crate::recipe::inspect_seed(
+                        p.start_seed,
+                        p.version,
+                        p.mode,
+                        p.recipe,
+                        &p.rows,
+                    )
+                });
+                return match body {
+                    Some(json) => respond(&mut stream, 200, "application/json", &json),
+                    None => respond(
+                        &mut stream,
+                        400,
+                        "application/json",
+                        r#"{"error":"Invalid inspection request"}"#,
+                    ),
+                };
+            }
             if let Some(query) = path.strip_prefix("/api/biomes?") {
                 return biomes_response(&mut stream, query);
             }

@@ -41,6 +41,11 @@ For each release, record the date, deployed build if known, browser and actual r
 
 ## Local verification
 
+On 20 December 2026 (Milestone 2 `explore-single-seed` build):
+
+- **Rust, WASM, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 45 passed (1 ignored) unit tests including `inspect_seed` boundary radius (`453` pass vs `452` miss, exact `400` vs `399`), non-short-circuiting multi-condition evaluation, extreme signed 64-bit seeds (`i64::MIN`, `-9007199254754573`, `i64::MAX`), and double-hut gate inspection; 65 API parity cases + 4 `wasm_inspect` vs `GET /api/inspect` parity cases; worker isolation; and all 22 UI parity scenarios plus Milestone 2 single-seed checking, per-condition pass/miss breakdowns, draft-edit retention/restore, invalid-seed rejection, and descriptive saved session titles with independent restoration on both WASM and native targets.
+- **Static site verification (`./scripts/build-static-site.ps1 -Verify`):** Passed for all 12 self-contained assets under root and subpath hosting.
+
 On 20 December 2026 (Milestone 1 `guide-first-village-search` build):
 
 - **Rust, WASM, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 44 passed (1 ignored) unit tests, composed and connected-area fixtures (`seed 945` and `seed 1`), ABI v10 parity, worker cancellation/abandonment, and all 22 UI parity scenarios (General, Double hut, Quad hut, Custom Overworld/Nether targets, Java 1.21.1/1.21.4 profiles including `pale_garden` rejection on 1.21.1, repeated conditions, connected areas, exact signed 64-bit seeds `< 0` and `> 2^53`, `max_results`, and `max_time`).

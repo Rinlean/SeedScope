@@ -1,5 +1,5 @@
 import { parseConditionsV1, supportsBiome } from "./wasm-abi.mjs";
-import { disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { OVERWORLD_BIOMES, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -807,6 +807,47 @@ function persistCurrentSession({ status, completionReason = null, force = false,
   renderSavedSessions();
 }
 
+function formatSessionTarget(config) {
+  if (config.targetKind === "spawn") return "Estimated spawn";
+  if (config.targetKind === "custom" && config.target) {
+    const dim = config.target.dimension === "nether" ? "Nether" : "Overworld";
+    return `${dim} (${config.target.x}, ${config.target.z})`;
+  }
+  return "Origin";
+}
+
+function formatCompactCondition(row) {
+  if (row.kind === "count") {
+    const name = row.structure.replaceAll("_", " ") + (row.minimum === 1 ? "" : "s");
+    return `${row.minimum}+ ${name} ≤${row.radius.toLocaleString("en-US")}`;
+  }
+  if (row.kind === "cluster") {
+    const name = row.structure.replaceAll("_", " ") + "s";
+    return `${row.minimum} ${name} cluster ≤${row.clusterRadius}`;
+  }
+  if (row.kind === "target") return `Target ${row.rule} ${row.biomes.slice(0, 2).join(", ")}`;
+  if (row.kind === "nearby") return `Nearby ${row.rule} ${row.biomes.slice(0, 2).join(", ")} ≤${row.radius}`;
+  if (row.kind === "diversity") return `${row.minimum}+ biomes ≤${row.radius}`;
+  if (row.kind === "patch") return `Patch ${row.biomes.slice(0, 2).join(", ")} ≥${row.minimum}ch`;
+  if (row.kind === "island") return `Island ${row.minimum}–${row.maximum}ch`;
+  return row.kind;
+}
+
+function formatSessionTitle(config) {
+  const target = formatSessionTarget(config);
+  const rows = config.conditions ?? [];
+  let head;
+  if (config.mode === "general") {
+    head = rows.length
+      ? formatCompactCondition(rows[0]) + (rows.length > 1 ? ` +${rows.length - 1} more` : "")
+      : "General";
+  } else {
+    const hutLabel = config.mode === "double" ? "Double huts" : "Quad huts";
+    head = `${hutLabel} (${config.spawnRadius}/${config.hutRadius})` + (rows.length ? ` +${rows.length}` : "");
+  }
+  return `${head} · ${target} · Java ${config.version}`;
+}
+
 function renderSavedSessions() {
   const items = state.sessions.items;
   $("sessions-count").textContent = items.length.toLocaleString();
@@ -821,8 +862,7 @@ function renderSavedSessions() {
     const top = document.createElement("div");
     top.className = "session-item-top";
     const title = document.createElement("strong");
-    const modeName = session.config.mode === "general" ? "General" : session.config.mode === "double" ? "Double" : "Quad";
-    title.textContent = `${modeName} · Java ${session.config.version}`;
+    title.textContent = formatSessionTitle(session.config);
 
     const effectivePaused = session.status !== "complete" && session.scanned < session.config.count;
     const badge = document.createElement("span");
@@ -988,6 +1028,13 @@ function syncDefaultSeedCount() {
   count.value = state.targetKind === "spawn" || nearby || $("mode").value === "general" ? "10000" : count.defaultValue;
 }
 
+function evaluatedBaseline() {
+  if (state.inspected && !state.inspected.example && state.inspected.checkedReport) {
+    return state.inspected.config;
+  }
+  return state.lastRun;
+}
+
 function syncConditionCount() {
   const rows = [...$("condition-rows").children];
   rows.forEach((row, index) => {
@@ -1007,7 +1054,8 @@ function syncConditionCount() {
   $("overworld-count").hidden = rows.length === 0;
   $("overworld-count").textContent = `${rows.length} condition${rows.length === 1 ? "" : "s"}`;
   $("condition-prompt").hidden = rows.length > 0 || $("mode").value !== "general";
-  $("restore-run").disabled = !state.lastRun;
+  const baseline = evaluatedBaseline();
+  $("restore-run").disabled = !baseline;
   $("edit-radius").hidden = !radiusField();
   let draft;
   try {
@@ -1021,7 +1069,7 @@ function syncConditionCount() {
   const goal = $("mode").value === "general" ? (villages ? "villages" : "custom") : $("mode").value;
   $("preset").value = villages ? "villages" : "custom";
   for (const name of goals) $("goal-" + name).setAttribute("aria-pressed", String(name === goal));
-  $("draft-status").textContent = state.lastRun && JSON.stringify(draft) !== JSON.stringify(state.lastRun)
+  $("draft-status").textContent = baseline && JSON.stringify(draft) !== JSON.stringify(baseline)
     ? "Changed since last run" : "";
 }
 
@@ -1362,17 +1410,237 @@ async function inspectAreas(selection, [x, z]) {
   }
 }
 
-function inspectEntry(result, config, button, { focus = true, example = false } = {}) {
+function biomeLabel(id) {
+  return OVERWORLD_BIOMES[id]?.[0]?.replaceAll("_", " ") ?? `biome #${id}`;
+}
+
+function formatConditionEvaluation(item) {
+  const formatBiomes = (ids) => (ids?.length ? ids.map(biomeLabel).join(", ") : "none");
+  if (item.kind === "count") {
+    const unit = item.structure.replaceAll("_", " ");
+    const plural = item.qualifyingCount === 1 ? unit : unit + "s";
+    let detail = `${item.qualifyingCount} ${plural} within ${item.radius.toLocaleString("en-US")} blocks (${item.minimum} required).`;
+    if (item.nearestQualifying) {
+      detail += ` Nearest qualifying: (${item.nearestQualifying.x}, ${item.nearestQualifying.z}), ${item.nearestQualifying.distance} blocks.`;
+    }
+    if (!item.passed && item.nearestExcluded) {
+      detail += ` Nearest excluded: (${item.nearestExcluded.x}, ${item.nearestExcluded.z}), ${item.nearestExcluded.distance} blocks.`;
+    }
+    return { title: `${item.index}. ${unit} count`, detail };
+  }
+  if (item.kind === "cluster") {
+    const unit = item.structure.replaceAll("_", " ") + "s";
+    const detail = `${item.confirmedInSearch} confirmed ${unit} within ${item.searchRadius.toLocaleString("en-US")} blocks; requires ${item.minimum} within ${item.clusterRadius} blocks.`;
+    return { title: `${item.index}. ${unit} cluster`, detail };
+  }
+  if (item.kind === "target") {
+    const detail = `Observed ${biomeLabel(item.observedBiomeId)} at Y=${item.y}; rule: ${item.rule} (${formatBiomes(item.biomeIds)}).`;
+    return { title: `${item.index}. Target biome`, detail };
+  }
+  if (item.kind === "nearby") {
+    const parts = [`Rule: ${item.rule} (${formatBiomes(item.biomeIds)})`];
+    if (item.matchedBiomeIds?.length) parts.push(`found ${formatBiomes(item.matchedBiomeIds)}`);
+    if (item.missingBiomeIds?.length && (item.rule === "all" || item.rule === "any")) {
+      parts.push(`missing ${formatBiomes(item.missingBiomeIds)}`);
+    }
+    if (item.rule === "only") parts.push(`${item.unexpectedCount} outside biome${item.unexpectedCount === 1 ? "" : "s"}`);
+    parts.push(`${item.shape} radius ${item.radius}, Y=${item.y}, step ${item.step}`);
+    return { title: `${item.index}. Nearby biomes`, detail: parts.join(" · ") + "." };
+  }
+  if (item.kind === "diversity") {
+    const detail = `${item.observedCount} distinct biomes (${item.minimum} required) · ${item.shape} radius ${item.radius}, Y=${item.y}, step ${item.step}.`;
+    return { title: `${item.index}. Biome diversity`, detail };
+  }
+  if (item.kind === "patch") {
+    const scope = item.scope === "nearby" ? `within ${item.nearbyRadius} blocks` : "at target";
+    const measured = item.blocks == null
+      ? "no matching patch"
+      : `${item.lowerBound ? "at least " : ""}${item.blocks.toLocaleString("en-US")} blocks (${(item.blocks / 256).toFixed(2)} chunks)`;
+    const detail = `${measured} (${item.minimum} chunk min, ${scope}) · Y=${item.y}, sampled ±${item.sampleHalfSpan} blocks.`;
+    return { title: `${item.index}. Biome patch (${formatBiomes(item.biomeIds)})`, detail };
+  }
+  if (item.kind === "island") {
+    const measured = item.blocks == null
+      ? "not land at target"
+      : item.incomplete
+        ? `incomplete (reaches ±${item.sampleHalfSpan} block window edge)`
+        : `${item.blocks.toLocaleString("en-US")} blocks (${(item.blocks / 256).toFixed(2)} chunks)`;
+    const detail = `${measured} (${item.minimum}–${item.maximum} chunks required) · Y=${item.y}, sampled ±${item.sampleHalfSpan} blocks.`;
+    return { title: `${item.index}. Island size`, detail };
+  }
+  return { title: `${item.index}. ${item.kind}`, detail: "" };
+}
+
+function renderConditionBreakdown(report, config) {
+  const panel = $("inspection-breakdown");
+  panel.replaceChildren();
+  if (!report) {
+    panel.hidden = true;
+    return;
+  }
+  const verdict = document.createElement("p");
+  verdict.className = "breakdown-verdict " + (report.matched ? "pass" : "fail");
+  const failedCount = (report.conditions?.filter((c) => !c.passed).length ?? 0) + (report.hutGate && !report.hutGate.passed ? 1 : 0);
+  const totalChecks = (report.conditions?.length ?? 0) + (report.hutGate ? 1 : 0);
+  const targetNote = report.target?.estimatedSpawn
+    ? `Estimated spawn (${report.target.x}, ${report.target.z})`
+    : config?.target?.dimension === "nether"
+      ? `Fixed Nether (${config.target.x}, ${config.target.z}) → Overworld (${report.target.x}, ${report.target.z})`
+      : config?.targetKind === "custom" && config?.target
+        ? `Fixed Overworld (${report.target.x}, ${report.target.z})`
+        : `Fixed Origin (${report.target.x}, ${report.target.z})`;
+  verdict.textContent = (report.matched
+    ? `Matched all ${totalChecks} evaluated check${totalChecks === 1 ? "" : "s"}`
+    : `Missed ${failedCount} of ${totalChecks} evaluated check${totalChecks === 1 ? "" : "s"}`) +
+    ` · Target: ${targetNote}.`;
+  panel.append(verdict);
+
+  const list = document.createElement("ul");
+  list.className = "condition-eval-list";
+  if (report.hutGate) {
+    const li = document.createElement("li");
+    li.className = "condition-eval-row";
+    const badge = document.createElement("span");
+    badge.className = "eval-badge " + (report.hutGate.passed ? "pass" : "fail");
+    badge.textContent = report.hutGate.passed ? "Pass" : "Miss";
+    const title = document.createElement("strong");
+    title.textContent = report.mode === "quad" ? "Quad witch-hut cluster" : "Double witch-hut cluster";
+    const detail = document.createElement("span");
+    detail.className = "eval-detail";
+    const biomeNote = report.hutGate.centerBiomeId != null ? `, center biome ${biomeLabel(report.hutGate.centerBiomeId)} at Y=64` : "";
+    detail.textContent = report.hutGate.passed && report.hutGate.afk
+      ? `AFK (${report.hutGate.afk[0]}, ${report.hutGate.afk[1]}) within target radius ${report.hutGate.spawnRadius} / hut radius ${report.hutGate.hutRadius}${biomeNote}.`
+      : `No qualifying hut cluster within target radius ${report.hutGate.spawnRadius} / hut radius ${report.hutGate.hutRadius}${biomeNote}.`;
+    li.append(badge, title, detail);
+    list.append(li);
+  }
+  for (const item of report.conditions ?? []) {
+    const li = document.createElement("li");
+    li.className = "condition-eval-row";
+    const badge = document.createElement("span");
+    badge.className = "eval-badge " + (item.passed ? "pass" : "fail");
+    badge.textContent = item.passed ? "Pass" : "Miss";
+    const formatted = formatConditionEvaluation(item);
+    const title = document.createElement("strong");
+    title.textContent = formatted.title;
+    const detail = document.createElement("span");
+    detail.className = "eval-detail";
+    detail.textContent = formatted.detail;
+    li.append(badge, title, detail);
+    list.append(li);
+  }
+  panel.append(list);
+  panel.hidden = false;
+}
+
+async function inspectConditions(selection, preloadedReport = null) {
+  const panel = $("inspection-breakdown");
+  if (selection.example) {
+    panel.hidden = true;
+    panel.replaceChildren();
+    return;
+  }
+  if (preloadedReport) {
+    renderConditionBreakdown(preloadedReport, selection.config);
+    return;
+  }
+  selection.inspectController = new AbortController();
+  const { signal } = selection.inspectController;
+  panel.hidden = false;
+  panel.textContent = "Evaluating conditions…";
+  try {
+    const report = await runner.inspectSeed(
+      { ...selection.config, startSeed: selection.result.seed },
+      { signal },
+    );
+    if (signal.aborted) return;
+    renderConditionBreakdown(report, selection.config);
+  } catch {
+    if (!signal.aborted) {
+      panel.textContent = "Per-condition breakdown unavailable.";
+    }
+  }
+}
+
+let seedCheckController = null;
+async function checkSingleSeed() {
+  const errorEl = $("check-seed-error");
+  errorEl.textContent = "";
+  const rawSeed = $("check-seed-input").value.trim();
+  if (!/^-?\d+$/.test(rawSeed)) {
+    errorEl.textContent = "Enter a signed 64-bit decimal seed (digits with optional leading minus).";
+    return;
+  }
+  let seedBigInt;
+  try {
+    seedBigInt = BigInt(rawSeed);
+  } catch {
+    errorEl.textContent = "Enter a signed 64-bit decimal seed.";
+    return;
+  }
+  if (seedBigInt < MIN_SEED || seedBigInt > MAX_SEED) {
+    errorEl.textContent = `Seed must be between ${MIN_SEED} and ${MAX_SEED}.`;
+    return;
+  }
+  let config;
+  try {
+    config = readConfig();
+  } catch (error) {
+    $("recipe-error").textContent = error.message;
+    return;
+  }
+  $("recipe-error").textContent = "";
+  const canonicalSeed = seedBigInt.toString();
+  const evaluatedConfig = structuredClone({ ...config, startSeed: canonicalSeed, count: 1 });
+  seedCheckController?.abort();
+  seedCheckController = new AbortController();
+  const { signal } = seedCheckController;
+  const button = $("check-seed-button");
+  button.disabled = true;
+  try {
+    const report = await runner.inspectSeed(evaluatedConfig, { signal });
+    if (signal.aborted) return;
+    const result = {
+      seed: report.seed,
+      targetX: report.target.x,
+      targetZ: report.target.z,
+      ...(report.hutGate?.afk
+        ? { afkX: report.hutGate.afk[0], afkZ: report.hutGate.afk[1], huts: report.hutGate.huts }
+        : {}),
+    };
+    leaveVerification();
+    inspectEntry(result, structuredClone(config), null, {
+      focus: true,
+      example: false,
+      checkedReport: report,
+    });
+    syncConditionCount();
+  } catch (error) {
+    if (!signal.aborted) {
+      errorEl.textContent = error?.message || "Could not evaluate that seed.";
+    }
+  } finally {
+    if (!signal.aborted) button.disabled = false;
+  }
+}
+
+function inspectEntry(result, config, button, { focus = true, example = false, checkedReport = null } = {}) {
   if (!result || !config) return;
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button?.setAttribute("aria-pressed", "true");
   state.inspected?.areaController?.abort();
-  state.inspected = { result, config, example };
-  $("result-inspection-heading").textContent = example ? "Example seed" : "Selected result";
-  $("inspection-back").hidden = example;
-  $("favorite-selected").hidden = example;
-  $("share-result").hidden = example;
+  state.inspected?.inspectController?.abort();
+  state.inspected = { result, config, example, checkedReport };
+  const isMissedCheck = Boolean(checkedReport && !checkedReport.matched);
+  $("result-inspection-heading").textContent = example
+    ? "Example seed"
+    : checkedReport
+      ? (checkedReport.matched ? "Checked seed · Match" : "Checked seed · Missed")
+      : "Selected result";
+  $("inspection-back").hidden = example || Boolean(checkedReport);
+  $("favorite-selected").hidden = example || isMissedCheck;
+  $("share-result").hidden = example || isMissedCheck;
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
@@ -1391,12 +1659,13 @@ function inspectEntry(result, config, button, { focus = true, example = false } 
   $("minecraft-guide").textContent = "In Minecraft Java " + config.version +
     ", create a Normal world with the exact seed " + result.seed + ". Biomes sampled at Y=64.";
   explainCenters(state.inspected, targetCoordinates);
+  inspectConditions(state.inspected, checkedReport);
   inspectAreas(state.inspected, targetCoordinates);
   renderCoordinatePlot(
     $("coordinate-plot"),
     {
       target: targetCoordinates,
-      ...(config.mode !== "general" && { afk: [result.afkX, result.afkZ], huts: result.huts }),
+      ...(config.mode !== "general" && result.afkX != null && { afk: [result.afkX, result.afkZ], huts: result.huts }),
     },
     {
       seed: result.seed,
@@ -2145,7 +2414,17 @@ $("clear-conditions").onclick = () => {
   setRows([]);
   customDraft();
 };
-$("restore-run").onclick = () => applyConfigToForm(state.lastRun);
+$("restore-run").onclick = () => {
+  const base = evaluatedBaseline();
+  if (base) applyConfigToForm(base);
+};
+$("check-seed-button").addEventListener("click", checkSingleSeed);
+$("check-seed-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    checkSingleSeed();
+  }
+});
 $("search-form").addEventListener("submit", startSearch);
 $("toggle-search").addEventListener("click", toggleSearch);
 $("reset-search").addEventListener("click", () => reset({ clearActivePointer: true }));

@@ -16,7 +16,11 @@ The arrows follow the filtered, sorted view and keep the active **Inspector** ta
 
 Select **Pin seed** beside the selected seed to compare worlds. For hut searches, the comparison uses the farthest hut center from each seed’s own candidate AFK point. For General village searches, the comparison shows each seed’s qualifying count and nearest village center distance (for example, `453` blocks on seed `2` vs `886` blocks on seed `3`). A pin lasts until you unpin, replace it, start a new run or reload. Use favorites to save seeds for later.
 
-Open **Layers** in the map toolbar to toggle **Biomes**, **Pins**, per-structure chips, **Highlights**, **Highlight biome**, and **Map style** (**Field atlas** or **Cubiomes colors**). Changing map layers never alters the evaluated qualifying counts in the inspector. Use **Expand** / **Restore** to enlarge the rectangular equal-scale map while preserving center and zoom, and open **Inspector** to view expandable coordinates and brief Minecraft usage guidance.
+Open **Layers** in the map toolbar to toggle **Biomes**, **Pins**, per-structure chips, **Highlights**, **Highlight biome**, and **Map style** (**Field atlas** or **Cubiomes colors**). Changing map layers never alters the evaluated qualifying counts in the inspector. Use **Expand** / **Restore** to enlarge the rectangular equal-scale map while preserving center and zoom, and open **Coordinates** to view expandable coordinates and brief Minecraft usage guidance.
+
+### Check any single seed & saved sessions
+
+Use **Check a seed** below the search button to evaluate any signed 64-bit decimal seed against the current recipe without running a range scan or interrupting a saved or paused search. The Inspector labels passing checks (**Checked seed · Match**, with **Share result** enabled) separately from misses (**Checked seed · Missed**, with **Share result** hidden) and evaluates every condition in the recipe without stopping at the first failure. Each row shows pass/miss status, measured values versus thresholds, qualifying and nearest excluded structure distances, sampling limits (`Y`, `step`, or `±128` blocks), and whether the resolved target is an estimated spawn or a fixed coordinate. Editing the recipe afterward leaves the evaluated seed and breakdown intact and enables **Restore last run**. Saved sessions in the sidebar are named after their conditions, target, and Java version so searches with identical seed ranges stay distinguishable and independently recoverable.
 
 ## Prerequisites
 
