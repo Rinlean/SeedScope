@@ -23,6 +23,7 @@ use std::ops::RangeInclusive;
 use std::os::raw::{c_int, c_longlong};
 use std::{ffi::CString, fmt, os::raw::c_char, str::FromStr};
 
+pub(crate) mod areas;
 mod grid;
 pub use grid::{BiomeGrid, Rule, Selection, Shape};
 
@@ -746,6 +747,10 @@ impl StructureMapRequest {
 pub struct BiomeOracle {
     handle: *mut c_void,
     nearby_cache: Vec<c_int>,
+    area_cells: Vec<u8>,
+    area_traversal: areas::Traversal,
+    #[cfg(test)]
+    pub(crate) area_samples: usize,
     structure_candidates: Vec<(i32, i32)>,
     cluster_candidates: Vec<(i32, i32)>,
 }
@@ -768,6 +773,10 @@ impl BiomeOracle {
         Self {
             handle,
             nearby_cache: Vec::new(),
+            area_cells: Vec::new(),
+            area_traversal: areas::Traversal::default(),
+            #[cfg(test)]
+            area_samples: 0,
             structure_candidates: Vec::new(),
             cluster_candidates: Vec::new(),
         }
@@ -839,6 +848,31 @@ impl BiomeOracle {
         let sampled =
             unsafe { oracle_biome_at(self.handle, x.floor() as i32, SAMPLE_Y, z.floor() as i32) };
         sampled == biome.0
+    }
+
+    // Other biome rows overwrite nearby_cache. Keep the area square until
+    // the current recipe evaluation ends, even across intervening rows.
+    pub(crate) fn area_window(
+        &mut self,
+        target: (f64, f64),
+        sampled: &mut bool,
+    ) -> Option<(&[u8], &mut areas::Traversal)> {
+        if !*sampled {
+            let origin = circle_square_origin(target, areas::RADIUS as u16)?;
+            self.generate_biome_square(origin, areas::WIDTH as i32, SAMPLE_Y);
+            self.area_cells.clear();
+            self.area_cells.extend(
+                self.nearby_cache[..areas::WIDTH * areas::WIDTH]
+                    .iter()
+                    .map(|&id| u8::try_from(id).expect("Java biome ID")),
+            );
+            *sampled = true;
+            #[cfg(test)]
+            {
+                self.area_samples += 1;
+            }
+        }
+        Some((&self.area_cells, &mut self.area_traversal))
     }
 
     fn generate_biome_square(&mut self, (x, z): (c_int, c_int), width: c_int, y: c_int) {

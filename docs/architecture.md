@@ -40,7 +40,7 @@ cargo run --locked -- search 1 --mode general --start-seed 257 --target-x 500 --
 
 `src/general.rs` scans each signed seed once per batch. It applies the seed to a worker-local oracle, resolves fixed coordinates or estimates spawn, checks the target biome and tests shared area conditions. Hut placement cannot safely eliminate a seed here. Rayon collects ordered matches on native builds. Browser workers scan contiguous subranges and the runner merges them in order.
 
-At least one target biome, nearby biome, diversity, village count, structure count or cluster condition is required. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI 9 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
+At least one target biome, nearby biome, diversity, village count, structure count, cluster, patch or island condition is required. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI 10 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
 
 ### Witch-hut modes
 
@@ -120,11 +120,11 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-### WASM ABI v9
+### WASM ABI v10
 
 The worker verifies the module version before dispatch. Search requests use a
 116-byte little-endian header. Bytes 0–111 retain the v8 field layout with the
-version set to 9. The u32 at offset 112 gives the row section size in bytes.
+version set to 10. The u32 at offset 112 gives the row section size in bytes.
 The section follows the UTF-8 target, AFK and nearby strings. A zero length
 selects flat filters. Otherwise the section starts with a u16 row count, then
 a u16 payload length and payload per row. Flat filters cannot accompany rows.
@@ -137,6 +137,20 @@ An empty list has a two-byte section and is invalid for General.
 | 2 diversity | Y (i16), grid, minimum (u8) |
 | 3 count | structure (u8), minimum (u16), search radius (u16) |
 | 4 cluster | count fields followed by cluster radius (u16) |
+| 5 patch | scope (u8), radius (u8), minimum (u16), biome count (u8), biome IDs (u8 each) |
+| 6 island | minimum (u16), maximum (u16) |
+
+Patch scope 0 requires radius 0 at the target. Scope 1 searches nearby with
+a radius of 1–127 blocks. Both area filters measure at Y=64 and express
+bounds in units of 256 blocks.
+
+When a player selects a result, the inspector sends its seed, version, resolved
+Overworld target and ordered area rows to `GET /api/areas` or the map worker's
+`wasm_areas` export. Both reuse the one-seed General request format and return
+a JSON array of `{blocks, lowerBound}` records in row order. A null entry means
+the row could not be confirmed. Rust shares one 257 × 257 sample across the
+rows and finishes each eligible patch traversal. Scans still stop as soon as
+a patch proves its minimum. Changing selection discards the previous reply.
 
 A grid stores radius, step and shape (circle 0, square 1) as three bytes.
 A selection stores a one-byte rule (any 0, all 1, only 2, none 3), one-byte

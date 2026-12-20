@@ -218,7 +218,14 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, ABI_VERSION);
+  assert.equal(engine.abiVersion, 10);
+  // Minimal stale module exporting wasm_abi_version() -> i32.const 9.
+  await assert.rejects(instantiateWasmEngine(Uint8Array.of(
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
+    7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
+    10, 6, 1, 4, 0, 65, 9, 11,
+  )), /Expected WASM ABI version 10, got 9/);
 
   const server = await startNativeServer(nativeBin);
   try {
@@ -853,6 +860,36 @@ async function main() {
 
     for (const version of ["1.21.1", "1.21.4"]) {
       const general = { mode: "general", version, startSeed: "257", count: "1" };
+      for (const startSeed of ["945", "1"]) {
+        cases.push({
+          label: `vanilla island ${version} seed=${startSeed}`,
+          req: { ...general, startSeed, targetKind: "nether", targetX: -0.1875, targetZ: -0.0625,
+            conditions_v1: JSON.stringify([
+              { kind: "patch", scope: "nearby", radius: 127, minimum: 5, biomes: ["snowy_plains"] },
+              { kind: "island", minimum: 29, maximum: 30 },
+            ]) },
+          check(res) { assert.deepEqual(res.results.map(r => r.seed), startSeed === "945" ? ["945"] : []); },
+        });
+      }
+      for (const reject of [false, true]) {
+        cases.push({
+          label: `spawn patches ${version} reject=${reject}`,
+          req: { ...general, startSeed: "0", targetKind: "estimated_spawn", conditions_v1: JSON.stringify([
+            { kind: "patch", scope: "target", minimum: reject ? 129 : 128, biomes: ["forest"] },
+            { kind: "patch", scope: "nearby", radius: 127, minimum: 11, biomes: ["plains"] },
+          ]) },
+          check(res) { assert.equal(res.results.length, reject ? 0 : 1); },
+        }, {
+          label: `projected island ${version} reject=${reject}`,
+          req: { ...general, startSeed: "945", targetKind: "nether", targetX: -0.1875, targetZ: -0.0625,
+            conditions_v1: JSON.stringify([
+              { kind: "target", biomes: ["snowy_beach"] },
+              { kind: "patch", scope: "nearby", radius: 127, minimum: 5, biomes: ["snowy_plains"] },
+              { kind: "island", minimum: 29, maximum: reject ? 29 : 30 },
+            ]) },
+          check(res) { assert.equal(res.results.length, reject ? 0 : 1); },
+        });
+      }
       for (const [mode, startSeed] of [["general", "257"], ["double", "2120"], ["quad", "26298249187672994"]]) {
         for (const reject of [false, true]) {
           const rows = [
@@ -1599,6 +1636,16 @@ async function main() {
     assert.throws(() => parseConditionsV1(JSON.stringify([row, { ...row, extra: 1 }])), /Row 2/);
     assert.throws(() => parseConditionsV1(JSON.stringify([{ ...row, biomes: ["pale_garden"] }]), "1.21.1"), /Row 1/);
     assert.throws(() => encodeRequest({ ...params, targetBiome: "swamp" }), /mix/);
+    const patch = { kind: "patch", scope: "target", minimum: 258, biomes: ["forest", "plains"] };
+    const island = { kind: "island", minimum: 254, maximum: 255 };
+    for (const invalid of [
+      { ...patch, radius: null }, { ...patch, scope: "nearby" }, { ...patch, scope: "nearby", radius: 128 },
+      { ...patch, minimum: 259 }, { ...patch, biomes: [] }, { ...patch, rule: "any" },
+      { ...island, minimum: 255 }, { ...island, maximum: 253 }, { ...island, maximum: 256 },
+    ]) assert.throws(() => parseConditionsV1(JSON.stringify([invalid])), /Row 1/);
+    const area = encodeRequest({ ...params, conditions_v1: JSON.stringify([patch, island]) });
+    assert.equal(engine.validate(area).ok, true);
+    assert.deepEqual([...area.slice(116)], [2, 0, 8, 0, 5, 0, 0, 2, 1, 2, 4, 1, 5, 0, 6, 254, 0, 255, 0]);
     const wire = encodeRequest(params);
     assert.equal(wire.length, 134);
     for (const [offset, value] of [

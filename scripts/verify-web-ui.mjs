@@ -777,14 +777,50 @@ try {
     return normalize(out);
   }
 
-  for (const width of [1280, 375]) {
-    await command("Emulation.setDeviceMetricsOverride", { width, height: 800, mobile: width < 500, deviceScaleFactor: 1 });
-    await openTarget("wasm");
-    await evalExpr("preset", `(() => {
+  async function openRecipe() {
+    await evalExpr("open recipe", `(() => {
       const $ = id => document.getElementById(id);
       const toggle = $("recipe-toggle");
       if (toggle.getAttribute("aria-expanded") === "false") toggle.click();
       if (!$("add-row").getClientRects().length) throw Error("Recipe did not open");
+    })()`);
+  }
+
+  for (const width of [1280, 375]) {
+    await command("Emulation.setDeviceMetricsOverride", { width, height: 800, mobile: width < 500, deviceScaleFactor: 1 });
+    await openTarget("wasm");
+    await openRecipe();
+    for (const kind of ["patch", "island"]) {
+      await evalExpr("area keyboard", `(() => {
+        document.getElementById("clear-conditions").click();
+        document.getElementById("row-kind").value = "${kind}";
+        document.getElementById("add-row").focus();
+      })()`);
+      for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", {type, key:" ", code:"Space", windowsVirtualKeyCode:32});
+      assert.deepEqual(await evalExpr("area fields", `(() => {
+        const row = document.getElementById("condition-rows").lastElementChild;
+        const focused = document.activeElement.dataset.key;
+        const set = (key, value) => {
+          const field = row.querySelector('[data-key="' + key + '"]');
+          field.value = value;
+          field.dispatchEvent(new Event("input", {bubbles:true}));
+        };
+        if (row.dataset.kind === "patch") {
+          set("biomes", "forest, plains");
+          set("scope", "nearby");
+          set("radius", 128);
+        } else {
+          set("minimum", 30);
+          set("maximum", 29);
+        }
+        return [row.dataset.kind, focused, !!row.querySelector(".row-error").textContent,
+          row.textContent.includes("257"), row.scrollWidth <= row.clientWidth + 1];
+      })()`), [kind, kind === "patch" ? "biomes" : "minimum", true, true, true]);
+    }
+    await openTarget("wasm");
+    await openRecipe();
+    await evalExpr("preset", `(() => {
+      const $ = id => document.getElementById(id);
       $("preset").value = "villages";
       $("preset").dispatchEvent(new Event("change"));
       if ($("mode").value !== "general" || $("target-spawn").getAttribute("aria-pressed") !== "true" ||
@@ -812,6 +848,71 @@ try {
   }
   await command("Emulation.clearDeviceMetricsOverride");
   for (const targetName of ["wasm", "native"]) {
+    await openTarget(targetName);
+    await openRecipe();
+    const areaLink = await evalExpr("share areas", `(async () => {
+      window.__fillForm({ target:"custom", x:"-0.1875", z:"-0.0625", dimension:"nether", mode:"general",
+        startSeed:"945", count:1, conditions:[
+          {kind:"patch", biomes:"snowy_beach, snowy_plains", scope:"target", minimum:11},
+          {kind:"patch", biomes:"snowy_plains", scope:"nearby", radius:127, minimum:5},
+          {kind:"island", minimum:29, maximum:30}
+        ] });
+      const radii = document.querySelectorAll('[data-kind="patch"] [data-key="radius"]');
+      if (radii[0].getClientRects().length || !radii[1].getClientRects().length) throw Error("Patch radius visibility");
+      document.getElementById("share-recipe").click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return window.__copied.at(-1);
+    })()`);
+    const areas = JSON.parse(new URL(areaLink).searchParams.get("conditions_v1"));
+    assert.equal(areas[0].radius, undefined);
+    assert.equal(areas[1].radius, 127);
+    await navigateUrl(areaLink);
+    assert.deepEqual(await evalExpr("accepted areas", `(async () => {
+      const $ = id => document.getElementById(id);
+      $("start-search").click();
+      await window.__waitSettled();
+      $("clear-conditions").click();
+      const out = await window.__snapshot([0]);
+      const measurements = $("inspection-areas");
+      for (let i = 0; i < 100 && !measurements.textContent.includes("7,484"); i++)
+        await new Promise(resolve => setTimeout(resolve, 30));
+      if (measurements.hidden || !measurements.textContent.includes("7,484 blocks") ||
+          !measurements.textContent.includes("29.23 chunk equivalents")) throw Error(measurements.textContent);
+      $("restore-run").click();
+      return [out.rows[0][0], ...[out.inspections[0].recipe, out.csv.text].map(text =>
+        /snowy_beach.*127.*29–30/.test(text)), $("condition-rows").children.length, $("draft-status").textContent];
+    })()`), ["945", true, true, 3, ""]);
+    await openTarget(targetName, {clearStorage:false});
+    assert.equal(await evalExpr("saved island", `document.querySelector('[data-key="maximum"]')?.value`), "30");
+    await evalExpr("restored area measurements", `(async () => {
+      const panel = document.getElementById("inspection-areas");
+      document.querySelector(".inspect-result").click();
+      for (let i = 0; i < 100 && !panel.textContent.includes("7,484"); i++)
+        await new Promise(resolve => setTimeout(resolve, 30));
+      if (!/1. Target patch · 2,994 blocks.*2. Largest observed nearby patch · at least 1,401 blocks.*3. Island estimate · 7,484/.test(panel.textContent))
+        throw Error(panel.textContent);
+    })()`);
+    await evalExpr("edge patch", `(async () => {
+      document.getElementById("favorite-selected").click();
+      window.__fillForm({target:"spawn", version:"1.21.1", mode:"general", startSeed:"0", count:1,
+        conditions:[{kind:"patch", biomes:"forest", scope:"target", minimum:128}]});
+      document.getElementById("start-search").click();
+      await window.__waitSettled();
+      const result = document.querySelector(".inspect-result");
+      const favorite = document.querySelector(".inspect-favorite");
+      result.click();
+      favorite.click();
+      result.click();
+      const panel = document.getElementById("inspection-areas");
+      for (let i = 0; i < 100 && !panel.textContent.includes("at least"); i++)
+        await new Promise(resolve => setTimeout(resolve, 30));
+      if (!/at least 32,\\d{3} blocks/.test(panel.textContent) || panel.textContent.includes("Island estimate"))
+        throw Error(panel.textContent);
+      favorite.click();
+      for (let i = 0; i < 100 && !panel.textContent.includes("7,484"); i++)
+        await new Promise(resolve => setTimeout(resolve, 30));
+      if (!panel.textContent.includes("7,484 blocks")) throw Error(panel.textContent);
+    })()`);
     await openTarget(targetName);
     const repeated = await evalExpr("share repeated", `(async () => {
       window.__fillForm({ target: "custom", x: "500", z: "490", dimension: "nether", mode: "general",

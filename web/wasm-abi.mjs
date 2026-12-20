@@ -4,7 +4,7 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 9;
+export const ABI_VERSION = 10;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 28;
@@ -120,7 +120,7 @@ const biomeIds = new Map(Object.entries(OVERWORLD_BIOMES)
   .map(([id, [name]]) => [name, Number(id)]));
 const rules = ["any", "all", "only", "none"];
 const shapes = ["circle", "square"];
-const kinds = ["target", "nearby", "diversity", "count", "cluster"];
+const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island"];
 
 export function supportsBiome(name, version) {
   return biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
@@ -145,8 +145,28 @@ export function parseConditionsV1(json, version = "1.21.4") {
         fail(`${name} must be an integer from ${min} to ${max}.`);
       }
     };
+    const selectedBiomes = () => {
+      if (!Array.isArray(row.biomes) || !row.biomes.length) fail("Select at least one biome.");
+      for (const name of row.biomes) {
+        if (!supportsBiome(name, version)) {
+          fail(`Unsupported biome for Java ${version}.`);
+        }
+      }
+      return [...new Set(row.biomes)].sort();
+    };
     const out = {kind};
-    if (kind === "count" || kind === "cluster") {
+    if (kind === "patch") {
+      check("minimum", minimum, 1, 258);
+      if (row.scope === "nearby") {
+        check("radius", radius, 1, 127);
+        out.radius = radius;
+      } else if (row.scope !== "target") fail("Unknown patch scope.");
+      Object.assign(out, {scope: row.scope, minimum, biomes: selectedBiomes()});
+    } else if (kind === "island") {
+      check("minimum", minimum, 1, 254);
+      check("maximum", row.maximum, minimum, 255);
+      Object.assign(out, {minimum, maximum: row.maximum});
+    } else if (kind === "count" || kind === "cluster") {
       if (typeof structure !== "string" || !Object.hasOwn(STRUCTURE_CODES, structure)) {
         fail("Unsupported structure.");
       }
@@ -171,13 +191,7 @@ export function parseConditionsV1(json, version = "1.21.4") {
         out.minimum = minimum;
       } else {
         if (!rules.includes(rule)) fail("Unknown biome rule.");
-        if (!Array.isArray(row.biomes) || !row.biomes.length) fail("Select at least one biome.");
-        for (const name of row.biomes) {
-          if (!supportsBiome(name, version)) {
-            fail(`Unsupported biome for Java ${version}.`);
-          }
-        }
-        Object.assign(out, {rule, biomes: [...new Set(row.biomes)].sort()});
+        Object.assign(out, {rule, biomes: selectedBiomes()});
       }
     }
     for (const key of Object.keys(row)) {
@@ -200,7 +214,14 @@ function encodeConditions(json, version) {
     const offset = bytes.length;
     word(0);
     bytes.push(kinds.indexOf(row.kind));
-    if (row.structure) {
+    if (row.kind === "patch") {
+      bytes.push(row.scope === "target" ? 0 : 1, row.radius ?? 0);
+      word(row.minimum);
+      bytes.push(row.biomes.length, ...row.biomes.map(n => biomeIds.get(n)));
+    } else if (row.kind === "island") {
+      word(row.minimum);
+      word(row.maximum);
+    } else if (row.structure) {
       bytes.push(STRUCTURE_CODES[row.structure]);
       word(row.minimum);
       word(row.radius);
@@ -233,7 +254,7 @@ export function encodeRequest(params) {
                   params.hutRadius != null || params.centerBiome != null)) {
     throw new RangeError("General searches cannot include hut radii or a center biome.");
   }
-  // ABI 9 reserves the two unused radius slots as zero for general requests.
+  // ABI 10 reserves the two unused radius slots as zero for general requests.
   const targetRadius = general ? 0 : Number(params.targetRadius ?? params.spawnRadius ?? 512);
   const hutRadius = general ? 0 : Number(params.hutRadius ?? 128);
 
@@ -893,6 +914,10 @@ export async function instantiateWasmEngine(source) {
     },
     scan(paramsOrBytes) {
       return call(exports.wasm_scan, paramsOrBytes);
+    },
+    areas(params) {
+      const bytes = callRaw(exports.wasm_areas, encodeRequest(params));
+      return JSON.parse(textDecoder.decode(bytes));
     },
     biomes(paramsOrBytes) {
       const reqBytes =

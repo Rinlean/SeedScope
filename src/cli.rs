@@ -108,6 +108,9 @@ pub enum Command {
 #[derive(Args, Debug)]
 pub struct SearchAreaArgs {
     /// Ordered JSON condition array (maximum 4096 percent-encoded bytes).
+    /// Patch and island areas use units of 256 blocks at Y=64.
+    /// Example: [{"kind":"patch","scope":"nearby","radius":64,"biomes":["forest"],"minimum":4},{"kind":"island","minimum":1,"maximum":30}]
+    /// For a patch at the target, use scope "target" and omit radius.
     #[arg(long)]
     pub conditions_v1: Option<String>,
     /// Target each seed's estimated Overworld spawn using climate data.

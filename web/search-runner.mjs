@@ -108,6 +108,15 @@ export function createHttpRunner(apiBase) {
         throw error;
       }
     },
+    async measureAreas({ seed, version, x, z, conditions }, { signal } = {}) {
+      const params = new URLSearchParams({
+        mode: "general", version, start_seed: String(seed), count: "1",
+        target_x: String(x), target_z: String(z), conditions_v1: JSON.stringify(conditions),
+      });
+      const response = await fetch(`${apiBase}/api/areas?${params}`, { signal });
+      if (!response.ok) throw new Error("Failed to measure areas.");
+      return checkedAreas(await response.json(), conditions.length);
+    },
     async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
       const params = new URLSearchParams({
         seed: String(seed),
@@ -173,6 +182,15 @@ export function createHttpRunner(apiBase) {
   };
 }
 
+function checkedAreas(areas, count) {
+  if (!Array.isArray(areas) || areas.length !== count || areas.some(area =>
+    area !== null && (!Number.isInteger(area.blocks) || area.blocks < 1 || area.blocks > 257 * 257 ||
+      typeof area.lowerBound !== "boolean"))) {
+    throw new Error("Invalid area measurements.");
+  }
+  return areas;
+}
+
 function wasmParams(config) {
   const { target } = config;
   let targetKind = "origin";
@@ -192,7 +210,16 @@ function wasmParams(config) {
 }
 
 function chunkLimits(config) {
-  if (config.mode === "general" || config.conditions.some(row => row.kind === "nearby" || row.kind === "diversity")) {
+  if (
+    config.mode === "general" ||
+    config.conditions.some(
+      (row) =>
+        row.kind === "nearby" ||
+        row.kind === "diversity" ||
+        row.kind === "patch" ||
+        row.kind === "island",
+    )
+  ) {
     return { chunk: NEARBY_BIOME_CHUNK, subChunk: NEARBY_BIOME_SUBCHUNK };
   }
   if (config.targetKind === "spawn") return { chunk: SPAWN_CHUNK, subChunk: SPAWN_SUBCHUNK };
@@ -277,8 +304,8 @@ export function createWasmRunner({
   }
 
   async function ensureMapWorker() {
+    const wasmModule = await compile();
     if (!mapSlot) {
-      const wasmModule = await compile();
       const worker = new Worker(workerUrl, { type: "module" });
       const slot = { worker, ready: null };
       slot.ready = request(
@@ -520,6 +547,26 @@ export function createWasmRunner({
         }
         fillIdle();
       });
+    },
+    async measureAreas({ seed, version, x, z, conditions }, { signal } = {}) {
+      const prepared = await raceAbort(ensureMapWorker(), signal);
+      if (prepared.aborted) throw new DOMException("Area measurement aborted", "AbortError");
+      const res = await request(
+        prepared.value,
+        {
+          type: "areas",
+          requestId: `areas-${nextRequest++}`,
+          params: {
+            ...wasmParams({ mode: "general", version, target: { x, z }, conditions }),
+            startSeed: String(seed), count: 1,
+          },
+        },
+        ["areas"],
+        signal,
+        { abortOnPoolReset: false },
+      );
+      if (res.aborted || signal?.aborted) throw new DOMException("Area measurement aborted", "AbortError");
+      return checkedAreas(res.areas, conditions.length);
     },
     async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
       const prepared = await raceAbort(ensureMapWorker(), signal);

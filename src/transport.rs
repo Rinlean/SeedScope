@@ -1,4 +1,4 @@
-use crate::{biome::*, Condition};
+use crate::{biome::*, Condition, PatchScope};
 use serde::Deserialize;
 
 fn circle() -> String {
@@ -46,6 +46,17 @@ enum Row {
         #[serde(default = "exact")]
         step: u16,
     },
+    Patch {
+        biomes: Vec<String>,
+        scope: String,
+        minimum: u16,
+        #[serde(default, deserialize_with = "patch_radius")]
+        radius: Option<u16>,
+    },
+    Island {
+        minimum: u16,
+        maximum: u16,
+    },
     Count {
         structure: String,
         minimum: u16,
@@ -59,13 +70,22 @@ enum Row {
     },
 }
 
-fn selection(mut names: Vec<String>, rule: String, version: JavaVersion) -> Option<Selection> {
+// An omitted radius selects no disk. Explicit null is not an integer.
+fn patch_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u16>, D::Error> {
+    u16::deserialize(d).map(Some)
+}
+
+fn biome_set(mut names: Vec<String>, version: JavaVersion) -> Option<Vec<CenterBiome>> {
     names.sort_unstable();
     names.dedup();
-    let biomes = names
+    names
         .iter()
         .map(|n| CenterBiome::parse_for_java_version(n, version).ok())
-        .collect::<Option<Vec<_>>>()?;
+        .collect()
+}
+
+fn selection(names: Vec<String>, rule: String, version: JavaVersion) -> Option<Selection> {
+    let biomes = biome_set(names, version)?;
     let rule = match rule.as_str() {
         "any" => Rule::Any,
         "all" => Rule::All,
@@ -117,6 +137,21 @@ impl Row {
                 minimum,
                 grid: grid(y, radius, shape, step)?,
             },
+            Row::Patch {
+                biomes,
+                scope,
+                minimum,
+                radius,
+            } => Condition::Patch {
+                biomes: biome_set(biomes, v)?,
+                scope: match (scope.as_str(), radius) {
+                    ("target", None) => PatchScope::Target,
+                    ("nearby", Some(r)) => PatchScope::Nearby(r),
+                    _ => return None,
+                },
+                minimum,
+            },
+            Row::Island { minimum, maximum } => Condition::Island { minimum, maximum },
             Row::Count {
                 structure,
                 minimum,

@@ -11,7 +11,7 @@ pub use general::{find_general, find_general_with_conditions, GeneralMatch, Gene
 pub mod jobs;
 pub mod placement;
 mod recipe;
-pub use recipe::{validate_conditions, Condition};
+pub use recipe::{validate_conditions, Condition, PatchScope};
 pub mod rng;
 pub mod search;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
