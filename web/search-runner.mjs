@@ -163,10 +163,10 @@ export function createHttpRunner(apiBase) {
       if (!report || typeof report !== "object") throw new Error("Invalid inspection response.");
       return report;
     },
-    async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
+    async sampleBiomes({ seed, version, dimension = "overworld", y = 64, scale, x, z, width, height }, { signal } = {}) {
       const params = new URLSearchParams({
         seed: String(seed),
-        version,
+        version, dimension, y: String(y),
         scale: String(scale),
         x: String(x),
         z: String(z),
@@ -193,10 +193,10 @@ export function createHttpRunner(apiBase) {
       }
       return { width, height, scale, biomes };
     },
-    async sampleStructures({ seed, version, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
+    async sampleStructures({ seed, version, dimension = "overworld", y = 64, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
       const params = new URLSearchParams({
         seed: String(seed),
-        version,
+        version, dimension, y: String(y),
         min_x: String(minX),
         max_x: String(maxX),
         min_z: String(minZ),
@@ -651,7 +651,7 @@ export function createWasmRunner({
       }
       return res.inspection;
     },
-    async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
+    async sampleBiomes({ seed, version, dimension = "overworld", y = 64, scale, x, z, width, height }, { signal } = {}) {
       const prepared = await raceAbort(ensureMapWorker(), signal);
       if (prepared.aborted) throw new DOMException("Biome sample aborted", "AbortError");
       const worker = prepared.value;
@@ -660,7 +660,7 @@ export function createWasmRunner({
         {
           type: "biomes",
           requestId: `biomes-${nextRequest++}`,
-          params: { seed: String(seed), version, scale, x, z, width, height },
+          params: { seed: String(seed), version, dimension, y, scale, x, z, width, height },
         },
         ["biomes"],
         signal,
@@ -676,7 +676,7 @@ export function createWasmRunner({
         biomes: res.biomes,
       };
     },
-    async sampleStructures({ seed, version, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
+    async sampleStructures({ seed, version, dimension = "overworld", y = 64, minX, maxX, minZ, maxZ, structures }, { signal } = {}) {
       const prepared = await raceAbort(ensureMapWorker(), signal);
       if (prepared.aborted) throw new DOMException("Structure sample aborted", "AbortError");
       const worker = prepared.value;
@@ -685,7 +685,7 @@ export function createWasmRunner({
         {
           type: "structures",
           requestId: `structures-${nextRequest++}`,
-          params: { seed: String(seed), version, minX, maxX, minZ, maxZ, structures },
+          params: { seed: String(seed), version, dimension, y, minX, maxX, minZ, maxZ, structures },
         },
         ["structures"],
         signal,

@@ -4,15 +4,15 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 10;
+export const ABI_VERSION = 11;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
-export const BIOME_REQUEST_BYTES = 28;
+export const BIOME_REQUEST_BYTES = 32;
 export const BIOME_RESPONSE_HEADER_BYTES = 16;
-export const STRUCTURE_REQUEST_BYTES = 32;
+export const STRUCTURE_REQUEST_BYTES = 36;
 export const STRUCTURE_RESPONSE_HEADER_BYTES = 16;
 export const STRUCTURE_PIN_RECORD_BYTES = 12;
-export const ALL_STRUCTURES_MASK = (1 << 0) | (1 << 1) | (1 << 2);
+export const ALL_STRUCTURES_MASK = 0x3ff;
 
 const REQ_FLAG_HAS_NEARBY_RADIUS = 1 << 0;
 const REQ_FLAG_HAS_MIN_VILLAGES = 1 << 1;
@@ -36,12 +36,12 @@ export const STRUCTURE_CODES = Object.freeze({
   village: 0,
   igloo: 1,
   pillager_outpost: 2,
+  monument: 3, mansion: 4, ancient_city: 5, trial_chambers: 6,
+  fortress: 7, bastion: 8, ruined_portal_n: 9,
 });
-export const STRUCTURE_NAMES_BY_CODE = Object.freeze({
-  0: "village",
-  1: "igloo",
-  2: "pillager_outpost",
-});
+export const STRUCTURE_NAMES_BY_CODE = Object.freeze(
+  Object.fromEntries(Object.entries(STRUCTURE_CODES).map(([name, code]) => [code, name])),
+);
 export const TARGET_KINDS = Object.freeze({
   origin: 0,
   overworld: 1,
@@ -118,12 +118,17 @@ export function parseSignedI64(value, label = "value") {
 const biomeIds = new Map(Object.entries(OVERWORLD_BIOMES)
   .filter(([, [name]]) => name !== "deep_warm_ocean")
   .map(([id, [name]]) => [name, Number(id)]));
+const netherIds = new Map([
+  ["nether_wastes", 8], ["soul_sand_valley", 170], ["crimson_forest", 171],
+  ["warped_forest", 172], ["basalt_deltas", 173],
+]);
 const rules = ["any", "all", "only", "none"];
 const shapes = ["circle", "square"];
 const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island"];
 
-export function supportsBiome(name, version) {
-  return biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
+export function supportsBiome(name, version, dimension = "overworld") {
+  if (dimension === "nether") return netherIds.has(name);
+  return dimension === "overworld" && biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
 }
 
 export function parseConditionsV1(json, version = "1.21.4") {
@@ -138,7 +143,7 @@ export function parseConditionsV1(json, version = "1.21.4") {
   const normalized = rows.map((row, index) => {
     const fail = message => { throw new RangeError(`Row ${index + 1}: ${message}`); };
     if (!row || !kinds.includes(row.kind)) fail("Unknown condition kind.");
-    const {kind, y = 64, step = 1, shape = "circle", radius, rule = "any", minimum,
+    const {kind, dimension = "overworld", y = 64, step = 1, shape = "circle", radius, rule = "any", minimum,
       structure, cluster_radius} = row;
     const check = (name, value, min, max) => {
       if (!Number.isInteger(value) || value < min || value > max) {
@@ -148,13 +153,17 @@ export function parseConditionsV1(json, version = "1.21.4") {
     const selectedBiomes = () => {
       if (!Array.isArray(row.biomes) || !row.biomes.length) fail("Select at least one biome.");
       for (const name of row.biomes) {
-        if (!supportsBiome(name, version)) {
+        if (!supportsBiome(name, version, dimension)) {
           fail(`Unsupported biome for Java ${version}.`);
         }
       }
       return [...new Set(row.biomes)].sort();
     };
     const out = {kind};
+    const nether = dimension === "nether";
+    if (!nether && dimension !== "overworld") fail("Unsupported dimension.");
+    if (row.dimension !== undefined) out.dimension = dimension;
+    if (nether && ["patch", "island"].includes(kind)) fail("Connected areas require the Overworld.");
     if (kind === "patch") {
       check("minimum", minimum, 1, 258);
       if (row.scope === "nearby") {
@@ -170,6 +179,8 @@ export function parseConditionsV1(json, version = "1.21.4") {
       if (typeof structure !== "string" || !Object.hasOwn(STRUCTURE_CODES, structure)) {
         fail("Unsupported structure.");
       }
+      if ((STRUCTURE_CODES[structure] >= 7) !== nether) fail("Structure belongs to another dimension.");
+      if (row.biomes !== undefined) out.biomes = Array.isArray(row.biomes) && !row.biomes.length ? [] : selectedBiomes();
       check("radius", radius, 1, 4096);
       check("minimum", minimum, kind === "count" ? 1 : 2, kind === "count" ? 256 : 32);
       Object.assign(out, {structure, minimum, radius});
@@ -178,7 +189,7 @@ export function parseConditionsV1(json, version = "1.21.4") {
         out.cluster_radius = cluster_radius;
       }
     } else {
-      check("Y", y, -64, 319);
+      check("Y", y, nether ? 0 : -64, nether ? 127 : 319);
       out.y = y;
       if (kind !== "target") {
         check("radius", radius, 1, 128);
@@ -213,11 +224,13 @@ function encodeConditions(json, version) {
   for (const row of rows) {
     const offset = bytes.length;
     word(0);
-    bytes.push(kinds.indexOf(row.kind));
+    const nether = row.dimension === "nether";
+    const ids = nether ? netherIds : biomeIds;
+    bytes.push(kinds.indexOf(row.kind) | (nether ? 128 : 0));
     if (row.kind === "patch") {
       bytes.push(row.scope === "target" ? 0 : 1, row.radius ?? 0);
       word(row.minimum);
-      bytes.push(row.biomes.length, ...row.biomes.map(n => biomeIds.get(n)));
+      bytes.push(row.biomes.length, ...row.biomes.map(n => ids.get(n)));
     } else if (row.kind === "island") {
       word(row.minimum);
       word(row.maximum);
@@ -226,11 +239,12 @@ function encodeConditions(json, version) {
       word(row.minimum);
       word(row.radius);
       if (row.kind === "cluster") word(row.cluster_radius);
+      if (row.biomes) bytes.push(...row.biomes.map(n => ids.get(n)));
     } else {
       word(row.y);
       if (row.kind !== "target") bytes.push(row.radius, row.step, shapes.indexOf(row.shape));
       if (row.kind === "diversity") bytes.push(row.minimum);
-      else bytes.push(rules.indexOf(row.rule), row.biomes.length, ...row.biomes.map(n => biomeIds.get(n)));
+      else bytes.push(rules.indexOf(row.rule), row.biomes.length, ...row.biomes.map(n => ids.get(n)));
     }
     // At most 256 distinct byte IDs, with the supported profiles using fewer than 64.
     const length = bytes.length - offset - 2;
@@ -254,7 +268,7 @@ export function encodeRequest(params) {
                   params.hutRadius != null || params.centerBiome != null)) {
     throw new RangeError("General searches cannot include hut radii or a center biome.");
   }
-  // ABI 10 reserves the two unused radius slots as zero for general requests.
+  // ABI 11 reserves the two unused radius slots as zero for general requests.
   const targetRadius = general ? 0 : Number(params.targetRadius ?? params.spawnRadius ?? 512);
   const hutRadius = general ? 0 : Number(params.hutRadius ?? 128);
 
@@ -586,6 +600,15 @@ export function decodeResponse(bytes) {
   };
 }
 
+function mapDimension({dimension = "overworld", y = 64}) {
+  const nether = dimension === "nether";
+  if (!nether && dimension !== "overworld") throw new RangeError("Unsupported dimension.");
+  if (!Number.isInteger(y) || y < (nether ? 0 : -64) || y > (nether ? 127 : 319)) {
+    throw new RangeError("Y is outside the dimension's height range.");
+  }
+  return nether ? -1 : 0;
+}
+
 export function encodeBiomeRequest(params) {
   const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
   const seed = parseSignedI64(params.seed, "seed");
@@ -621,6 +644,8 @@ export function encodeBiomeRequest(params) {
   view.setInt32(20, z, true);
   view.setUint16(24, width, true);
   view.setUint16(26, height, true);
+  view.setInt8(28, mapDimension(params));
+  view.setInt16(30, params.y ?? 64, true);
   return new Uint8Array(buffer);
 }
 
@@ -670,13 +695,13 @@ export function decodeBiomeResponse(bytes) {
   };
 }
 
-function resolveStructureMask(structures) {
+function resolveStructureMask(structures, dimension) {
   if (structures === undefined || structures === null) {
-    return ALL_STRUCTURES_MASK;
+    return dimension === "nether" ? 0x380 : 0x7f;
   }
   if (typeof structures === "number") {
-    if (!Number.isInteger(structures) || structures < 0 || structures > 0xff) {
-      throw new RangeError("structures mask must be an 8-bit unsigned integer");
+    if (!Number.isInteger(structures) || structures < 0 || structures > 0xffffffff) {
+      throw new RangeError("structures mask must be a 32-bit unsigned integer");
     }
     return structures;
   }
@@ -686,17 +711,17 @@ function resolveStructureMask(structures) {
       if (typeof name === "string" && Object.hasOwn(STRUCTURE_CODES, name)) {
         mask |= 1 << STRUCTURE_CODES[name];
       } else {
-        return 0xff;
+        return 0xffffffff;
       }
     }
     return mask;
   }
-  throw new TypeError("structures must be an array of structure names or an 8-bit mask");
+  throw new TypeError("structures must be an array of structure names or a 32-bit mask");
 }
 
 export function encodeStructureRequest(params) {
   const versionCode = VERSION_CODES[params.version ?? "1.21.4"] ?? 255;
-  const structureMask = resolveStructureMask(params.structures ?? params.structureMask);
+  const structureMask = resolveStructureMask(params.structures ?? params.structureMask, params.dimension);
   const seed = parseSignedI64(params.seed, "seed");
   const minX = Number(params.minX ?? 0);
   const maxX = Number(params.maxX ?? 0);
@@ -717,7 +742,8 @@ export function encodeStructureRequest(params) {
   const view = new DataView(buffer);
   view.setUint32(0, ABI_VERSION, true);
   view.setUint8(4, versionCode);
-  view.setUint8(5, structureMask);
+  view.setInt8(5, mapDimension(params));
+  view.setUint32(32, structureMask, true);
   view.setUint16(6, 0, true);
   view.setBigInt64(8, seed, true);
   view.setInt32(16, minX, true);

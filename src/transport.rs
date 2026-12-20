@@ -18,6 +18,8 @@ fn exact() -> u16 {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Row {
     Target {
+        #[serde(default)]
+        dimension: Dimension,
         biomes: Vec<String>,
         #[serde(default = "any")]
         rule: String,
@@ -25,6 +27,8 @@ enum Row {
         y: i32,
     },
     Nearby {
+        #[serde(default)]
+        dimension: Dimension,
         biomes: Vec<String>,
         #[serde(default = "any")]
         rule: String,
@@ -37,6 +41,8 @@ enum Row {
         step: u16,
     },
     Diversity {
+        #[serde(default)]
+        dimension: Dimension,
         minimum: u16,
         #[serde(default = "surface")]
         y: i32,
@@ -47,6 +53,8 @@ enum Row {
         step: u16,
     },
     Patch {
+        #[serde(default)]
+        dimension: Dimension,
         biomes: Vec<String>,
         scope: String,
         minimum: u16,
@@ -54,15 +62,25 @@ enum Row {
         radius: Option<u16>,
     },
     Island {
+        #[serde(default)]
+        dimension: Dimension,
         minimum: u16,
         maximum: u16,
     },
     Count {
+        #[serde(default)]
+        dimension: Dimension,
+        #[serde(default)]
+        biomes: Vec<String>,
         structure: String,
         minimum: u16,
         radius: u16,
     },
     Cluster {
+        #[serde(default)]
+        dimension: Dimension,
+        #[serde(default)]
+        biomes: Vec<String>,
         structure: String,
         minimum: u16,
         radius: u16,
@@ -75,17 +93,26 @@ fn patch_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u16>, D
     u16::deserialize(d).map(Some)
 }
 
-fn biome_set(mut names: Vec<String>, version: JavaVersion) -> Option<Vec<CenterBiome>> {
+fn biome_set(
+    mut names: Vec<String>,
+    version: JavaVersion,
+    dimension: Dimension,
+) -> Option<Vec<CenterBiome>> {
     names.sort_unstable();
     names.dedup();
     names
         .iter()
-        .map(|n| CenterBiome::parse_for_java_version(n, version).ok())
+        .map(|n| CenterBiome::parse_in(n, version, dimension).ok())
         .collect()
 }
 
-fn selection(names: Vec<String>, rule: String, version: JavaVersion) -> Option<Selection> {
-    let biomes = biome_set(names, version)?;
+fn selection(
+    names: Vec<String>,
+    rule: String,
+    version: JavaVersion,
+    dimension: Dimension,
+) -> Option<Selection> {
+    let biomes = biome_set(names, version, dimension)?;
     let rule = match rule.as_str() {
         "any" => Rule::Any,
         "all" => Rule::All,
@@ -112,11 +139,18 @@ fn grid(y: i32, radius: u16, shape: String, step: u16) -> Option<BiomeGrid> {
 impl Row {
     fn convert(self, v: JavaVersion) -> Option<Condition> {
         Some(match self {
-            Row::Target { biomes, rule, y } => Condition::Target {
-                selection: selection(biomes, rule, v)?,
+            Row::Target {
+                dimension,
+                biomes,
+                rule,
+                y,
+            } => Condition::Target {
+                dimension,
+                selection: selection(biomes, rule, v, dimension)?,
                 y,
             },
             Row::Nearby {
+                dimension,
                 biomes,
                 rule,
                 y,
@@ -124,26 +158,30 @@ impl Row {
                 shape,
                 step,
             } => Condition::Nearby {
-                selection: selection(biomes, rule, v)?,
+                dimension,
+                selection: selection(biomes, rule, v, dimension)?,
                 grid: grid(y, radius, shape, step)?,
             },
             Row::Diversity {
+                dimension,
                 minimum,
                 y,
                 radius,
                 shape,
                 step,
             } => Condition::Diversity {
+                dimension,
                 minimum,
                 grid: grid(y, radius, shape, step)?,
             },
             Row::Patch {
+                dimension: Dimension::Overworld,
                 biomes,
                 scope,
                 minimum,
                 radius,
             } => Condition::Patch {
-                biomes: biome_set(biomes, v)?,
+                biomes: biome_set(biomes, v, Dimension::Overworld)?,
                 scope: match (scope.as_str(), radius) {
                     ("target", None) => PatchScope::Target,
                     ("nearby", Some(r)) => PatchScope::Nearby(r),
@@ -151,27 +189,56 @@ impl Row {
                 },
                 minimum,
             },
-            Row::Island { minimum, maximum } => Condition::Island { minimum, maximum },
+            Row::Island {
+                dimension: Dimension::Overworld,
+                minimum,
+                maximum,
+            } => Condition::Island { minimum, maximum },
             Row::Count {
+                dimension,
+                biomes,
                 structure,
                 minimum,
                 radius,
-            } => Condition::Count(StructureCountFilter::new(
-                structure.parse().ok()?,
-                minimum,
-                radius,
-            )?),
+            } => Condition::Count(
+                StructureCountFilter::new(
+                    structure
+                        .parse::<crate::structures::OverworldStructure>()
+                        .ok()
+                        .filter(|k| k.dimension() == dimension)?,
+                    minimum,
+                    radius,
+                )?
+                .with_biomes(
+                    biome_set(biomes, v, dimension)?
+                        .into_iter()
+                        .map(CenterBiome::id),
+                ),
+            ),
             Row::Cluster {
+                dimension,
+                biomes,
                 structure,
                 minimum,
                 radius,
                 cluster_radius,
-            } => Condition::Cluster(StructureClusterFilter::new(
-                structure.parse().ok()?,
-                minimum,
-                cluster_radius,
-                radius,
-            )?),
+            } => Condition::Cluster(
+                StructureClusterFilter::new(
+                    structure
+                        .parse::<crate::structures::OverworldStructure>()
+                        .ok()
+                        .filter(|k| k.dimension() == dimension)?,
+                    minimum,
+                    cluster_radius,
+                    radius,
+                )?
+                .with_biomes(
+                    biome_set(biomes, v, dimension)?
+                        .into_iter()
+                        .map(CenterBiome::id),
+                ),
+            ),
+            Row::Patch { .. } | Row::Island { .. } => return None,
         })
     }
 }
@@ -199,7 +266,7 @@ pub fn parse_conditions_v1(json: &str, version: JavaVersion) -> Result<Vec<Condi
             serde_json::from_str::<Row>(r.get())
                 .ok()
                 .and_then(|row| row.convert(version))
-                .ok_or_else(|| format!("invalid condition at row {}", i + 1))
+                .ok_or_else(|| format!("invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island require overworld)", i + 1))
         })
         .collect::<Result<Vec<_>, _>>()?;
     crate::validate_conditions(&rows, None, false, version)?;

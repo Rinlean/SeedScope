@@ -6,9 +6,9 @@
 
 use crate::{
     biome::{
-        BiomeDiversityFilter, BiomeGrid, BiomeMapRequest, BiomeOracle, CenterBiome, JavaVersion,
-        NearbyBiomeFilter, Rule, Selection, Shape, StructureClusterFilter, StructureCountFilter,
-        StructureMapRequest, StructurePin, VillageCountFilter,
+        BiomeDiversityFilter, BiomeGrid, BiomeMapRequest, BiomeOracle, CenterBiome, Dimension,
+        JavaVersion, NearbyBiomeFilter, Rule, Selection, Shape, StructureClusterFilter,
+        StructureCountFilter, StructureMapRequest, StructurePin, VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -18,12 +18,12 @@ use crate::{
     Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 10;
+pub const ABI_VERSION: u32 = 11;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
-pub const BIOME_REQUEST_BYTES: usize = 28;
+pub const BIOME_REQUEST_BYTES: usize = 32;
 pub const BIOME_RESPONSE_HEADER_BYTES: usize = 16;
-pub const STRUCTURE_REQUEST_BYTES: usize = 32;
+pub const STRUCTURE_REQUEST_BYTES: usize = 36;
 pub const STRUCTURE_RESPONSE_HEADER_BYTES: usize = 16;
 pub const STRUCTURE_PIN_RECORD_BYTES: usize = 12;
 
@@ -206,6 +206,8 @@ pub enum AbiResponse {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BiomeGridRequest {
+    pub dimension: Dimension,
+    pub y: i16,
     pub version: JavaVersion,
     pub seed: i64,
     pub scale: u16,
@@ -231,8 +233,9 @@ pub enum BiomeGridResponse {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StructureGridRequest {
+    pub dimension: Dimension,
     pub version: JavaVersion,
-    pub structure_mask: u8,
+    pub structure_mask: u32,
     pub seed: i64,
     pub min_x: i32,
     pub max_x: i32,
@@ -528,33 +531,56 @@ pub fn decode_response(raw: &[u8]) -> Result<AbiResponse, &'static str> {
     })
 }
 
-fn decode_selection(bytes: &[u8], version: JavaVersion) -> Option<Selection> {
+fn decode_dimension(code: u8) -> Option<Dimension> {
+    match code {
+        0 => Some(Dimension::Overworld),
+        255 => Some(Dimension::Nether),
+        _ => None,
+    }
+}
+fn decode_selection(bytes: &[u8], version: JavaVersion, dimension: Dimension) -> Option<Selection> {
     let &[rule, count, ref ids @ ..] = bytes else {
         return None;
     };
     let rule = *[Rule::Any, Rule::All, Rule::Only, Rule::None].get(usize::from(rule))?;
     Some(Selection {
         rule,
-        biomes: decode_biomes(count, ids, version)?,
+        biomes: decode_biomes(count, ids, version, dimension)?,
     })
 }
 
-fn decode_biomes(count: u8, ids: &[u8], version: JavaVersion) -> Option<Vec<CenterBiome>> {
+fn decode_biomes(
+    count: u8,
+    ids: &[u8],
+    version: JavaVersion,
+    dimension: Dimension,
+) -> Option<Vec<CenterBiome>> {
     if count == 0 || ids.len() != usize::from(count) {
         return None;
     }
     ids.iter()
-        .map(|&id| CenterBiome::from_id(id, version))
+        .map(|&id| CenterBiome::in_dimension(id, version, dimension))
         .collect()
 }
 
 fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
-    match *bytes {
-        [0, lo, hi, ref selection @ ..] => Some(Condition::Target {
+    // The top bit of the row tag selects Nether. Remaining structure payload bytes are biome IDs.
+    let (&tag, rest) = bytes.split_first()?;
+    let dimension = if tag & 128 != 0 {
+        Dimension::Nether
+    } else {
+        Dimension::Overworld
+    };
+    let structure = |id: u8| {
+        OverworldStructure::from_abi_code(id.into()).filter(|k| k.dimension() == dimension)
+    };
+    match (tag & 127, rest) {
+        (0, &[lo, hi, ref selection @ ..]) => Some(Condition::Target {
+            dimension,
             y: i16::from_le_bytes([lo, hi]).into(),
-            selection: decode_selection(selection, version)?,
+            selection: decode_selection(selection, version, dimension)?,
         }),
-        [kind @ (1 | 2), lo, hi, radius, step, shape, ref rest @ ..] => {
+        (kind @ (1 | 2), &[lo, hi, radius, step, shape, ref rest @ ..]) => {
             let grid = BiomeGrid {
                 y: i16::from_le_bytes([lo, hi]).into(),
                 step: step.into(),
@@ -563,39 +589,45 @@ fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
             };
             match (kind, rest) {
                 (1, selection) => Some(Condition::Nearby {
+                    dimension,
                     grid,
-                    selection: decode_selection(selection, version)?,
+                    selection: decode_selection(selection, version, dimension)?,
                 }),
                 (2, [minimum]) => Some(Condition::Diversity {
+                    dimension,
                     grid,
                     minimum: u16::from(*minimum),
                 }),
                 _ => None,
             }
         }
-        [3, id, a, b, c, d] => StructureCountFilter::new(
-            OverworldStructure::from_abi_code(id.into())?,
+        (3, &[id, a, b, c, d, ref ids @ ..]) => StructureCountFilter::new(
+            structure(id)?,
             u16::from_le_bytes([a, b]),
             u16::from_le_bytes([c, d]),
         )
+        .map(|f| f.with_biomes(ids.iter().copied()))
         .map(Condition::Count),
-        [4, id, a, b, c, d, e, f] => StructureClusterFilter::new(
-            OverworldStructure::from_abi_code(id.into())?,
+        (4, &[id, a, b, c, d, e, f, ref ids @ ..]) => StructureClusterFilter::new(
+            structure(id)?,
             u16::from_le_bytes([a, b]),
             u16::from_le_bytes([e, f]),
             u16::from_le_bytes([c, d]),
         )
+        .map(|f| f.with_biomes(ids.iter().copied()))
         .map(Condition::Cluster),
-        [5, scope, radius, lo, hi, count, ref ids @ ..] => Some(Condition::Patch {
-            scope: match (scope, radius) {
-                (0, 0) => PatchScope::Target,
-                (1, 1..=127) => PatchScope::Nearby(radius.into()),
-                _ => return None,
-            },
-            minimum: u16::from_le_bytes([lo, hi]),
-            biomes: decode_biomes(count, ids, version)?,
-        }),
-        [6, a, b, c, d] => Some(Condition::Island {
+        (5, &[scope, radius, lo, hi, count, ref ids @ ..]) if dimension == Dimension::Overworld => {
+            Some(Condition::Patch {
+                scope: match (scope, radius) {
+                    (0, 0) => PatchScope::Target,
+                    (1, 1..=127) => PatchScope::Nearby(radius.into()),
+                    _ => return None,
+                },
+                minimum: u16::from_le_bytes([lo, hi]),
+                biomes: decode_biomes(count, ids, version, dimension)?,
+            })
+        }
+        (6, &[a, b, c, d]) if dimension == Dimension::Overworld => Some(Condition::Island {
             minimum: u16::from_le_bytes([a, b]),
             maximum: u16::from_le_bytes([c, d]),
         }),
@@ -959,7 +991,7 @@ fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode,
         (true, true, true) => {
             let structure = OverworldStructure::from_abi_code(structure_type_raw).ok_or((
                 AbiErrorCode::InvalidStructureType,
-                "structure type must be village (0), igloo (1), or pillager_outpost (2)",
+                "structure type must use a verified structure code (0 through 9)",
             ))?;
             let min = u16::try_from(min_structures)
                 .ok()
@@ -977,7 +1009,8 @@ fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode,
                 ))?;
             let filter = StructureCountFilter::new(structure, min, radius)
                 .expect("validated structure count bounds");
-            if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
+            if target_kind != AbiTargetKind::EstimatedSpawn
+                && !filter.supports_target(structure.dimension().target(fixed_target))
             {
                 return Err((
                     AbiErrorCode::InvalidStructureCountArea,
@@ -1016,7 +1049,7 @@ fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode,
         (true, true, true, true) => {
             let structure = OverworldStructure::from_abi_code(cluster_structure_raw).ok_or((
                 AbiErrorCode::InvalidClusterStructure,
-                "cluster structure must be village (0), igloo (1), or pillager_outpost (2)",
+                "cluster structure must use a verified structure code (0 through 9)",
             ))?;
             let min_count = u16::try_from(cluster_count_raw)
                 .ok()
@@ -1045,7 +1078,8 @@ fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode,
             let filter =
                 StructureClusterFilter::new(structure, min_count, cluster_radius, search_radius)
                     .expect("validated structure cluster bounds");
-            if target_kind != AbiTargetKind::EstimatedSpawn && !filter.supports_target(fixed_target)
+            if target_kind != AbiTargetKind::EstimatedSpawn
+                && !filter.supports_target(structure.dimension().target(fixed_target))
             {
                 return Err((
                     AbiErrorCode::InvalidStructureClusterArea,
@@ -1075,7 +1109,7 @@ fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode,
                 target: (target_kind != AbiTargetKind::EstimatedSpawn).then_some(fixed_target),
                 target_biome,
             };
-            if section_len == 0 && !recipe.is_supported(filters) {
+            if section_len == 0 && !recipe.is_supported(filters.clone()) {
                 return Err((
                     AbiErrorCode::InvalidSearchArea,
                     "general mode requires a valid target and at least one condition",
@@ -1298,6 +1332,9 @@ pub fn encode_biome_request(req: &BiomeGridRequest) -> Vec<u8> {
     out.extend_from_slice(&req.origin_z.to_le_bytes());
     out.extend_from_slice(&req.width.to_le_bytes());
     out.extend_from_slice(&req.height.to_le_bytes());
+    out.push(req.dimension as u8);
+    out.push(0);
+    out.extend_from_slice(&req.y.to_le_bytes());
     debug_assert_eq!(out.len(), BIOME_REQUEST_BYTES);
     out
 }
@@ -1306,7 +1343,7 @@ pub fn handle_biomes(raw: &[u8]) -> Vec<u8> {
     if raw.len() != BIOME_REQUEST_BYTES {
         return encode_biome_error(
             AbiErrorCode::MalformedRequest,
-            "biome request buffer must be 28 bytes",
+            "biome request buffer must be 32 bytes",
         );
     }
     if read_u32(raw, 0) != ABI_VERSION {
@@ -1325,7 +1362,7 @@ pub fn handle_biomes(raw: &[u8]) -> Vec<u8> {
             );
         }
     };
-    if raw[5] != 0 {
+    if raw[5] != 0 || raw[29] != 0 {
         return encode_biome_error(
             AbiErrorCode::MalformedRequest,
             "biome request reserved byte must be zero",
@@ -1338,10 +1375,12 @@ pub fn handle_biomes(raw: &[u8]) -> Vec<u8> {
     let width = read_u16(raw, 24);
     let height = read_u16(raw, 26);
 
-    let Some(request) = BiomeMapRequest::new(scale, origin_x, origin_z, width, height) else {
+    let Some(request) = BiomeMapRequest::new(scale, origin_x, origin_z, width, height)
+        .and_then(|r| r.at(decode_dimension(raw[28])?, read_u16(raw, 30) as i16))
+    else {
         return encode_biome_error(
             AbiErrorCode::InvalidBiomeMapRequest,
-            "biome map request uses an unsupported scale, size, or coordinate range",
+            "biome map request uses an unsupported dimension, height, scale, size, or coordinate range",
         );
     };
 
@@ -1417,13 +1456,14 @@ pub fn encode_structure_request(req: &StructureGridRequest) -> Vec<u8> {
     let mut out = Vec::with_capacity(STRUCTURE_REQUEST_BYTES);
     out.extend_from_slice(&ABI_VERSION.to_le_bytes());
     out.push(version_byte);
-    out.push(req.structure_mask);
+    out.push(req.dimension as u8);
     out.extend_from_slice(&0_u16.to_le_bytes());
     out.extend_from_slice(&req.seed.to_le_bytes());
     out.extend_from_slice(&req.min_x.to_le_bytes());
     out.extend_from_slice(&req.max_x.to_le_bytes());
     out.extend_from_slice(&req.min_z.to_le_bytes());
     out.extend_from_slice(&req.max_z.to_le_bytes());
+    out.extend_from_slice(&req.structure_mask.to_le_bytes());
     debug_assert_eq!(out.len(), STRUCTURE_REQUEST_BYTES);
     out
 }
@@ -1432,7 +1472,7 @@ pub fn handle_structures(raw: &[u8]) -> Vec<u8> {
     if raw.len() != STRUCTURE_REQUEST_BYTES {
         return encode_structure_error(
             AbiErrorCode::MalformedRequest,
-            "structure request buffer must be 32 bytes",
+            "structure request buffer must be 36 bytes",
         );
     }
     if read_u32(raw, 0) != ABI_VERSION {
@@ -1451,7 +1491,7 @@ pub fn handle_structures(raw: &[u8]) -> Vec<u8> {
             );
         }
     };
-    let structure_mask = raw[5];
+    let structure_mask = read_u32(raw, 32);
     if read_u16(raw, 6) != 0 {
         return encode_structure_error(
             AbiErrorCode::MalformedRequest,
@@ -1464,7 +1504,9 @@ pub fn handle_structures(raw: &[u8]) -> Vec<u8> {
     let min_z = read_i32(raw, 24);
     let max_z = read_i32(raw, 28);
 
-    let Some(request) = StructureMapRequest::new(structure_mask, min_x, max_x, min_z, max_z) else {
+    let Some(request) = decode_dimension(raw[5]).and_then(|d| {
+        StructureMapRequest::in_dimension(d, structure_mask, min_x, max_x, min_z, max_z)
+    }) else {
         return encode_structure_error(
             AbiErrorCode::InvalidStructureMapRequest,
             "structure map request uses an unsupported structure mask or coordinate range",

@@ -9,8 +9,29 @@ const PAN_DEBOUNCE_MS = 110;
 const SAFE_BLOCK_LIMIT = 2_147_480_000;
 const MAX_STRUCTURE_SPAN = 16_384;
 
-const STRUCTURE_KINDS = Object.freeze(["village", "igloo", "pillager_outpost"]);
-const STRUCTURE_META = Object.freeze({
+const OVERWORLD_STRUCTURES = Object.freeze([
+  "village",
+  "igloo",
+  "pillager_outpost",
+  "monument",
+  "mansion",
+  "ancient_city",
+  "trial_chambers",
+]);
+const NETHER_STRUCTURES = Object.freeze(["fortress", "bastion", "ruined_portal_n"]);
+
+export function structureKinds(dimension) {
+  return dimension === "nether" ? [...NETHER_STRUCTURES] : [...OVERWORLD_STRUCTURES];
+}
+
+export const STRUCTURE_META = Object.freeze({
+  monument: { label: "Monument", short: "M" },
+  mansion: { label: "Mansion", short: "W" },
+  ancient_city: { label: "Ancient city", short: "A" },
+  trial_chambers: { label: "Trial chambers", short: "T" },
+  fortress: { label: "Fortress", short: "F" },
+  bastion: { label: "Bastion", short: "B" },
+  ruined_portal_n: { label: "Ruined portal", short: "P" },
   village: { label: "Village", short: "V" },
   igloo: { label: "Igloo", short: "I" },
   pillager_outpost: { label: "Outpost", fullLabel: "Pillager Outpost", short: "O" },
@@ -76,20 +97,29 @@ export const OVERWORLD_BIOMES = Object.freeze({
   186: ["pale_garden", 0x696d95],
 });
 
+export const NETHER_BIOMES = Object.freeze({
+  8: ["nether_wastes", 0xad4940],
+  170: ["soul_sand_valley", 0x795845],
+  171: ["crimson_forest", 0xd42253],
+  172: ["warped_forest", 0x159687],
+  173: ["basalt_deltas", 0x777080],
+});
+const BIOMES = { ...OVERWORLD_BIOMES, ...NETHER_BIOMES };
+
 const BIOME_ID_BY_NAME = new Map(
-  Object.entries(OVERWORLD_BIOMES).map(([id, [name]]) => [name, Number(id)]),
+  Object.entries(BIOMES).map(([id, [name]]) => [name, Number(id)]),
 );
 
 const BIOME_RGB = new Uint8Array(256 * 3);
 for (let id = 0; id < 256; id++) {
-  const hex = OVERWORLD_BIOMES[id]?.[1] ?? 0x223029;
+  const hex = BIOMES[id]?.[1] ?? 0x223029;
   BIOME_RGB[id * 3] = (hex >> 16) & 0xff;
   BIOME_RGB[id * 3 + 1] = (hex >> 8) & 0xff;
   BIOME_RGB[id * 3 + 2] = hex & 0xff;
 }
 
 export function biomeNameById(id) {
-  return OVERWORLD_BIOMES[id]?.[0] ?? `biome_${id}`;
+  return BIOMES[id]?.[0] ?? `biome_${id}`;
 }
 
 function formatBiomeLabel(name) {
@@ -166,7 +196,7 @@ function structureRequestForView(view) {
 function isRecipeStructureMatch(pin, targetPt, recipe, clusters) {
   if (!recipe || !targetPt) return false;
   const distSq = (pin.x - targetPt.x) ** 2 + (pin.z - targetPt.z) ** 2;
-  return recipe.conditions.some(row => row.structure === pin.kind &&
+  return recipe.conditions.some(row => row.structure === pin.kind && !row.biomes?.length &&
     (row.kind === "count" ? distSq <= row.radius ** 2 : clusters.get(row)?.pinKeys.has(pinKey(pin))));
 }
 
@@ -434,11 +464,20 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   const {
     seed = null,
     version = "1.21.4",
-    recipe = null,
+    recipe: sourceRecipe = null,
+    dimension = "overworld",
+    heights = { overworld: 64, nether: 64 },
     sampleBiomes = null,
     sampleStructures = null,
   } = options;
-  const projected = projectCoordinates(coordinates);
+  const nether = dimension === "nether";
+  const kinds = structureKinds(dimension);
+  const recipe = sourceRecipe && {
+    ...sourceRecipe,
+    ...(nether && { mode: "general", spawnRadius: 0, centerBiome: "" }),
+    conditions: sourceRecipe.conditions.filter(row => (row.dimension ?? "overworld") === dimension),
+  };
+  const projected = projectCoordinates(nether ? { target: coordinates.target.map(v => v / 8) } : coordinates);
   const points = projected.points;
   const doc = mount.ownerDocument;
 
@@ -469,7 +508,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     showBiomes: Boolean(sampleBiomes && seed !== null),
     showHighlights: true,
     showStructures: Boolean(sampleStructures && seed !== null),
-    enabledStructures: new Set(STRUCTURE_KINDS),
+    enabledStructures: new Set(kinds),
     highlightValue: "",
     hoveredWorld: null,
     hoveredPin: null,
@@ -537,7 +576,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     expand.setAttribute("aria-label", expand.textContent);
     expand.setAttribute("aria-expanded", String(active));
   }
-  expandMap(false);
+  expandMap(options.expanded ?? false);
   expand.onclick = () => {
     expandMap(expand.getAttribute("aria-expanded") !== "true");
     expand.focus();
@@ -555,7 +594,33 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   const direction = doc.createElement("p");
   direction.className = "plot-direction";
   direction.textContent = "−Z ↑  ·  +X →";
-  toolbar.append(navGroup, direction);
+  const controls = doc.createElement("div");
+  controls.className = "map-dimension-controls";
+  controls.innerHTML = `<label>Dimension <select id="map-dimension">
+    <option value="overworld">Overworld</option><option value="nether">Nether</option>
+    <option value="end" disabled>End (unsupported)</option></select></label>
+    <label>Y <input id="map-y" type="number" step="1" required></label>`;
+  const selector = controls.querySelector("select");
+  const height = controls.querySelector("input");
+  selector.value = dimension;
+  Object.assign(height, { min: nether ? 0 : -64, max: nether ? 127 : 319, value: heights[dimension] });
+  selector.onchange = () => {
+    const expanded = expand.getAttribute("aria-expanded") === "true";
+    renderCoordinatePlot(mount, coordinates, { ...options, dimension: selector.value, heights, expanded });
+    mount.querySelector("#map-dimension").focus({ preventScroll: true });
+  };
+  height.onchange = () => {
+    if (!height.reportValidity()) {
+      height.value = heights[dimension];
+      return;
+    }
+    heights[dimension] = height.valueAsNumber;
+    if (mapState.showBiomes) field.dataset.biomeState = "loading";
+    if (mapState.showStructures) field.dataset.structureState = "loading";
+    scheduleBiomeFetch(true);
+    scheduleStructureFetch(true);
+  };
+  toolbar.append(controls, navGroup, direction);
 
   const grid = doc.createElement("div");
   grid.className = "plot-grid";
@@ -603,7 +668,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   structureBar.setAttribute("aria-label", "Structure pin filters");
   structureBar.hidden = !mapState.showStructures;
   const structureChips = new Map();
-  for (const kind of STRUCTURE_KINDS) {
+  for (const kind of kinds) {
     const meta = STRUCTURE_META[kind];
     const chip = doc.createElement("button");
     chip.type = "button";
@@ -676,6 +741,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     layerToggle.setAttribute("aria-expanded", String(!layers.hidden));
   };
   layers.append(biomesBtn, structuresBtn, highlightsBtn, paletteLabel, highlightBar, structureBar);
+  const note = doc.createElement("small");
+  note.textContent = (nether ? "Overworld structures and hut layers are hidden in the Nether. " : "") +
+    "Pins show all starts. Check biome-restricted matches in the Inspector.";
+  layers.append(note);
   toolbar.append(layers);
 
   const legend = doc.createElement("ul");
@@ -781,7 +850,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const biomes = mapState.tile.biomes;
       for (let i = 0; i < biomes.length; i++) seen.add(biomes[i]);
       for (const id of seen) {
-        if (OVERWORLD_BIOMES[id]) visibleNames.add(OVERWORLD_BIOMES[id][0]);
+        if (BIOMES[id]) visibleNames.add(BIOMES[id][0]);
       }
     }
     const sorted = [...visibleNames].sort((a, b) => a.localeCompare(b));
@@ -962,7 +1031,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         counts[pin.kind] = (counts[pin.kind] ?? 0) + 1;
       }
     }
-    for (const kind of STRUCTURE_KINDS) {
+    for (const kind of kinds) {
       const entry = structureChips.get(kind);
       if (!entry) continue;
       entry.countEl.textContent = String(counts[kind] ?? 0) + " visible";
@@ -983,7 +1052,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const targetPt = points[0];
     mapState.clusters.clear();
     for (const row of recipe?.conditions ?? []) {
-      if (row.kind === "cluster") mapState.clusters.set(row, findMatchedStructureCluster(mapState.structures, targetPt, row));
+      if (row.kind === "cluster" && !row.biomes?.length) mapState.clusters.set(row, findMatchedStructureCluster(mapState.structures, targetPt, row));
     }
     let visibleCount = 0;
     for (const [index, pin] of mapState.structures.entries()) {
@@ -1079,7 +1148,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       : field.dataset.biomeState === "error"
         ? " · biomes unavailable"
         : mapState.showBiomes
-          ? ` · 1:${scale} · Y=64`
+          ? ` · 1:${scale} · Y=${heights[dimension]}`
           : " · biomes hidden";
     readoutEl.textContent = `Center X ${cx}, Z ${cz}${stateLabel}`;
   }
@@ -1131,8 +1200,11 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       updateReadout();
       return;
     }
-    const key = `${seed}|${version}|${req.scale}|${req.x}|${req.z}|${req.width}|${req.height}`;
+    const key = `${seed}|${version}|${dimension}|${heights[dimension]}|${req.scale}|${req.x}|${req.z}|${req.width}|${req.height}`;
     if (mapState.tileKey === key && mapState.tile) {
+      mapState.abortController?.abort();
+      mapState.abortController = null;
+      ++mapState.requestSeq;
       field.dataset.biomeState = "ready";
       updateReadout();
       return;
@@ -1150,7 +1222,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       Promise.resolve()
         .then(() =>
           sampleBiomes(
-            { seed, version, scale: req.scale, x: req.x, z: req.z, width: req.width, height: req.height },
+            { seed, version, dimension, y: heights[dimension], scale: req.scale, x: req.x, z: req.z, width: req.width, height: req.height },
             { signal: controller.signal },
           ),
         )
@@ -1213,8 +1285,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       updateReadout();
       return;
     }
-    const key = `${seed}|${version}|${req.minX}|${req.maxX}|${req.minZ}|${req.maxZ}`;
+    const key = `${seed}|${version}|${dimension}|${heights[dimension]}|${req.minX}|${req.maxX}|${req.minZ}|${req.maxZ}`;
     if (mapState.structuresKey === key) {
+      mapState.structureAbortController = null;
       field.dataset.structureState = "ready";
       renderStructurePins();
       updateReadout();
@@ -1232,12 +1305,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
           sampleStructures(
             {
               seed,
-              version,
+              version, dimension, y: heights[dimension],
               minX: req.minX,
               maxX: req.maxX,
               minZ: req.minZ,
               maxZ: req.maxZ,
-              structures: STRUCTURE_KINDS,
+              structures: kinds,
             },
             { signal: controller.signal },
           ),
@@ -1339,7 +1412,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     }
   });
 
-  for (const kind of STRUCTURE_KINDS) {
+  for (const kind of kinds) {
     const entry = structureChips.get(kind);
     entry?.chip.addEventListener("click", () => {
       if (mapState.enabledStructures.has(kind)) {

@@ -28,7 +28,7 @@ use conditions::{DoubleHutCondition, DoubleHutMatch, QuadHutCondition, QuadHutMa
 use search::{scan_geometry_from, scan_geometry_from_with_threads, Pass1Result};
 
 /// Optional filters evaluated around the resolved Overworld target.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchFilters {
     pub nearby_biome: Option<NearbyBiomeFilter>,
     pub village_count: Option<VillageCountFilter>,
@@ -38,18 +38,19 @@ pub struct SearchFilters {
 }
 
 impl SearchFilters {
-    pub fn supports_target(self, target: (f64, f64)) -> bool {
+    pub fn supports_target(&self, target: (f64, f64)) -> bool {
         self.nearby_biome
             .is_none_or(|filter| filter.supports_target(target))
             && self
                 .village_count
+                .as_ref()
                 .is_none_or(|filter| filter.supports_target(target))
-            && self
-                .structure_count
-                .is_none_or(|filter| filter.supports_target(target))
-            && self
-                .structure_cluster
-                .is_none_or(|filter| filter.supports_target(target))
+            && self.structure_count.as_ref().is_none_or(|filter| {
+                filter.supports_target(filter.structure().dimension().target(target))
+            })
+            && self.structure_cluster.as_ref().is_none_or(|filter| {
+                filter.supports_target(filter.structure().dimension().target(target))
+            })
             && self
                 .biome_diversity
                 .is_none_or(|filter| filter.supports_target(target))
@@ -364,7 +365,7 @@ pub fn find_confirmed_double_with_conditions(
         .matches
         .iter()
         .filter_map(|first| {
-            if !recipe::candidates(rows, first.seed, recipe.target) {
+            if !recipe::candidates(rows, first.seed, recipe.target, version) {
                 return None;
             }
             oracle.apply_seed(first.seed);
@@ -493,7 +494,7 @@ pub fn find_confirmed_quad_with_conditions(
         .matches
         .iter()
         .filter_map(|first| {
-            if !recipe::candidates(rows, first.seed, recipe.target) {
+            if !recipe::candidates(rows, first.seed, recipe.target, version) {
                 return None;
             }
             oracle.apply_seed(first.seed);

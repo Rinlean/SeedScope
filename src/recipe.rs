@@ -10,14 +10,17 @@ pub enum PatchScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
     Target {
+        dimension: Dimension,
         selection: Selection,
         y: i32,
     },
     Nearby {
+        dimension: Dimension,
         selection: Selection,
         grid: BiomeGrid,
     },
     Diversity {
+        dimension: Dimension,
         minimum: u16,
         grid: BiomeGrid,
     },
@@ -36,6 +39,26 @@ pub enum Condition {
     Cluster(StructureClusterFilter),
 }
 
+impl Condition {
+    pub fn dimension(&self) -> Dimension {
+        match self {
+            Self::Target { dimension, .. }
+            | Self::Nearby { dimension, .. }
+            | Self::Diversity { dimension, .. } => *dimension,
+            Self::Count(f) => f.structure().dimension(),
+            Self::Cluster(f) => f.structure().dimension(),
+            Self::Patch { .. } | Self::Island { .. } => Dimension::Overworld,
+        }
+    }
+    fn restriction(&self) -> Option<&[u8]> {
+        match self {
+            Self::Count(f) => Some(f.biomes.as_slice()),
+            Self::Cluster(f) => Some(f.biomes.as_slice()),
+            _ => None,
+        }
+        .filter(|b| !b.is_empty())
+    }
+}
 fn circle(radius: u16, y: i32) -> BiomeGrid {
     BiomeGrid {
         radius,
@@ -56,6 +79,7 @@ impl SearchFilters {
         let mut rows = Vec::new();
         if let Some(b) = target {
             rows.push(Condition::Target {
+                dimension: Dimension::Overworld,
                 selection: singleton(b),
                 y: 64,
             });
@@ -71,12 +95,14 @@ impl SearchFilters {
         }
         if let Some(f) = self.nearby_biome {
             rows.push(Condition::Nearby {
+                dimension: Dimension::Overworld,
                 selection: singleton(f.biome()),
                 grid: circle(f.radius(), 64),
             });
         }
         if let Some(f) = self.biome_diversity {
             rows.push(Condition::Diversity {
+                dimension: Dimension::Overworld,
                 minimum: f.min_biomes(),
                 grid: circle(f.radius(), 64),
             });
@@ -94,29 +120,44 @@ pub fn validate_conditions(
     if general && rows.is_empty() {
         return Err("General requires at least one condition".into());
     }
-    let valid_biomes = |biomes: &[CenterBiome]| {
-        !biomes.is_empty()
-            && biomes
-                .iter()
-                .all(|b| CenterBiome::from_id(b.id(), version).is_some())
-    };
     let area_supported =
         || target.is_none_or(|t| circle(areas::RADIUS as u16, 64).supports_target(t));
     for (i, row) in rows.iter().enumerate() {
+        let dim = row.dimension();
+        let target = target.map(|t| dim.target(t));
+        if row.restriction().is_some_and(|b| {
+            b.iter()
+                .copied()
+                .any(|id| CenterBiome::in_dimension(id, version, dim).is_none())
+        }) {
+            return Err(format!(
+                "invalid {} structure biome for Java {version} at row {}",
+                dim.name(),
+                i + 1
+            ));
+        }
+        let valid_biomes = |biomes: &[CenterBiome]| {
+            !biomes.is_empty()
+                && biomes
+                    .iter()
+                    .all(|b| CenterBiome::in_dimension(b.id(), version, dim).is_some())
+        };
         let valid = match row {
-            Condition::Target { selection, y } => {
+            Condition::Target { selection, y, .. } => {
                 valid_biomes(&selection.biomes)
-                    && (-64..=319).contains(y)
+                    && dim.valid_y(*y)
                     && target.is_none_or(|t| circle(0, *y).supports_target(t))
             }
-            Condition::Nearby { selection, grid } => {
+            Condition::Nearby {
+                selection, grid, ..
+            } => {
                 valid_biomes(&selection.biomes)
-                    && grid.valid()
+                    && grid.valid_in(dim)
                     && target.is_none_or(|t| grid.supports_target(t))
             }
-            Condition::Diversity { minimum, grid } => {
+            Condition::Diversity { minimum, grid, .. } => {
                 (2..=32).contains(minimum)
-                    && grid.valid()
+                    && grid.valid_in(dim)
                     && target.is_none_or(|t| grid.supports_target(t))
             }
             Condition::Patch {
@@ -148,10 +189,19 @@ pub fn validate_conditions(
     Ok(())
 }
 
-pub(crate) fn candidates(rows: &[Condition], seed: i64, target: Target) -> bool {
+pub(crate) fn candidates(
+    rows: &[Condition],
+    seed: i64,
+    target: Target,
+    version: JavaVersion,
+) -> bool {
     rows.iter().all(|row| match row {
-        Condition::Count(f) => f.has_enough_candidates(seed, target),
-        Condition::Cluster(f) => f.has_candidate_cluster(seed, target),
+        Condition::Count(f) => {
+            f.has_enough_candidates(seed, row.dimension().target(target), version)
+        }
+        Condition::Cluster(f) => {
+            f.has_candidate_cluster(seed, row.dimension().target(target), version)
+        }
         _ => true,
     })
 }
@@ -336,6 +386,7 @@ pub(crate) fn inspect_seed(
     let target_biome_id = oracle.biome_at_target(target, 64);
     let mut area_sampled = false;
     let mut all_conditions_passed = true;
+    let mut active = Dimension::Overworld;
     let mut conds_json = String::from("[");
 
     for (idx, row) in rows.iter().enumerate() {
@@ -343,8 +394,15 @@ pub(crate) fn inspect_seed(
             conds_json.push(',');
         }
         let number = idx + 1;
+        let dim = row.dimension();
+        if active != dim {
+            oracle.apply_dimension(seed, dim);
+            active = dim;
+        }
+        let target = dim.target(target);
+        let dimension = dim.name();
         let passed = match row {
-            Condition::Target { selection, y } => {
+            Condition::Target { selection, y, .. } => {
                 let observed = oracle.biome_at_target(target, *y);
                 let in_sel = selection.biomes.iter().any(|b| b.id() == observed);
                 let ok = match selection.rule {
@@ -361,10 +419,12 @@ pub(crate) fn inspect_seed(
                 )
                 .unwrap();
                 push_u8_array(&mut conds_json, &ids);
-                conds_json.push('}');
+
                 ok
             }
-            Condition::Nearby { selection, grid } => {
+            Condition::Nearby {
+                selection, grid, ..
+            } => {
                 let (seen, _) = oracle.sample_seen_biomes(target, *grid);
                 let ids: Vec<u8> = selection.biomes.iter().map(|b| b.id()).collect();
                 let mut matched_ids = Vec::new();
@@ -403,15 +463,15 @@ pub(crate) fn inspect_seed(
                 push_u8_array(&mut conds_json, &matched_ids);
                 conds_json.push_str(r#","missingBiomeIds":"#);
                 push_u8_array(&mut conds_json, &missing_ids);
-                conds_json.push('}');
+
                 ok
             }
-            Condition::Diversity { minimum, grid } => {
+            Condition::Diversity { minimum, grid, .. } => {
                 let (_, distinct) = oracle.sample_seen_biomes(target, *grid);
                 let ok = distinct >= usize::from(*minimum);
                 write!(
                     conds_json,
-                    r#"{{"index":{number},"kind":"diversity","passed":{ok},"observedCount":{distinct},"minimum":{minimum},"shape":"{}","radius":{},"y":{},"step":{}}}"#,
+                    r#"{{"index":{number},"kind":"diversity","passed":{ok},"observedCount":{distinct},"minimum":{minimum},"shape":"{}","radius":{},"y":{},"step":{}"#,
                     shape_name(grid.shape),
                     grid.radius,
                     grid.y,
@@ -426,9 +486,11 @@ pub(crate) fn inspect_seed(
                 minimum,
             } => {
                 let ids: Vec<u8> = biomes.iter().map(|b| b.id()).collect();
-                let (ok, blocks, lower_bound) = match oracle.area_window(target, &mut area_sampled) {
+                let (ok, blocks, lower_bound) = match oracle.area_window(target, &mut area_sampled)
+                {
                     Some((cells, traversal)) => {
-                        let ok = evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match;
+                        let ok =
+                            evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match;
                         match evaluate_area::<true>(row, cells, traversal) {
                             areas::Outcome::Measured {
                                 blocks,
@@ -451,13 +513,15 @@ pub(crate) fn inspect_seed(
                 )
                 .unwrap();
                 push_u8_array(&mut conds_json, &ids);
-                conds_json.push('}');
+
                 ok
             }
             Condition::Island { minimum, maximum } => {
-                let (ok, blocks, lower_bound) = match oracle.area_window(target, &mut area_sampled) {
+                let (ok, blocks, lower_bound) = match oracle.area_window(target, &mut area_sampled)
+                {
                     Some((cells, traversal)) => {
-                        let ok = evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match;
+                        let ok =
+                            evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match;
                         match evaluate_area::<true>(row, cells, traversal) {
                             areas::Outcome::Measured {
                                 blocks,
@@ -470,7 +534,7 @@ pub(crate) fn inspect_seed(
                 };
                 write!(
                     conds_json,
-                    r#"{{"index":{number},"kind":"island","passed":{ok},"minimum":{minimum},"maximum":{maximum},"blocks":{},"lowerBound":{lower_bound},"incomplete":{lower_bound},"sampleHalfSpan":{},"y":64}}"#,
+                    r#"{{"index":{number},"kind":"island","passed":{ok},"minimum":{minimum},"maximum":{maximum},"blocks":{},"lowerBound":{lower_bound},"incomplete":{lower_bound},"sampleHalfSpan":{},"y":64"#,
                     blocks.map_or_else(|| "null".into(), |b| b.to_string()),
                     areas::RADIUS
                 )
@@ -478,7 +542,7 @@ pub(crate) fn inspect_seed(
                 ok
             }
             Condition::Count(filter) => {
-                let report = oracle.inspect_structure_count(seed, target, *filter);
+                let report = oracle.inspect_structure_count(seed, target, filter);
                 let ok = report.qualifying_count >= usize::from(filter.min_count());
                 write!(
                     conds_json,
@@ -492,14 +556,14 @@ pub(crate) fn inspect_seed(
                 push_structure_distance(&mut conds_json, report.nearest_qualifying);
                 conds_json.push_str(r#","nearestExcluded":"#);
                 push_structure_distance(&mut conds_json, report.nearest_excluded);
-                conds_json.push('}');
+
                 ok
             }
             Condition::Cluster(filter) => {
-                let report = oracle.inspect_structure_cluster(seed, target, *filter);
+                let report = oracle.inspect_structure_cluster(seed, target, filter);
                 write!(
                     conds_json,
-                    r#"{{"index":{number},"kind":"cluster","passed":{},"structure":"{}","confirmedInSearch":{},"minimum":{},"clusterRadius":{},"measuredRadius":{},"searchRadius":{}}}"#,
+                    r#"{{"index":{number},"kind":"cluster","passed":{},"structure":"{}","confirmedInSearch":{},"minimum":{},"clusterRadius":{},"measuredRadius":{},"searchRadius":{}"#,
                     report.passed,
                     filter.structure().as_str(),
                     report.confirmed_in_search,
@@ -512,6 +576,13 @@ pub(crate) fn inspect_seed(
                 report.passed
             }
         };
+
+        write!(conds_json, r#","dimension":"{dimension}""#).unwrap();
+        if let Some(b) = row.restriction() {
+            conds_json.push_str(r#","allowedBiomeIds":"#);
+            push_u8_array(&mut conds_json, b);
+        }
+        conds_json.push('}');
         if !passed {
             all_conditions_passed = false;
         }
@@ -557,6 +628,10 @@ pub(crate) fn inspect_seed(
             out.push_str("]}");
         }
     }
+    if rows.iter().any(|r| r.dimension() == Dimension::Nether) {
+        let (x, z) = Dimension::Nether.target(target);
+        write!(out, r#","netherTarget":{{"x":{x},"z":{z}}}"#).unwrap();
+    }
     write!(out, r#","conditions":{conds_json}}}"#).unwrap();
     Some(out)
 }
@@ -574,7 +649,11 @@ fn eval_hut_gate(
                 .into_iter()
                 .next()
             {
-                Some(hit) => (true, Some((hit.afk_x, hit.afk_z)), hit.hut_coords().to_vec()),
+                Some(hit) => (
+                    true,
+                    Some((hit.afk_x, hit.afk_z)),
+                    hit.hut_coords().to_vec(),
+                ),
                 None => (false, None, Vec::new()),
             }
         }
@@ -584,7 +663,11 @@ fn eval_hut_gate(
                 .into_iter()
                 .next()
             {
-                Some(hit) => (true, Some((hit.afk_x, hit.afk_z)), hit.hut_coords().to_vec()),
+                Some(hit) => (
+                    true,
+                    Some((hit.afk_x, hit.afk_z)),
+                    hit.hut_coords().to_vec(),
+                ),
                 None => (false, None, Vec::new()),
             }
         }
@@ -599,19 +682,32 @@ pub(crate) fn matches(
     target: Target,
 ) -> bool {
     let mut sampled = false;
-    rows.iter().all(|row| match row {
-        Condition::Patch { .. } | Condition::Island { .. } => oracle
-            .area_window(target, &mut sampled)
-            .is_some_and(|(cells, traversal)| {
-                evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match
-            }),
-        Condition::Target { selection, y } => {
-            oracle.matches_selection(target, circle(0, *y), selection)
+    let mut active = Dimension::Overworld;
+    rows.iter().all(|row| {
+        let dim = row.dimension();
+        if active != dim {
+            oracle.apply_dimension(seed, dim);
+            active = dim;
         }
-        Condition::Nearby { selection, grid } => oracle.matches_selection(target, *grid, selection),
-        Condition::Diversity { minimum, grid } => oracle.matches_diversity(target, *grid, *minimum),
-        Condition::Count(f) => oracle.matches_structure_count(seed, target, *f),
-        Condition::Cluster(f) => oracle.matches_structure_cluster(seed, target, *f),
+        let target = dim.target(target);
+        match row {
+            Condition::Patch { .. } | Condition::Island { .. } => oracle
+                .area_window(target, &mut sampled)
+                .is_some_and(|(cells, traversal)| {
+                    evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match
+                }),
+            Condition::Target { selection, y, .. } => {
+                oracle.matches_selection(target, circle(0, *y), selection)
+            }
+            Condition::Nearby {
+                selection, grid, ..
+            } => oracle.matches_selection(target, *grid, selection),
+            Condition::Diversity { minimum, grid, .. } => {
+                oracle.matches_diversity(target, *grid, *minimum)
+            }
+            Condition::Count(f) => oracle.matches_structure_count(seed, target, f),
+            Condition::Cluster(f) => oracle.matches_structure_cluster(seed, target, f),
+        }
     })
 }
 
@@ -704,6 +800,7 @@ mod area_tests {
             let rows = [
                 patch.clone(),
                 Condition::Diversity {
+                    dimension: Dimension::Overworld,
                     minimum: 2,
                     grid: circle(127, 64),
                 },
@@ -787,7 +884,9 @@ mod area_tests {
             JavaVersion::V1_21_4,
             JobMode::General,
             fixed_400,
-            &[Condition::Count(StructureCountFilter::new(Village, 1, 400).unwrap())],
+            &[Condition::Count(
+                StructureCountFilter::new(Village, 1, 400).unwrap(),
+            )],
         )
         .unwrap();
         assert!(exact_pass.contains(r#""matched":true"#));
@@ -799,7 +898,9 @@ mod area_tests {
             JavaVersion::V1_21_4,
             JobMode::General,
             fixed_400,
-            &[Condition::Count(StructureCountFilter::new(Village, 1, 399).unwrap())],
+            &[Condition::Count(
+                StructureCountFilter::new(Village, 1, 399).unwrap(),
+            )],
         )
         .unwrap();
         assert!(exact_miss.contains(r#""matched":false"#));
@@ -819,7 +920,9 @@ mod area_tests {
         .unwrap();
         assert!(multi.contains(r#""matched":false"#));
         assert!(multi.contains(r#""index":1,"kind":"count","passed":false"#));
-        assert!(multi.contains(r#""index":2,"kind":"count","passed":true,"structure":"village","qualifyingCount":4"#));
+        assert!(multi.contains(
+            r#""index":2,"kind":"count","passed":true,"structure":"village","qualifyingCount":4"#
+        ));
 
         // Extreme signed 64-bit seeds preserve exact decimal digits.
         let origin_gen = JobRecipe::General(crate::GeneralRecipe {
@@ -832,7 +935,9 @@ mod area_tests {
                 JavaVersion::V1_21_4,
                 JobMode::General,
                 origin_gen,
-                &[Condition::Count(StructureCountFilter::new(Village, 1, 4096).unwrap())],
+                &[Condition::Count(
+                    StructureCountFilter::new(Village, 1, 4096).unwrap(),
+                )],
             )
             .unwrap();
             assert!(json.contains(&format!(r#""seed":"{seed}""#)));
@@ -859,14 +964,8 @@ mod area_tests {
         assert!(hut_pass.contains(r#""matched":true"#));
         assert!(hut_pass.contains(r#""hutGate":{"passed":true"#));
 
-        let hut_miss = inspect_seed(
-            0,
-            JavaVersion::V1_21_4,
-            JobMode::Double,
-            double_origin,
-            &[],
-        )
-        .unwrap();
+        let hut_miss =
+            inspect_seed(0, JavaVersion::V1_21_4, JobMode::Double, double_origin, &[]).unwrap();
         assert!(hut_miss.contains(r#""matched":false"#));
         assert!(hut_miss.contains(r#""hutGate":{"passed":false"#));
 
@@ -882,7 +981,9 @@ mod area_tests {
                 version,
                 JobMode::General,
                 gen_spawn,
-                &[Condition::Count(StructureCountFilter::new(Village, 1, 1024).unwrap())],
+                &[Condition::Count(
+                    StructureCountFilter::new(Village, 1, 1024).unwrap(),
+                )],
             )
             .unwrap();
             assert!(
@@ -897,7 +998,9 @@ mod area_tests {
                 version,
                 JobMode::General,
                 fixed_400,
-                &[Condition::Count(StructureCountFilter::new(Village, 1, 400).unwrap())],
+                &[Condition::Count(
+                    StructureCountFilter::new(Village, 1, 400).unwrap(),
+                )],
             )
             .unwrap();
             assert!(
@@ -918,13 +1021,58 @@ mod area_tests {
                 version,
                 JobMode::General,
                 projected_recipe,
-                &[Condition::Count(StructureCountFilter::new(Village, 1, 1024).unwrap())],
+                &[Condition::Count(
+                    StructureCountFilter::new(Village, 1, 1024).unwrap(),
+                )],
             )
             .unwrap();
             assert!(
                 projected_json.contains(&format!(r#""targetBiomeId":{projected_biome}"#)),
                 "expected projected targetBiomeId {projected_biome} in {projected_json}"
             );
+        }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+#[test]
+fn mixed_dimensions_project_targets_and_inspect_after_failure() {
+    use crate::jobs::{JobMode, JobRecipe};
+    let recipe = crate::GeneralRecipe {
+        target: Some((1., -1.)),
+        target_biome: None,
+    };
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut rows=crate::parse_conditions_v1(r#"[{"kind":"count","structure":"fortress","dimension":"nether","minimum":1,"radius":335},{"kind":"count","structure":"village","minimum":1,"biomes":["plains"],"radius":479}]"#,version).unwrap();
+        for _ in 0..2 {
+            assert!(
+                crate::find_general_with_conditions(2, 1, recipe, version, &rows, Some(1))
+                    .is_empty()
+            );
+            let json = inspect_seed(
+                2,
+                version,
+                JobMode::General,
+                JobRecipe::General(recipe),
+                &rows,
+            )
+            .unwrap();
+            let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(data["matched"], false);
+            assert_eq!(
+                data["netherTarget"],
+                serde_json::json!({"x":0.125,"z":-0.125})
+            );
+            for row in data["conditions"].as_array().unwrap() {
+                if row["dimension"] == "nether" {
+                    assert_eq!(row["passed"], false);
+                    assert_eq!(row["nearestExcluded"]["distance"], 335.08);
+                } else {
+                    assert_eq!(row["passed"], true);
+                    assert_eq!(row["allowedBiomeIds"], serde_json::json!([1]));
+                }
+            }
+            rows.reverse();
         }
     }
 }

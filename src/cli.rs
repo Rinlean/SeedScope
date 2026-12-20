@@ -163,7 +163,7 @@ pub struct SearchAreaArgs {
     #[arg(long, requires = "min_villages")]
     village_radius: Option<u16>,
 
-    /// Verified Overworld structure type (village, igloo, or pillager_outpost).
+    /// Verified structure type.
     #[arg(long, requires_all = ["min_structures", "structure_radius"])]
     structure: Option<String>,
 
@@ -171,11 +171,11 @@ pub struct SearchAreaArgs {
     #[arg(long, requires_all = ["structure", "structure_radius"])]
     min_structures: Option<u16>,
 
-    /// Overworld structure search radius in whole Overworld blocks (1–4096).
+    /// Structure search radius in blocks of its dimension (1–4096).
     #[arg(long, requires_all = ["structure", "min_structures"])]
     structure_radius: Option<u16>,
 
-    /// Verified Overworld structure type for a cluster search (village, igloo, or pillager_outpost).
+    /// Verified structure type for a cluster search.
     #[arg(long, requires_all = ["cluster_count", "cluster_radius", "cluster_search_radius"])]
     cluster_structure: Option<String>,
 
@@ -183,11 +183,11 @@ pub struct SearchAreaArgs {
     #[arg(long, requires_all = ["cluster_structure", "cluster_radius", "cluster_search_radius"])]
     cluster_count: Option<u16>,
 
-    /// Maximum enclosing horizontal radius of the structure cluster in whole Overworld blocks (1–4096).
+    /// Maximum enclosing horizontal radius of the structure cluster in whole blocks of the structure's dimension (1–4096).
     #[arg(long, requires_all = ["cluster_structure", "cluster_count", "cluster_search_radius"])]
     cluster_radius: Option<u16>,
 
-    /// Search radius around the target containing the clustered structures in whole Overworld blocks (1–4096).
+    /// Search radius around the target containing the clustered structures in whole blocks of the structure's dimension (1–4096).
     #[arg(long, requires_all = ["cluster_structure", "cluster_count", "cluster_radius"])]
     cluster_search_radius: Option<u16>,
 
@@ -304,13 +304,15 @@ impl SearchAreaArgs {
                 (Some(name), Some(min_count), Some(radius)) => {
                     let structure: OverworldStructure = name
                         .parse()
-                        .map_err(|_| "--structure must be village, igloo, or pillager_outpost")?;
+                        .map_err(|_| "--structure must name a verified structure")?;
                     if !(1..=StructureCountFilter::MAX_MIN_COUNT).contains(&min_count) {
                         return Err("--min-structures must be a whole number from 1 to 256");
                     }
                     let filter = StructureCountFilter::new(structure, min_count, radius)
                         .ok_or("--structure-radius must be a whole number from 1 to 4096")?;
-                    if !self.estimated_spawn && !filter.supports_target(target) {
+                    if !self.estimated_spawn
+                        && !filter.supports_target(structure.dimension().target(target))
+                    {
                         return Err("structure search area is out of bounds");
                     }
                     Some(filter)
@@ -328,7 +330,7 @@ impl SearchAreaArgs {
             (None, None, None, None) => None,
             (Some(name), Some(min_count), Some(cluster_radius), Some(search_radius)) => {
                 let structure: OverworldStructure = name.parse().map_err(|_| {
-                    "--cluster-structure must be village, igloo, or pillager_outpost"
+                    "--cluster-structure must name a verified structure"
                 })?;
                 if !(StructureClusterFilter::MIN_COUNT..=StructureClusterFilter::MAX_COUNT)
                     .contains(&min_count)
@@ -345,7 +347,7 @@ impl SearchAreaArgs {
                     search_radius,
                 )
                 .ok_or("--cluster-search-radius must be a whole number from 1 to 4096")?;
-                if !self.estimated_spawn && !filter.supports_target(target) {
+                if !self.estimated_spawn && !filter.supports_target(structure.dimension().target(target)) {
                     return Err("structure cluster search area is out of bounds");
                 }
                 Some(filter)
@@ -385,7 +387,7 @@ impl SearchAreaArgs {
                 target: (!self.estimated_spawn).then_some(target),
                 target_biome,
             };
-            if self.conditions_v1.is_none() && !recipe.is_supported(filters) {
+            if self.conditions_v1.is_none() && !recipe.is_supported(filters.clone()) {
                 return Err("general searches require a valid target and at least one biome or structure condition");
             }
             SearchRecipe::General(recipe)

@@ -711,3 +711,12 @@ input::placeholder {color:var(--muted);opacity:.87}
   #comparison-detail {grid-template-columns:1fr}
   #results .metric-cell {grid-column:1/-1}
 }
+
+.map-dimension-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; }
+.map-dimension-controls label { display:flex; align-items:center; gap:5px; }
+.map-dimension-controls :is(input,select) { width:auto; padding:5px; }
+.map-dimension-controls #map-y { width:5rem; }
+:where(.plot-structure-swatch, .plot-structure-pin) { background:#b3dbbc; color:#10281a; }
+:is(.plot-structure-swatch--fortress, .plot-structure-pin--fortress) { background:#ffc790; color:#361a17; }
+:is(.plot-structure-swatch--bastion, .plot-structure-pin--bastion) { background:#e5bdff; color:#361a17; }
+:is(.plot-structure-swatch--ruined_portal_n, .plot-structure-pin--ruined_portal_n) { background:#b6ceff; color:#181731; }

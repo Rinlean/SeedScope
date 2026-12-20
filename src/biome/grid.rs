@@ -30,8 +30,11 @@ pub struct BiomeGrid {
 
 impl BiomeGrid {
     pub fn valid(self) -> bool {
+        self.valid_in(super::Dimension::Overworld)
+    }
+    pub fn valid_in(self, dimension: super::Dimension) -> bool {
         (1..=128).contains(&self.radius)
-            && (-64..=319).contains(&self.y)
+            && dimension.valid_y(self.y)
             && matches!(self.step, 1 | 4 | 16)
     }
 

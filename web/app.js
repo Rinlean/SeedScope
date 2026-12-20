@@ -1,5 +1,5 @@
 import { parseConditionsV1, supportsBiome } from "./wasm-abi.mjs";
-import { OVERWORLD_BIOMES, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { OVERWORLD_BIOMES, NETHER_BIOMES, STRUCTURE_META, structureKinds, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -274,7 +274,15 @@ function addRow({kind, ...values}, focus = false) {
     input.value = key === "biomes" ? (values.biomes ?? []).join(", ") : values[key] ?? initial;
     label.append(input);
     row.querySelector(".row-fields").append(label);
+    return input;
   }
+  const connected = kind === "patch" || kind === "island";
+  const dimension = field("dimension", "Dimension", "overworld", {
+    overworld: "Overworld", nether: connected ? "Nether (requires Overworld terrain)" : "Nether", end: "End (unsupported)",
+  });
+  dimension.options[2].disabled = true;
+  dimension.options[1].disabled = connected;
+  dimension.disabled = connected;
   if (kind === "patch") {
     field("biomes", "Connected biomes, comma-separated");
     field("scope", "Patch must touch", "target", {target: "Target block", nearby: "Search circle"});
@@ -292,7 +300,8 @@ function addRow({kind, ...values}, focus = false) {
     field("maximum", "Maximum (chunks)", 255, null, 1, 255);
   } else if (kind === "count" || kind === "cluster") {
     const cluster = kind === "cluster";
-    field("structure", "Structure", "village", {village: "Village", igloo: "Igloo", pillager_outpost: "Pillager outpost"});
+    field("structure", "Structure", "", {});
+    field("biomes", "Biomes (optional, comma-separated)");
     field("minimum", "Minimum", cluster ? 2 : 1, null, cluster ? 2 : 1, cluster ? 32 : 256);
     field("radius", "Search radius", 1024, null, 1, 4096);
     if (cluster) field("cluster_radius", "Cluster radius", 320, null, 1, 4096);
@@ -309,6 +318,29 @@ function addRow({kind, ...values}, focus = false) {
       field("step", "Step", 1, {1: "1 · Exact", 4: "4 · Sampled", 16: "16 · Sampled"});
     }
   }
+  function syncDimension(initial) {
+    const nether = dimension.value === "nether";
+    const structure = row.querySelector('[data-key="structure"]');
+    if (structure) {
+      structure.replaceChildren(...structureKinds(dimension.value).map(kind => {
+        const meta = STRUCTURE_META[kind];
+        return new Option(meta.fullLabel ?? meta.label, kind);
+      }));
+      if (initial && values.structure) structure.value = values.structure;
+    }
+    const biomes = row.querySelector('[data-key="biomes"]');
+    if (biomes) {
+      biomes.placeholder = nether ? "nether_wastes, crimson_forest" : "plains, forest";
+      if (!initial) biomes.value = "";
+    }
+    const y = row.querySelector('[data-key="y"]');
+    if (y) {
+      Object.assign(y, { min: nether ? 0 : -64, max: nether ? 127 : 319 });
+      if (!initial && !y.validity.valid) y.value = 64;
+    }
+  }
+  syncDimension(true);
+  dimension.oninput = () => syncDimension(false);
   row.querySelector("button").onclick = () => {
     const next = row.nextElementSibling ?? row.previousElementSibling;
     row.remove();
@@ -316,7 +348,7 @@ function addRow({kind, ...values}, focus = false) {
     (next?.querySelector("button") ?? $("add-row")).focus();
   };
   $("condition-rows").append(row);
-  if (focus) row.querySelector("[data-key]").focus();
+  if (focus) row.querySelector('[data-key]:enabled:not([data-key="dimension"])').focus();
 }
 
 function setRows(rows) {
@@ -335,6 +367,8 @@ function readRows() {
     for (const input of fieldset.querySelectorAll("[data-key]")) {
       if (input.disabled) continue;
       const key = input.dataset.key;
+      if (key === "dimension" && input.value === "overworld") continue;
+      if (key === "biomes" && !input.value.trim() && ["count", "cluster"].includes(row.kind)) continue;
       if (key === "biomes") row.biomes = input.value.split(",").map(name => name.trim());
       else if (input.type === "number" || key === "step") row[key] = input.value === "" ? null : Number(input.value);
       else row[key] = input.value;
@@ -542,21 +576,35 @@ function applyConfigToForm(config) {
   syncModeLabel();
 }
 
+function dimensionLabel(row) {
+  return row.dimension === "nether" ? "Nether" : "Overworld";
+}
+
+function structureLabel(kind, count = 1) {
+  const name = kind === "ruined_portal_n" ? "ruined portal" : kind.replaceAll("_", " ");
+  if (kind === "trial_chambers") return count === 1 ? "trial chamber" : name;
+  if (count === 1) return name;
+  if (kind === "ancient_city") return "ancient cities";
+  return name + (kind === "fortress" ? "es" : "s");
+}
+
 function describeRow(row) {
+  const dim = dimensionLabel(row);
   if (row.kind === "patch") {
     const scope = row.scope === "target" ? "at target" : `within ${row.radius} blocks`;
     return `Patch of ${row.biomes.join(", ")} ${scope}, at least ${row.minimum} chunk equivalents at Y=64`;
   }
   if (row.kind === "island") return `Estimated island at target, ${row.minimum}–${row.maximum} chunk equivalents at Y=64`;
-  if (row.kind === "target") return `Target biome ${row.rule} ${row.biomes.join(", ")} at Y=${row.y}`;
+  if (row.kind === "target") return `${dim} Target biome ${row.rule} ${row.biomes.join(", ")} at Y=${row.y}`;
   if (row.structure) {
-    const name = row.structure.replaceAll("_", " ") + (row.minimum === 1 ? "" : "s");
+    const name = structureLabel(row.structure, row.minimum);
+    const restriction = row.biomes?.length ? " in " + row.biomes.join(", ") : "";
     return row.kind === "cluster"
-      ? `Cluster of ${row.minimum} ${name} within ${row.cluster_radius} blocks inside ${row.radius} Overworld blocks`
-      : `At least ${row.minimum} ${name} within ${row.radius} Overworld blocks`;
+      ? `Cluster of ${row.minimum} ${name} within ${row.cluster_radius} blocks inside ${row.radius} ${dim} blocks${restriction}`
+      : `At least ${row.minimum} ${name} within ${row.radius} ${dim} blocks${restriction}`;
   }
   const rule = row.kind === "diversity" ? `At least ${row.minimum} distinct biomes` : `${row.rule} ${row.biomes.join(", ")}`;
-  return `${rule} within ${row.radius} Overworld blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
+  return `${rule} within ${row.radius} ${dim} blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
 }
 
 function formatRecipeSummary(config) {
@@ -571,7 +619,7 @@ function formatRecipeSummary(config) {
   const modeLabel = mode === "general"
     ? `General · ${targetLabel}`
     : `${cluster} · ${targetLabel} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks · ${centerBiomeLabel}`;
-  return [`Java Edition ${version} Overworld · ${modeLabel}`, ...config.conditions.map(describeRow)].join(" · ") + limitLabel + timeLimitLabel;
+  return [`Java Edition ${version} ${config.conditions.some(row => row.dimension === "nether") ? "Overworld + Nether" : "Overworld"} · ${modeLabel}`, ...config.conditions.map(describeRow)].join(" · ") + limitLabel + timeLimitLabel;
 }
 
 function favoriteKey(result, config) {
@@ -962,12 +1010,12 @@ function formatSessionTarget(config) {
 
 function formatCompactCondition(row) {
   if (row.kind === "count") {
-    const name = row.structure.replaceAll("_", " ") + (row.minimum === 1 ? "" : "s");
+    const name = structureLabel(row.structure, row.minimum);
     return `${row.minimum}+ ${name} ≤${row.radius.toLocaleString("en-US")}`;
   }
   if (row.kind === "cluster") {
-    const name = row.structure.replaceAll("_", " ") + "s";
-    return `${row.minimum} ${name} cluster ≤${row.clusterRadius}`;
+    const name = structureLabel(row.structure, row.minimum);
+    return `${row.minimum} ${name} cluster ≤${row.cluster_radius}`;
   }
   if (row.kind === "target") return `Target ${row.rule} ${row.biomes.slice(0, 2).join(", ")}`;
   if (row.kind === "nearby") return `Nearby ${row.rule} ${row.biomes.slice(0, 2).join(", ")} ≤${row.radius}`;
@@ -988,6 +1036,10 @@ function formatSessionTitle(config) {
   } else {
     const hutLabel = config.mode === "double" ? "Double huts" : "Quad huts";
     head = `${hutLabel} (${config.spawnRadius}/${config.hutRadius})` + (rows.length ? ` +${rows.length}` : "");
+  }
+  if (rows.some(row => row.dimension === "nether" || (row.structure && row.biomes?.length))) {
+    const prefix = config.mode === "general" ? "" : head + " · ";
+    head = prefix + rows.map(describeRow).join(" · ");
   }
   return `${head} · ${target} · Java ${config.version}`;
 }
@@ -1264,13 +1316,14 @@ function measure(result, config, signal) {
 }
 
 function centerSummary(report) {
-  const { x, z, estimatedSpawn } = report.target;
-  const origin = estimatedSpawn ? "estimated spawn" : "Overworld target";
   return report.conditions.filter(item => item.kind === "count").map(item => {
+    const nether = item.dimension === "nether";
+    const { x, z, estimatedSpawn } = nether ? report.netherTarget : report.target;
+    const origin = nether ? "Nether target" : estimatedSpawn ? "estimated spawn" : "Overworld target";
     const first = item.nearestQualifying;
     const nearest = first ? ", nearest center " + Math.round(first.distance) +
       " blocks away at (" + first.x + ", " + first.z + ")" : "";
-    return item.structure.replaceAll("_", " ") + " · " + item.qualifyingCount +
+    return structureLabel(item.structure) + " · " + item.qualifyingCount +
       " qualifying centers within " + item.radius.toLocaleString("en-US") + " blocks of " +
       origin + " (" + x + ", " + z + "), " + item.minimum + " required" + nearest;
   }).join(" · ");
@@ -1278,7 +1331,8 @@ function centerSummary(report) {
 
 function targetBiome(report) {
   return (report.target.estimatedSpawn ? "Spawn" : "Target") +
-    " biome at Y=64 · " + biomeLabel(report.targetBiomeId);
+    " biome at Y=64 · " + biomeLabel(report.targetBiomeId) +
+    (report.netherTarget ? ` · Nether target (${report.netherTarget.x}, ${report.netherTarget.z})` : "");
 }
 
 function comparisonColumn(result, report) {
@@ -1415,9 +1469,10 @@ function configureMetrics(config) {
   add("target_biome", config?.targetKind === "spawn" ? "Spawn biome (Y=64)" : "Target biome (Y=64)",
     report => biomeLabel(report.targetBiomeId));
   config?.conditions.forEach((rule, i) => {
-    const metric = (key, name, read, format) => add(key + "_" + i, (i + 1) + ". " + name,
+    const restriction = rule.structure && rule.biomes?.length ? " in " + rule.biomes.join(", ") : "";
+    const metric = (key, name, read, format) => add(key + "_" + i, (i + 1) + ". " + name + restriction + " · " + dimensionLabel(rule),
       report => read(report.conditions[i]), format);
-    const structure = rule.structure?.replaceAll("_", " ");
+    const structure = rule.structure && structureLabel(rule.structure);
     switch (rule.kind) {
       case "count":
         metric("nearest", "Nearest " + structure, item => item.nearestQualifying?.distance ?? Infinity,
@@ -1459,7 +1514,12 @@ async function measureLedger() {
       batch.forEach((result, offset) => {
         const report = measurements.get(result)?.report;
         const cell = $("inspect-seed-" + (i + offset))?.closest("tr")?.querySelector(".metric-cell");
-        if (report && cell) cell.textContent = metric.format(metric.value(report), report);
+        if (report && cell) {
+          cell.textContent = metric.format(metric.value(report), report);
+          cell.title = report.netherTarget
+            ? `Overworld target (${report.target.x}, ${report.target.z}) · Nether target (${report.netherTarget.x}, ${report.netherTarget.z})`
+            : "";
+        }
       });
       i += batch.length;
     }
@@ -1686,14 +1746,21 @@ function renderAreas(report) {
 }
 
 function biomeLabel(id) {
-  return OVERWORLD_BIOMES[id]?.[0]?.replaceAll("_", " ") ?? `biome #${id}`;
+  return (OVERWORLD_BIOMES[id] ?? NETHER_BIOMES[id])?.[0]?.replaceAll("_", " ") ?? `biome #${id}`;
 }
 
 function formatConditionEvaluation(item) {
+  const { title, detail } = conditionDetail(item);
+  const restriction = item.allowedBiomeIds?.length
+    ? " Allowed biomes: " + item.allowedBiomeIds.map(biomeLabel).join(", ") + "." : "";
+  return { title: title + " · " + dimensionLabel(item) + (item.kind === "target" ? "" : " blocks"), detail: detail + restriction };
+}
+
+function conditionDetail(item) {
   const formatBiomes = (ids) => (ids?.length ? ids.map(biomeLabel).join(", ") : "none");
   if (item.kind === "count") {
-    const unit = item.structure.replaceAll("_", " ");
-    const plural = item.qualifyingCount === 1 ? unit : unit + "s";
+    const unit = structureLabel(item.structure);
+    const plural = structureLabel(item.structure, item.qualifyingCount);
     let detail = `${item.qualifyingCount} ${plural} within ${item.radius.toLocaleString("en-US")} blocks (${item.minimum} required).`;
     if (item.nearestQualifying) {
       detail += ` Nearest qualifying: (${item.nearestQualifying.x}, ${item.nearestQualifying.z}), ${item.nearestQualifying.distance} blocks.`;
@@ -1704,7 +1771,7 @@ function formatConditionEvaluation(item) {
     return { title: `${item.index}. ${unit} count`, detail };
   }
   if (item.kind === "cluster") {
-    const unit = item.structure.replaceAll("_", " ") + "s";
+    const unit = structureLabel(item.structure, 2);
     const measured = item.measuredRadius != null ? ` (enclosing ${item.measuredRadius.toFixed(2)} blocks)` : "";
     const detail = `${item.confirmedInSearch} confirmed ${unit} within ${item.searchRadius.toLocaleString("en-US")} blocks${measured}; requires ${item.minimum} within ${item.clusterRadius} blocks.`;
     return { title: `${item.index}. ${unit} cluster`, detail };
@@ -1924,7 +1991,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
-  $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map shows Y=64";
+  $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map starts at Y=64";
   const estimatedSpawn = config.targetKind === "spawn";
   const nether = config.target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -1937,7 +2004,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   let targetCoordinates = config.target ? [config.target.x, config.target.z] : [0, 0];
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
   $("minecraft-guide").textContent = "In Minecraft Java " + config.version +
-    ", create a Normal world with the exact seed " + result.seed + ". Biomes sampled at Y=64.";
+    ", create a Normal world with the exact seed " + result.seed + ". Map height is adjustable. Target biome uses Y=64.";
   inspectConditions(state.inspected, checkedReport);
   renderCoordinatePlot(
     $("coordinate-plot"),

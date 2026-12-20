@@ -77,10 +77,10 @@ SOFTWARE.
             <label class="field target-input-dimension">Coordinate dimension <select id="target-dimension" aria-describedby="target-nether-hint" disabled><option value="overworld">Overworld</option><option value="nether">Nether</option></select></label>
             <label class="field">Target X <input id="target-x" type="number" step="any" value="0" required disabled /></label>
             <label class="field">Target Z <input id="target-z" type="number" step="any" value="0" required disabled /></label>
-            <p class="condition-hint" id="target-nether-hint" hidden>Nether X and Z are multiplied by 8 to find the equivalent Overworld coordinates. The search, radii, and results use Overworld blocks.</p>
+            <p class="condition-hint" id="target-nether-hint" hidden>Nether X and Z are multiplied by 8 to find the equivalent Overworld coordinates. Each radius uses blocks in its condition dimension.</p>
           </div>
           <div class="condition-section">
-            <div class="condition-heading"><strong>Overworld search</strong><span id="overworld-count"></span></div>
+            <div class="condition-heading"><strong>Search conditions</strong><span id="overworld-count"></span></div>
             <div id="nearby-conditions" class="condition-list">
               <label class="field"><span>Search mode</span><select id="mode" aria-label="Search mode"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option><option value="general">General (no huts required)</option></select></label>
               <div id="hut-fields">
@@ -92,6 +92,7 @@ SOFTWARE.
                 <label class="field biome-condition"><span>AFK biome <small>Optional</small></span><input id="center-biome" type="text" placeholder="Any biome" autocapitalize="none" spellcheck="false" aria-describedby="center-biome-hint" /></label>
                 <p class="condition-hint" id="center-biome-hint">Lowercase biome name at Y=64.</p>
               </div>
+              <p class="condition-hint">Radii use blocks in each row's dimension. Nether targets use Overworld X and Z divided by 8. End generation is unsupported. Patches and islands require Overworld terrain. Desert and jungle pyramids lack verified terrain checks.</p>
               <div id="condition-rows"></div>
               <p id="condition-prompt" class="condition-hint" hidden>Add a condition to search in General mode.</p>
               <div class="row-toolbar">
@@ -295,11 +296,11 @@ SOFTWARE.
       <canvas id="workshop-scene" aria-label="A mapmaker’s desk overlooking a mountain valley"></canvas>
       <article>
         <h1 tabindex="-1">Inside SeedScope</h1>
-        <p>Find a Minecraft Java world that fits your build. Search the Overworld in 1.21.1 or 1.21.4 using your own computer.</p>
+        <p>Find a Minecraft Java world that fits your build. Search the Overworld and Nether in 1.21.1 or 1.21.4 using your own computer.</p>
         <h2>Build a recipe</h2>
         <p>Pick a target and choose General to combine biome and structure conditions. For a witch farm, choose two or four huts and set the distance each hut can be from a shared AFK point.</p>
         <h2>Read the map</h2>
-        <p>Inspect a match to see biomes at Y=64. Select a coordinate to center the map, then check the distances before copying the seed. The AFK point is a candidate. Check your farm layout in game.</p>
+        <p>Inspect a match and choose a dimension and Y height to see biomes. Select a coordinate to center the map, then check the distances before copying the seed. The AFK point is a candidate. Check your farm layout in game.</p>
         <h2>Origins and credits</h2>
         <p>SeedScope began as a school project based on <a href="https://github.com/Furina-star/mc-seed-finder">Furina-star’s seed finder</a>. Biome and structure checks use <a href="https://github.com/Cubitect/cubiomes">Cubiomes</a> by Cubitect (MIT). Browser searches run locally with WebAssembly workers.</p>
         <p>Interface icons come from <a href="https://github.com/halfmage/pixelarticons">Pixelarticons 2.4.2</a> by Gerrit Halfmann (MIT). SeedScope contributors created the workshop artwork and map decorations.</p>

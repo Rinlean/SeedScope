@@ -103,6 +103,14 @@ const harnessHtml = `<!doctype html>
     try {
       out.readyByUrl = await sendAndWait(worker1, { type: "init", requestId: "init-url" }, ["ready", "error"]);
 
+      const mapParams = { dimension: "nether", y: 32, seed: "0", version: "1.21.4" };
+      const grid = await sendAndWait(worker1, { type: "biomes", requestId: "nether-grid",
+        params: { ...mapParams, scale: 1, x: 248, z: 40, width: 1, height: 1 } }, ["biomes", "error"]);
+      out.netherBiome = grid.biomes[0];
+      const pins = await sendAndWait(worker1, { type: "structures", requestId: "nether-pins",
+        params: { ...mapParams, minX: 248, maxX: 248, minZ: 40, maxZ: 40 } }, ["structures", "error"]);
+      out.netherPins = pins.structures;
+
       // Incremental progress + confirmed matches across 4 bounded chunks of 0..10000
       out.chunkedOrigin = await runWorkerScan(worker1, {
         jobId: "origin-chunked",
@@ -723,6 +731,8 @@ try {
   assert.equal(suite.windowCrossOriginIsolated, false, "window must not be crossOriginIsolated");
   assert.equal(suite.readyByUrl.type, "ready", `worker init failed: ${JSON.stringify(suite.readyByUrl)}`);
   assert.equal(suite.readyByUrl.abiVersion, ABI_VERSION);
+  assert.equal(suite.netherBiome, 8);
+  assert.deepEqual(suite.netherPins, [{ kind: "fortress", x: 248, z: 40 }]);
   assert.equal(suite.readyByUrl.crossOriginIsolated, false, "worker must not be crossOriginIsolated");
   assert.ok(suite.readyByUrl.memoryBytes > 0, "worker must report positive WASM linear memory");
 

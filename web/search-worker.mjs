@@ -100,6 +100,8 @@ async function handleBiomes({ requestId, params }) {
         type: "biomes",
         requestId,
         ok: true,
+        dimension: params.dimension ?? "overworld",
+        y: params.y ?? 64,
         width: res.width,
         height: res.height,
         scale: res.scale,
@@ -142,6 +144,7 @@ async function handleStructures({ requestId, params }) {
       type: "structures",
       requestId,
       ok: true,
+      dimension: params.dimension ?? "overworld",
       structures: res.structures,
     });
   } catch (error) {

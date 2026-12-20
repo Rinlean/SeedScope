@@ -1396,6 +1396,102 @@ try {
     })()`);
   }
 
+  let referenceMap;
+  for (const targetName of Object.keys(targets)) {
+    await openTarget(targetName);
+    const result = await evalExpr(targetName + "/dimensions", `(async () => {
+      const $ = id => document.getElementById(id);
+      const all = selector => [...document.querySelectorAll(selector)];
+      const wait = async predicate => {
+        for (let i = 0; i < 300; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        throw Error($("inspection-breakdown").textContent + $("engine-notice").textContent);
+      };
+      const cfg = (biome, radius) => ({
+        target: "custom", x: "1", z: "-1", version: "1.21.4", mode: "general", startSeed: "2", count: 1,
+        conditions: [
+          { kind: "count", structure: "village", biomes: [biome], minimum: 1, radius: 479 },
+          { kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius },
+        ],
+      });
+      const matches = [(await window.__driveSearch(cfg("plains", 336))).rows.length];
+      $("inspect-seed-0").click();
+      $("share-result").click();
+      $("share-recipe").click();
+      const shared = window.__copied.slice(-2).map(link =>
+        JSON.parse(new URL(link).searchParams.get("conditions_v1")));
+      for (const recipe of [cfg("taiga", 336), cfg("plains", 335)]) {
+        matches.push((await window.__driveSearch(recipe)).rows.length);
+      }
+      $("check-seed-input").value = "2";
+      $("check-seed-button").click();
+      await wait(() => $("result-inspection-heading").textContent.includes("Checked seed · Missed") &&
+        $("inspection-breakdown").textContent.includes("335.08") && $("map-dimension"));
+      const rows = all("#inspection-breakdown .condition-eval-row").map(el => el.textContent);
+      const verdict = $("inspection-breakdown").textContent;
+      const change = (id, value) => {
+        $(id).value = value;
+        $(id).dispatchEvent(new Event("change", {bubbles:true}));
+      };
+      const snapshot = async () => {
+        const field = document.querySelector("#coordinate-plot .plot-field");
+        await wait(() => field.dataset.biomeState === "ready" && field.dataset.structureState === "ready");
+        const canvas = field.querySelector("canvas");
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        return {
+          hash: pixels.reduce((h, n) => Math.imul(h ^ n, 16777619), 2166136261),
+          pins: all(".plot-structure-pin").map(el => el.title.split(")")[0] + ")").sort(),
+          chips: all(".plot-structure-chip").map(el => el.dataset.structureKind),
+          bounds: [$("map-y").min, $("map-y").max],
+          target: field.querySelector(".plot-marker").title,
+          readout: $("coordinate-plot").querySelector(".plot-readout").textContent,
+        };
+      };
+      const original = await snapshot();
+      change("map-dimension", "nether");
+      const nether = await snapshot();
+      change("map-y", 12);
+      const lower = await snapshot();
+      change("map-dimension", "overworld");
+      const restored = await snapshot();
+      change("map-y", -32);
+      const cave = await snapshot();
+      const end = $("map-dimension").querySelector("option[value=end]");
+      $("row-kind").value = "patch";
+      $("add-row").click();
+      const unsupported = document.querySelector('[data-kind=patch] [data-key=dimension] option[value=nether]');
+      return { matches, shared, rows, verdict, original, nether, lower, restored, cave,
+        gated: end.disabled && end.textContent.includes("unsupported") &&
+          unsupported.disabled && unsupported.textContent.includes("Overworld") };
+    })()`);
+    assert.deepEqual(result.matches, [1, 0, 0]);
+    assert.equal(result.shared.length, 2);
+    for (const rows of result.shared) {
+      assert.deepEqual(rows[0].biomes, ["plains"]);
+      assert.equal(rows[1].dimension, "nether");
+      assert.equal(rows[1].structure, "fortress");
+    }
+    assert.match(result.rows[0], /Pass.*Overworld blocks.*Allowed biomes: plains/);
+    assert.match(result.rows[1], /Miss.*Nether blocks.*335\.08 blocks/);
+    assert.ok(result.verdict.includes("Nether target (0.125, -0.125)"));
+    assert.ok(result.gated);
+    assert.deepEqual(result.original.bounds, ["-64", "319"]);
+    assert.deepEqual(result.nether.bounds, ["0", "127"]);
+    assert.deepEqual(result.nether.chips, ["fortress", "bastion", "ruined_portal_n"]);
+    assert.ok(result.nether.pins.some(pin => pin.startsWith("Fortress")));
+    assert.deepEqual(result.nether.pins, result.lower.pins);
+    assert.match(result.nether.target, /X 0\.125, Z -0\.125/);
+    assert.match(result.lower.readout, /Y=12/);
+    assert.notEqual(result.original.hash, result.cave.hash);
+    assert.deepEqual(result.restored, result.original);
+    const maps = [result.original, result.nether, result.lower, result.cave];
+    referenceMap ??= maps;
+    assert.deepEqual(maps, referenceMap);
+    console.log("ok dimension search, inspection and map parity " + targetName);
+  }
+
   for (const width of [1280, 375]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 800, mobile: width < 500, deviceScaleFactor: 1 });
     await openTarget("wasm");
@@ -1837,12 +1933,12 @@ try {
     spawnRadius: "16",
     centerBiome: "swamp",
     rows: [
-      {kind:"target",biomes:"swamp",rule:"any",y:"64"},
-      {kind:"nearby",biomes:"plains",rule:"any",y:"64",step:"1",radius:"85",shape:"circle"},
-      {kind:"count",structure:"village",minimum:"1",radius:"904"},
-      {kind:"count",structure:"pillager_outpost",minimum:"1",radius:"389"},
-      {kind:"cluster",structure:"village",minimum:"2",cluster_radius:"273",radius:"1601"},
-      {kind:"diversity",minimum:"2",y:"64",step:"1",radius:"85",shape:"circle"},
+      {dimension:"overworld",kind:"target",biomes:"swamp",rule:"any",y:"64"},
+      {dimension:"overworld",kind:"nearby",biomes:"plains",rule:"any",y:"64",step:"1",radius:"85",shape:"circle"},
+      {dimension:"overworld",kind:"count",biomes:"",structure:"village",minimum:"1",radius:"904"},
+      {dimension:"overworld",kind:"count",biomes:"",structure:"pillager_outpost",minimum:"1",radius:"389"},
+      {dimension:"overworld",kind:"cluster",biomes:"",structure:"village",minimum:"2",cluster_radius:"273",radius:"1601"},
+      {dimension:"overworld",kind:"diversity",minimum:"2",y:"64",step:"1",radius:"85",shape:"circle"},
     ],
     maxResults: "5",
     maxTime: "30",

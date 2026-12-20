@@ -19,8 +19,12 @@ void *oracle_new(int mc) {
     return (void *)g;
 }
 
+void oracle_apply_seed_dim(void *handle, int dim, long long seed) {
+    applySeed((Generator *)handle, dim, (unsigned long long)seed);
+}
+
 void oracle_apply_seed(void *handle, long long seed) {
-    applySeed((Generator *)handle, DIM_OVERWORLD, (unsigned long long)seed);
+    oracle_apply_seed_dim(handle, DIM_OVERWORLD, seed);
 }
 
 // Returns 1 if the position is a viable Swamp Hut biome, 0 otherwise.
@@ -28,20 +32,26 @@ int oracle_is_swamp_hut_viable(void *handle, int x, int z) {
     return isViableStructurePos(Swamp_Hut, (Generator *)handle, x, z, 0);
 }
 
-// Returns 1 if the position is a viable Overworld structure start, 0 otherwise.
-// structure_kind: 0 = Village, 1 = Igloo, 2 = Outpost (Pillager Outpost).
-// For Outpost, Cubiomes' isViableStructurePos also enforces the 1/5 legacy_type_1
-// frequency check, the 10-chunk Village exclusion zone, and the 1.18+ Jigsaw
-// rotation sample offset.
-int oracle_is_structure_viable(void *handle, int structure_kind, int x, int z) {
-    int structure_type;
-    switch (structure_kind) {
-        case 0: structure_type = Village; break;
-        case 1: structure_type = Igloo; break;
-        case 2: structure_type = Outpost; break;
-        default: return 0;
-    }
-    return isViableStructurePos(structure_type, (Generator *)handle, x, z, 0);
+static int java_profile(int patch);
+
+static int structure_type(int kind) {
+    static const int types[] = {Village, Igloo, Outpost, Monument, Mansion,
+        Ancient_City, Trial_Chambers, Fortress, Bastion, Ruined_Portal_N};
+    return (unsigned)kind < sizeof(types)/sizeof(types[0]) ? types[kind] : -1;
+}
+
+int oracle_structure_pos(int patch, int kind, long long seed, int rx, int rz, int *x, int *z) {
+    int mc = java_profile(patch), type = structure_type(kind);
+    Pos pos;
+    if (!mc || type < 0 || !getStructurePos(type, mc, seed, rx, rz, &pos)) return 0;
+    *x = pos.x;
+    *z = pos.z;
+    return 1;
+}
+
+int oracle_is_structure_viable(void *handle, int kind, int x, int z) {
+    int type = structure_type(kind);
+    return type >= 0 && isViableStructurePos(type, (Generator *)handle, x, z, 0);
 }
 
 // Returns 1 if the position is a viable Overworld Village biome, 0 otherwise.
@@ -118,4 +128,18 @@ int oracle_java_overworld_biome(const char *name, int patch) {
 
 void oracle_free(void *handle) {
     free(handle);
+}
+
+int oracle_valid_nether_biome_id(int id, int patch) {
+    return java_profile(patch) && (id == nether_wastes ||
+        (id >= soul_sand_valley && id <= basalt_deltas));
+}
+
+int oracle_java_nether_biome(const char *name, int patch) {
+    int mc = java_profile(patch);
+    for (int id = nether_wastes; id <= basalt_deltas; ++id) {
+        if (oracle_valid_nether_biome_id(id, patch) && !strcmp(biome2str(mc, id), name))
+            return id;
+    }
+    return none;
 }
