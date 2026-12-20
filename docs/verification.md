@@ -28,7 +28,12 @@ These examples record observations from 18 December 2026 on the [public app](htt
 | Villages near estimated spawn | Choose General and the village preset. Require at least three villages within 1,024 blocks. Start at 0 and scan 8 seeds. | Seeds 2 and 3 matched. Inspect showed targets (−24, 8) and (8, 8), respectively. |
 | Double witch hut | Choose Witch Hut ×2 and Origin. Set the target radius to 512 and hut radius to 128. Start at 2120 and scan one seed. | Inspect showed both hut centers and a candidate AFK point at (−96, −360). |
 
-For each release, record the date, deployed build if known, browser and actual results. These checks exercise the deployed UI. They do not establish which commit was deployed or verify actual in-game spawn.
+For each release, record the date, deployed build if known, browser and actual results. These checks exercise the deployed UI. They do not verify actual in-game spawn or terrain.
+
+On 21 December 2026, the live Cloudflare Pages deployment (`https://seedscope-ahc.pages.dev/`, `index.html` revision `0cf2f2e2a332d8c57ff5f70dd7292340f78068d5`, WASM ABI v12, `application/wasm`, `crossOriginIsolated: false`, zero `/api/*` requests) passed both automated and interactive browser checks:
+
+- **Automated smoke (`verify-static-deployment.mjs`, desktop Chrome):** Desktop (`764×485`) cold load `2665.9 ms`, WASM compile `1193.9 ms`, Double Origin `12` matches across `4` workers (`1618.0 ms`), Quad Spawn Biomes `1` match (`29.2 ms`). Mobile emulation (`390×844`) cold load `543.6 ms`, WASM compile `172.0 ms`, Double Origin `12` matches across `4` workers (`174.4 ms`), Quad Spawn Biomes `1` match (`30.3 ms`).
+- **Interactive Workshop checks (incognito desktop Chrome):** Clean-visit load showed zero console or network errors, example seed `2`, both Java versions (`1.21.4` and `1.21.1`), Overworld/Nether/End (unsupported) dimension controls, all 7 Overworld structure layers, `Storage & diagnostics`, and Milestone 6 terrain conditions. Running Java 1.21.4 **Villages near estimated spawn** over seeds `0–7` returned seeds `2` (`(-24, 8)`) and `3` (`(8, 8)`). Checking seed `2` with **Point height** (`Y=64–68`) and **Terrain flatness** (`≤4` blocks within `32` blocks) reported spawn biome `forest` at `Y=64`, surface height `65.26` blocks (pass), and terrain spread `14.32` blocks across `208` samples (miss; min `52.72`, max `67.04`, median `64.60`).
 
 ## Workshop checks
 
