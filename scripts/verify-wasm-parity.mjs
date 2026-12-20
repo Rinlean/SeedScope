@@ -218,14 +218,14 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, 10);
-  // Minimal stale module exporting wasm_abi_version() -> i32.const 9.
+  assert.equal(engine.abiVersion, 11);
+  // Minimal stale module exporting wasm_abi_version() -> i32.const 10.
   await assert.rejects(instantiateWasmEngine(Uint8Array.of(
     0, 97, 115, 109, 1, 0, 0, 0,
     1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
     7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
-    10, 6, 1, 4, 0, 65, 9, 11,
-  )), /Expected WASM ABI version 10, got 9/);
+    10, 6, 1, 4, 0, 65, 10, 11,
+  )), /Expected WASM ABI version 11, got 10/);
 
   const server = await startNativeServer(nativeBin);
   try {
@@ -938,6 +938,46 @@ async function main() {
       assert.throws(() => encodeRequest({ ...general, targetRadius: 0 }), /hut radii/);
     }
 
+    const coverage = [];
+    const feature = (version, seed, rows, expected, targetX = 0, targetZ = 0) => {
+      const req = { mode: "general", version, targetKind: "overworld", targetX, targetZ,
+        startSeed: String(seed), count: "1", conditions_v1: JSON.stringify(rows) };
+      const label = version + " seed " + seed + " " + req.conditions_v1;
+      cases.push({ label, req, check(res) {
+        if (expected !== undefined) assert.equal(res.results.length, Number(expected), label);
+      } });
+      coverage.push({ label, req, qs: buildApiQuery(req) });
+    };
+    for (const version of ["1.21.1", "1.21.4"]) {
+      for (const [structure, pass, miss, radius, biome] of [
+        ["monument", 4, 5, 420, "deep_frozen_ocean"], ["mansion", 8, 9, 584, "dark_forest"],
+        ["ancient_city", 2, 3, 751, "deep_dark"], ["trial_chambers", 0, 1, 249, "beach"],
+        ["fortress", 0, 2, 252, "nether_wastes"], ["bastion", 0, 2, 284, "nether_wastes"],
+        ["ruined_portal_n", 0, 1, 360, "nether_wastes"],
+      ]) {
+        const dimension = biome === "nether_wastes" ? "nether" : "overworld";
+        const row = { kind: "count", structure, dimension, radius, minimum: 1 };
+        feature(version, pass, [{ ...row, biomes: [biome] }], true);
+        feature(version, miss, [row], false);
+      }
+      for (const radius of [335, 336]) {
+        feature(version, 2, [
+          { kind: "count", structure: "village", minimum: 1, radius: 479, biomes: ["plains"] },
+          { kind: "count", structure: "fortress", minimum: 1, radius, dimension: "nether" },
+        ], radius === 336, 1, -1);
+      }
+      for (const biome of ["nether_wastes", "basalt_deltas"]) {
+        feature(version, 0, [{ kind: "cluster", structure: "bastion", dimension: "nether",
+          minimum: 2, radius: 800, cluster_radius: 500, biomes: [biome] }], biome === "nether_wastes");
+      }
+      const biomes = ["nether_wastes", "soul_sand_valley", "crimson_forest", "warped_forest", "basalt_deltas"];
+      feature(version, 0, [
+        { kind: "target", dimension: "nether", biomes },
+        { kind: "nearby", dimension: "nether", biomes, radius: 16, y: 0 },
+        { kind: "diversity", dimension: "nether", minimum: 2, radius: 128, step: 4, y: 127 },
+      ]);
+    }
+
     for (const testCase of cases) {
       const apiResp = await fetch(`${server.url}/api/search?${buildApiQuery(testCase.req)}`);
       assert.equal(apiResp.status, 200, `${testCase.label}: native API returned ${apiResp.status}`);
@@ -1105,6 +1145,16 @@ async function main() {
       },
     ];
 
+    for (const { req, label } of coverage) {
+      const { stdout } = await execFileAsync(nativeBin, [
+        "search", req.count, "--mode", "general", "--threads", "1", "--java-version", req.version,
+        "--start-seed", req.startSeed, "--target-x=" + req.targetX, "--target-z=" + req.targetZ,
+        "--conditions-v1", req.conditions_v1,
+      ], { windowsHide: true });
+      const matches = [...stdout.matchAll(/^Match #\d+: seed (-?\d+)  Target: X: (.*), Z: (.*)$/gm)]
+        .map(([, seed, x, z]) => [seed, Number(x), Number(z)]);
+      assert.deepEqual(matches, engine.scan(req).results.map(hit => [hit.seed, hit.targetX, hit.targetZ]), label);
+    }
     for (const check of cliChecks) {
       const { stdout } = await execFileAsync(nativeBin, check.args, { windowsHide: true });
       const cliMatches = parseCliMatches(stdout);
@@ -1676,7 +1726,21 @@ async function main() {
     assert.equal(badVer.errorName, "UnsupportedAbiVersion");
 
     // Biome grid byte-for-byte parity between WASM wasm_biomes and native GET /api/biomes
+    const invalidRows = [
+      { ...row, dimension: "end" }, { ...patch, dimension: "nether" }, { ...island, dimension: "nether" },
+      { ...row, dimension: "nether" }, { ...row, biomes: ["warped_forest"] },
+      ...["fortress", "village", "village"].map((structure, index) => ({
+        kind: "count", structure, radius: 64, minimum: 1, biomes: [["plains"], ["nether_wastes"], ["pale_garden"]][index],
+      })),
+    ];
+    for (const invalid of invalidRows) {
+      const req = { ...params, startSeed: "0", version: "1.21.1", conditions_v1: JSON.stringify([invalid]) };
+      assert.throws(() => encodeRequest(req), /Row 1/);
+      assert.equal((await fetch(server.url + "/api/search?" + buildApiQuery(req))).status, 400);
+    }
     const biomeCases = [
+      ...["1.21.1", "1.21.4"].flatMap(version => [["nether", 127, 1], ["nether", 0, 4], ["overworld", -51, 4], ["overworld", 319, 1]]
+        .map(([dimension, y, scale]) => ({ label: dimension + y + version, seed: "2", version, dimension, y, scale, x: -80, z: -80, width: 64, height: 48 }))),
       { label: "biome-2120-s4-1.21.4", seed: "2120", version: "1.21.4", scale: 4, x: -60, z: -110, width: 64, height: 48 },
       { label: "biome-257-s1-1.21.1", seed: "257", version: "1.21.1", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
       { label: "biome-257-s1-1.21.4", seed: "257", version: "1.21.4", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
@@ -1685,7 +1749,7 @@ async function main() {
     ];
     for (const bc of biomeCases) {
       const qs = new URLSearchParams({
-        seed: bc.seed,
+        seed: bc.seed, dimension: bc.dimension ?? "overworld", y: bc.y ?? 64,
         version: bc.version,
         scale: String(bc.scale),
         x: String(bc.x),
@@ -1705,12 +1769,20 @@ async function main() {
       assert.deepEqual(wasmRes.biomes, apiBytes, `${bc.label}: WASM biome bytes differ from native /api/biomes`);
     }
 
+    const invalidMaps = [["end", 64], ["nether", -1], ["nether", 128], ["overworld", -65], ["overworld", 320]];
+    for (const [dimension, y] of invalidMaps) {
+      const req = { seed: "0", dimension, y, scale: 1, x: 0, z: 0, width: 1, height: 1 };
+      assert.throws(() => engine.biomes(req), RangeError);
+      assert.equal((await fetch(server.url + "/api/biomes?" + new URLSearchParams(req))).status, 400);
+    }
     const badBiomeScale = engine.biomes({ seed: "2120", version: "1.21.4", scale: 8, x: 0, z: 0, width: 16, height: 16 });
     assert.equal(badBiomeScale.ok, false);
     assert.equal(badBiomeScale.errorName, "InvalidBiomeMapRequest");
 
     // Structure pins exact parity between WASM wasm_structures and native GET /api/structures
     const structureCases = [
+      ...["1.21.1", "1.21.4"].map(version => ({ label: "nether-pins-" + version, seed: "0", version,
+        dimension: "nether", minX: -800, maxX: 800, minZ: -800, maxZ: 800, structures: ["fortress", "bastion", "ruined_portal_n"] })),
       { label: "struct-2120-all-1.21.4", seed: "2120", version: "1.21.4", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
       { label: "struct-2120-all-1.21.1", seed: "2120", version: "1.21.1", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
       { label: "struct-257-outpost-1.21.4", seed: "257", version: "1.21.4", minX: 4000, maxX: 4500, minZ: 4000, maxZ: 4500, structures: ["pillager_outpost"] },
@@ -1719,7 +1791,7 @@ async function main() {
     ];
     for (const sc of structureCases) {
       const qs = new URLSearchParams({
-        seed: sc.seed,
+        seed: sc.seed, dimension: sc.dimension ?? "overworld",
         version: sc.version,
         min_x: String(sc.minX),
         max_x: String(sc.maxX),
@@ -1748,6 +1820,7 @@ async function main() {
 
     // Single-seed inspection parity between WASM wasm_inspect and native GET /api/inspect
     const inspectCases = [
+      ...coverage,
       {
         label: "inspect-seed-2-boundary-pass",
         req: {
@@ -1823,7 +1896,7 @@ async function main() {
     assert.equal(badInspectApi.status, 400);
 
     console.log(
-      `PASS: ${cases.length} API parity cases, ${cliChecks.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, ${inspectCases.length} inspect parity cases, and ${invalidCases.length + 6} validation error cases matched native output.`,
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length + coverage.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, ${inspectCases.length} inspect parity cases, and ${invalidCases.length + invalidRows.length + invalidMaps.length + 6} validation error cases matched native output.`,
     );
   } finally {
     await server.stop();

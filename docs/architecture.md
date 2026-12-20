@@ -24,13 +24,15 @@ Use `--conditions-v1` on the CLI or one `conditions_v1` query parameter on searc
 
 | Kind | Required fields besides `kind` | Optional fields |
 | --- | --- | --- |
-| `target` | `biomes` | `rule`, `y` |
-| `nearby` | `biomes`, `radius` | `rule`, `y`, `shape`, `step` |
-| `diversity` | `minimum`, `radius` | `y`, `shape`, `step` |
-| `count` | `structure`, `minimum`, `radius` | None |
-| `cluster` | `structure`, `minimum`, `radius`, `cluster_radius` | None |
+| `target` | `biomes` | `dimension`, `rule`, `y` |
+| `nearby` | `biomes`, `radius` | `dimension`, `rule`, `y`, `shape`, `step` |
+| `diversity` | `minimum`, `radius` | `dimension`, `y`, `shape`, `step` |
+| `count` | `structure`, `minimum`, `radius` | `dimension`, `biomes` |
+| `cluster` | `structure`, `minimum`, `radius`, `cluster_radius` | `dimension`, `biomes` |
+| `patch` | `biomes`, `minimum` | `scope`, `radius` (Overworld only) |
+| `island` | `minimum`, `maximum` | None (Overworld only) |
 
-`biomes` is a nonempty array of names. The default `any` needs one selected biome, `all` needs every selected biome, `only` forbids unselected biomes and `none` forbids selected ones. Area grids use a circle or square of radius 1-128, Y from -64 through 319 and step 1, 4 or 16. Each axis starts at the center and extends in both directions by whole steps. Sparse grids can miss biomes.
+`biomes` is a nonempty array of names. The default `any` needs one selected biome, `all` needs every selected biome, `only` forbids unselected biomes and `none` forbids selected ones. Area grids use a circle or square of radius 1-128, Y from -64 through 319 (Overworld) or 0 through 127 (Nether), and step 1, 4 or 16. Each axis starts at the center and extends in both directions by whole steps. Sparse grids can miss biomes. Overworld rows evaluate distances in Overworld blocks around the resolved Overworld target; Nether rows (`dimension: "nether"`) evaluate distances in Nether blocks around `(overworld_x / 8, overworld_z / 8)`.
 
 ```sh
 cargo run --locked -- search 1 --mode general --start-seed 257 --target-x 500 --target-z 490 --target-dimension nether --conditions-v1 '[{"kind":"target","biomes":["swamp"]},{"kind":"nearby","biomes":["plains"],"radius":85}]'
@@ -49,6 +51,21 @@ At least one target biome, nearby biome, diversity, village count, structure cou
 3. **Check biome viability.** `src/biome/` calls the C shim in `oracle/cubiomes/shim.c` through an opaque generator handle. Cubiomes checks the hut coordinates via `isViableStructurePos`. Each confirmation generator seeds once per geometry survivor and checks eligible clusters until one passes. `build.rs` compiles the vendored C sources into the executable.
 
 Native `bench` stops after geometry. Native `search` reports both stages and total time. The WASM prototype does the geometry and biome check together in each worker's loop. Its benchmark also builds that loop as a native executable for the comparison.
+
+## Capability table
+
+SeedScope enables only features backed by verified native and WASM providers and keeps unsupported combinations unavailable with an explanation before enabling newer Java profiles.
+
+| Capability | Java 1.21.1 | Java 1.21.4 | Notes & exclusions |
+| --- | --- | --- | --- |
+| Overworld biomes | Supported (`Y = -64..319`, excludes `pale_garden`) | Supported (`Y = -64..319`, includes `pale_garden`) | Cubiomes `MC_1_21_1` / `MC_1_21_WD` |
+| Nether biomes | Supported (`Y = 0..127`: `nether_wastes`, `soul_sand_valley`, `crimson_forest`, `warped_forest`, `basalt_deltas`) | Supported (`Y = 0..127`, same 5 biomes) | Evaluated around `(overworld_x / 8, overworld_z / 8)` in Nether blocks |
+| End dimension | Unavailable | Unavailable | No End search or inspection provider enabled |
+| Overworld structures (`count` / `cluster` + optional biome restriction) | `village`, `igloo`, `pillager_outpost`, `monument`, `mansion`, `ancient_city`, `trial_chambers` | Same 7 structures | `desert_pyramid` and `jungle_pyramid` excluded (sea-level `SinglePieceStructure` terrain gate vs. Cubiomes `NP_DEPTH` heuristic). See [dimension-and-features.md](../tests/known_seeds/dimension-and-features.md). |
+| Nether structures (`count` / `cluster` + optional biome restriction) | `fortress`, `bastion`, `ruined_portal_n` | Same 3 structures | Shared 27/23 Fortress/Bastion region via Cubiomes `getStructurePos` + `isViableStructurePos`; distances in Nether blocks |
+| Witch hut farm modes (`double` / `quad`) | Overworld only | Overworld only | Optional AFK center biome at `Y=64` |
+| Connected biome areas (`patch` / `island`) | Overworld `Y=64` only | Overworld `Y=64` only | Unavailable in the Nether (`±128` block sample around Overworld target) |
+| Map inspection controls | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | ABI v11 (`wasm_biomes` 32B / `wasm_structures` 36B) and `/api/biomes` + `/api/structures` |
 
 ## Accuracy and coverage
 

@@ -78,7 +78,7 @@ At Y=64, count side-connected blocks across the selected biomes. One chunk of ar
 
 ### 5. Expand feature and generation coverage
 
-**Planned.** Let players restrict a structure to suitable biomes. Verify more structure starts and publish a capability table before enabling newer Java profiles. Add Nether generation, then joint Overworld and Nether conditions with distances in each dimension's blocks. Add dimension and height controls to inspection as providers become available.
+**Verified locally.** Structure count and cluster conditions support optional biome restrictions validated against each structure's dimension and Java profile. Verified structure coverage spans 7 Overworld structures (`village`, `igloo`, `pillager_outpost`, `monument`, `mansion`, `ancient_city`, `trial_chambers`) and 3 Nether structures (`fortress`, `bastion`, `ruined_portal_n`), documented in the [capability table](architecture.md#capability-table) and [dimension-and-features fixtures](../tests/known_seeds/dimension-and-features.md) (`desert_pyramid` and `jungle_pyramid` remain excluded). Recipes support Nether biome generation and joint Overworld + Nether conditions with distances in each dimension's own blocks (`overworld / 8` for Nether), while the Workshop map inspector provides **Overworld** / **Nether** dimension and `Y` height controls over WASM ABI v11 and loopback HTTP. Unsupported options (End dimension, Nether connected areas, `pale_garden` on Java 1.21.1, and excluded pyramids) stay unavailable with clear explanations.
 
 **Acceptance** — For every enabled combination, publish positive and rejected fixtures. Exercise a cross-dimension recipe where only one dimension passes. Keep unsupported controls unavailable and explain why.
 

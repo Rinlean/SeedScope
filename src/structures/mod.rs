@@ -63,7 +63,7 @@ pub const PILLAGER_OUTPOST: StructureConfig = StructureConfig {
     salt: 165745296,
 };
 
-/// Verified linear random-spread Overworld structures supported for count filters.
+/// Verified structure kinds. The historical type name also covers Nether starts.
 ///
 /// Desert pyramids and jungle temples inherit vanilla's `SinglePieceStructure`
 /// sea-level terrain gate (`getLowestY < seaLevel`), which Cubiomes' depth
@@ -74,15 +74,83 @@ pub enum OverworldStructure {
     Village = 0,
     Igloo = 1,
     PillagerOutpost = 2,
+    Monument = 3,
+    Mansion = 4,
+    AncientCity = 5,
+    TrialChambers = 6,
+    Fortress = 7,
+    Bastion = 8,
+    RuinedPortalN = 9,
 }
 
 impl OverworldStructure {
-    pub const ALL: [Self; 3] = [Self::Village, Self::Igloo, Self::PillagerOutpost];
+    pub const ALL: [Self; 10] = [
+        Self::Village,
+        Self::Igloo,
+        Self::PillagerOutpost,
+        Self::Monument,
+        Self::Mansion,
+        Self::AncientCity,
+        Self::TrialChambers,
+        Self::Fortress,
+        Self::Bastion,
+        Self::RuinedPortalN,
+    ];
+
+    pub const fn dimension(self) -> crate::biome::Dimension {
+        use crate::biome::Dimension;
+        match self {
+            Self::Fortress | Self::Bastion | Self::RuinedPortalN => Dimension::Nether,
+            _ => Dimension::Overworld,
+        }
+    }
+    pub const fn reference_y(self) -> i32 {
+        match self {
+            Self::AncientCity => -51,
+            Self::TrialChambers => 0,
+            _ => 64,
+        }
+    }
 
     pub const fn config(self) -> &'static StructureConfig {
         match self {
             Self::Village => &VILLAGE,
             Self::Igloo => &IGLOO,
+            Self::Monument => &StructureConfig {
+                spacing: 32,
+                chunk_range: 27,
+                salt: 10387313,
+            },
+            Self::Mansion => &StructureConfig {
+                spacing: 80,
+                chunk_range: 60,
+                salt: 10387319,
+            },
+            Self::AncientCity => &StructureConfig {
+                spacing: 24,
+                chunk_range: 16,
+                salt: 20083232,
+            },
+            Self::TrialChambers => &StructureConfig {
+                spacing: 34,
+                chunk_range: 22,
+                salt: 94251327,
+            },
+            Self::Fortress => &StructureConfig {
+                spacing: 27,
+                chunk_range: 23,
+                salt: 30084232,
+            },
+            Self::Bastion => &StructureConfig {
+                spacing: 27,
+                chunk_range: 23,
+                salt: 30084232,
+            },
+            Self::RuinedPortalN => &StructureConfig {
+                spacing: 40,
+                chunk_range: 25,
+                salt: 34222645,
+            },
             Self::PillagerOutpost => &PILLAGER_OUTPOST,
         }
     }
@@ -91,16 +159,22 @@ impl OverworldStructure {
         match self {
             Self::Village => "village",
             Self::Igloo => "igloo",
+            Self::Monument => "monument",
+            Self::Mansion => "mansion",
+            Self::AncientCity => "ancient_city",
+            Self::TrialChambers => "trial_chambers",
+            Self::Fortress => "fortress",
+            Self::Bastion => "bastion",
+            Self::RuinedPortalN => "ruined_portal_n",
             Self::PillagerOutpost => "pillager_outpost",
         }
     }
 
     pub const fn from_abi_code(code: u32) -> Option<Self> {
-        match code {
-            0 => Some(Self::Village),
-            1 => Some(Self::Igloo),
-            2 => Some(Self::PillagerOutpost),
-            _ => None,
+        if (code as usize) < Self::ALL.len() {
+            Some(Self::ALL[code as usize])
+        } else {
+            None
         }
     }
 
@@ -119,11 +193,9 @@ impl FromStr for OverworldStructure {
     type Err = &'static str;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "village" => Ok(Self::Village),
-            "igloo" => Ok(Self::Igloo),
-            "pillager_outpost" => Ok(Self::PillagerOutpost),
-            _ => Err("expected village, igloo, or pillager_outpost"),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|k| k.as_str() == value)
+            .ok_or("unsupported structure")
     }
 }

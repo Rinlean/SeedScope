@@ -157,7 +157,7 @@ mod tests {
             assert!(huts.is_empty());
             for threads in [1, 3] {
                 assert_eq!(
-                    find_general(0, 8, recipe, version, filters, Some(threads)),
+                    find_general(0, 8, recipe, version, filters.clone(), Some(threads)),
                     expected
                 );
             }
@@ -226,7 +226,7 @@ mod tests {
             };
             for seed in [i64::MIN, i64::MAX] {
                 assert_eq!(
-                    find_general(seed, 1, recipe, version, dense, Some(1))[0].seed,
+                    find_general(seed, 1, recipe, version, dense.clone(), Some(1))[0].seed,
                     seed
                 );
             }

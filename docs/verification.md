@@ -41,6 +41,11 @@ For each release, record the date, deployed build if known, browser and actual r
 
 ## Local verification
 
+On 21 December 2026 (Milestone 5 `expand-feature-and-dimension-coverage` build):
+
+- **Rust, WASM ABI v11, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 164 passed (1 ignored) Rust tests; 259 native/WASM ABI v11 parity cases (103 API, 44 CLI, 13 biome grids, 7 structure maps, 42 inspections, 50 validation errors); positive and rejected fixtures for `monument`, `mansion`, `ancient_city`, `trial_chambers`, `fortress`, `bastion`, and `ruined_portal_n`; biome-restricted structure counts/clusters; cross-dimension Overworld + Nether recipes where only one dimension passes; Nether and custom-`Y` map inspection controls; and disabled unsupported controls (`End`, Nether connected areas, `pale_garden` on Java 1.21.1).
+- **Static site verification (`./scripts/build-static-site.ps1 -Verify`):** Passed for all self-contained assets under root and subpath hosting.
+
 On 21 December 2026 (Milestone 4 `continue-search-and-compare-results` build):
 
 - **Rust, WASM, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered `targetBiomeId` (`Y=64`) and measured enclosing `clusterRadius` (`measuredRadius`) parity between `GET /api/inspect` and `wasm_inspect`; restored and extended small-`max_results` and `max_time` scans matching uninterrupted scans with zero gaps, zero duplicates, and preserved favorites (including loopback HTTP 404/409 continuation recovery); pinned comparison and ledger sorting across target/spawn biome and measured conditions matching Inspector output verbatim; 67-row biome sort latency measured at **248 ms** (mobile WASM), **274 ms** (mobile native), and **292 ms** (desktop static API); keyboard navigation (`ArrowUp`/`ArrowDown`/`Home`/`End`, `[` / `]`, `Alt+Arrow*`) and **Copy visible** (exact signed 64-bit digits in visible order) vs. **Export CSV** (full scan order); and storage resilience under unavailable `localStorage` and malformed sessions with review-before-export diagnostics and scoped per-slice reset preserving valid favorites.

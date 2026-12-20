@@ -20,7 +20,7 @@ When a search stops because it reached **Max matches** or **Max time (s)** with 
 
 If browser storage is unavailable, full, or contains malformed/unsupported records, open **Storage & diagnostics** (also linked from any storage warning) to inspect per-slice health (`sessions`, `favorites`, `workspace`), review the non-sensitive JSON diagnostics before copying or exporting, and reset only the affected slice without losing unrelated data.
 
-Open **Layers** in the map toolbar to toggle **Biomes**, **Pins**, per-structure chips, **Highlights**, **Highlight biome**, and **Map style** (**Field atlas** or **Cubiomes colors**). Changing map layers never alters the evaluated qualifying counts in the inspector. Use **Expand** / **Restore** to enlarge the rectangular equal-scale map while preserving center and zoom, and open **Coordinates** to view expandable coordinates and brief Minecraft usage guidance.
+Open **Layers** in the map toolbar to toggle **Biomes**, **Pins**, per-structure chips, **Highlights**, **Highlight biome**, and **Map style** (**Field atlas** or **Cubiomes colors**). Use the map toolbar's **Dimension** (**Overworld** / **Nether**) and **Y** height controls (`−64..319` in Overworld, `0..127` in Nether) to inspect biomes and confirmed structures across dimensions without altering the evaluated qualifying counts. Unsupported options (such as **End** or connected areas in the Nether) stay disabled with an explanation. Use **Expand** / **Restore** to enlarge the rectangular equal-scale map while preserving center and zoom, and open **Coordinates** to view expandable coordinates and brief Minecraft usage guidance.
 
 ### Check any single seed & saved sessions
 

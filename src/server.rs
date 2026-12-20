@@ -132,13 +132,7 @@ fn handle(mut stream: TcpStream, jobs: &mut LoopbackJobs) -> std::io::Result<()>
                     if p.count != 1 {
                         return None;
                     }
-                    crate::recipe::inspect_seed(
-                        p.start_seed,
-                        p.version,
-                        p.mode,
-                        p.recipe,
-                        &p.rows,
-                    )
+                    crate::recipe::inspect_seed(p.start_seed, p.version, p.mode, p.recipe, &p.rows)
                 });
                 return match body {
                     Some(json) => respond(&mut stream, 200, "application/json", &json),
@@ -384,6 +378,19 @@ fn execute_structures_query(query: &str) -> (u16, String) {
     )
 }
 
+fn map_dimension(query: &str) -> Option<(crate::biome::Dimension, i16)> {
+    use crate::biome::Dimension;
+    let d = match single_query_value(query, "dimension")?.unwrap_or("overworld") {
+        "overworld" => Dimension::Overworld,
+        "nether" => Dimension::Nether,
+        _ => return None,
+    };
+    let y = single_query_value(query, "y")?
+        .unwrap_or("64")
+        .parse::<i16>()
+        .ok()?;
+    d.valid_y(y.into()).then_some((d, y))
+}
 fn parse_structures_query(query: &str) -> Option<(i64, JavaVersion, StructureMapRequest)> {
     if query.split('&').any(|pair| {
         pair.split_once('=')
@@ -401,20 +408,22 @@ fn parse_structures_query(query: &str) -> Option<(i64, JavaVersion, StructureMap
     let max_x = parse_signed_i32_value(single_query_value(query, "max_x")??)?;
     let min_z = parse_signed_i32_value(single_query_value(query, "min_z")??)?;
     let max_z = parse_signed_i32_value(single_query_value(query, "max_z")??)?;
+    let (dimension, _) = map_dimension(query)?;
     let structure_mask = match single_query_value(query, "structures")? {
         Some(raw) => parse_structures_mask(raw)?,
-        None => StructureMapRequest::ALL_STRUCTURES_MASK,
+        None => dimension.mask(),
     };
-    let request = StructureMapRequest::new(structure_mask, min_x, max_x, min_z, max_z)?;
+    let request =
+        StructureMapRequest::in_dimension(dimension, structure_mask, min_x, max_x, min_z, max_z)?;
     Some((seed, version, request))
 }
 
-fn parse_structures_mask(raw: &str) -> Option<u8> {
+fn parse_structures_mask(raw: &str) -> Option<u32> {
     if raw.is_empty() {
         return None;
     }
     let decoded = raw.replace("%2C", ",").replace("%2c", ",");
-    let mut mask = 0_u8;
+    let mut mask = 0_u32;
     for token in decoded.split(',') {
         let structure = token.parse::<OverworldStructure>().ok()?;
         let bit = StructureMapRequest::mask_for(structure);
@@ -463,7 +472,9 @@ fn parse_biomes_query(query: &str) -> Option<(i64, JavaVersion, BiomeMapRequest)
     let origin_z = parse_signed_i32_value(single_query_value(query, "z")??)?;
     let width = single_query_value(query, "width")??.parse::<u16>().ok()?;
     let height = single_query_value(query, "height")??.parse::<u16>().ok()?;
-    let request = BiomeMapRequest::new(scale, origin_x, origin_z, width, height)?;
+    let (dimension, y) = map_dimension(query)?;
+    let request =
+        BiomeMapRequest::new(scale, origin_x, origin_z, width, height)?.at(dimension, y)?;
     Some((seed, version, request))
 }
 

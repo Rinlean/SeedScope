@@ -984,6 +984,8 @@ fn biome_grid_abi_matches_oracle_and_validates_inputs() {
                 BiomeMapRequest::new(scale, origin_x, origin_z, width, height).unwrap(),
             );
             let req = BiomeGridRequest {
+                dimension: Default::default(),
+                y: 64,
                 version,
                 seed,
                 scale,
@@ -1008,6 +1010,8 @@ fn biome_grid_abi_matches_oracle_and_validates_inputs() {
 
     // Version-specific biome distinction (dark_forest in 1.21.1 vs pale_garden in 1.21.4)
     let v1 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        dimension: Default::default(),
+        y: 64,
         version: JavaVersion::V1_21_1,
         seed: 257,
         scale: 1,
@@ -1018,6 +1022,8 @@ fn biome_grid_abi_matches_oracle_and_validates_inputs() {
     })))
     .unwrap();
     let v4 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        dimension: Default::default(),
+        y: 64,
         version: JavaVersion::V1_21_4,
         seed: 257,
         scale: 1,
@@ -1044,6 +1050,8 @@ fn biome_grid_abi_matches_oracle_and_validates_inputs() {
     assert_biome_err(&[0_u8; 8], AbiErrorCode::MalformedRequest);
 
     let base = BiomeGridRequest {
+        dimension: Default::default(),
+        y: 64,
         version: JavaVersion::V1_21_4,
         seed: 2120,
         scale: 4,
@@ -1090,7 +1098,7 @@ fn structure_grid_abi_matches_oracle_and_validates_inputs() {
         for (seed, mask, min_x, max_x, min_z, max_z) in [
             (
                 2120_i64,
-                StructureMapRequest::ALL_STRUCTURES_MASK,
+                StructureMapRequest::OVERWORLD_MASK,
                 -1500,
                 1500,
                 -1500,
@@ -1106,7 +1114,7 @@ fn structure_grid_abi_matches_oracle_and_validates_inputs() {
             ),
             (
                 257_i64,
-                StructureMapRequest::ALL_STRUCTURES_MASK,
+                StructureMapRequest::OVERWORLD_MASK,
                 4000,
                 4500,
                 4000,
@@ -1118,6 +1126,7 @@ fn structure_grid_abi_matches_oracle_and_validates_inputs() {
                 StructureMapRequest::new(mask, min_x, max_x, min_z, max_z).unwrap(),
             );
             let req = StructureGridRequest {
+                dimension: Default::default(),
                 version,
                 structure_mask: mask,
                 seed,
@@ -1150,8 +1159,9 @@ fn structure_grid_abi_matches_oracle_and_validates_inputs() {
     assert_struct_err(&[0_u8; 8], AbiErrorCode::MalformedRequest);
 
     let base = StructureGridRequest {
+        dimension: Default::default(),
         version: JavaVersion::V1_21_4,
-        structure_mask: StructureMapRequest::ALL_STRUCTURES_MASK,
+        structure_mask: StructureMapRequest::OVERWORLD_MASK,
         seed: 2120,
         min_x: -512,
         max_x: 512,
@@ -1179,7 +1189,7 @@ fn structure_grid_abi_matches_oracle_and_validates_inputs() {
     );
     assert_struct_err(
         &encode_structure_request(&StructureGridRequest {
-            structure_mask: 0b1000,
+            structure_mask: 1 << 10,
             ..base
         }),
         AbiErrorCode::InvalidStructureMapRequest,
@@ -1243,7 +1253,7 @@ fn general_records_omit_hut_geometry_and_require_a_valid_condition() {
 }
 
 #[test]
-fn abi_v10_area_rows_roundtrip() {
+fn abi_v11_area_rows_roundtrip() {
     let mut raw = encode_request(&ScanRequest {
         mode: JobMode::General,
         target_kind: AbiTargetKind::CustomNether,
@@ -1260,7 +1270,7 @@ fn abi_v10_area_rows_roundtrip() {
     ];
     raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
     raw.extend(section);
-    assert_eq!(ABI_VERSION, 10);
+    assert_eq!(ABI_VERSION, 11);
     let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
     let AbiResponse::Ok { matches, .. } = scan(&raw) else {
         panic!("area scan failed")

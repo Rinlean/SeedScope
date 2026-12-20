@@ -80,7 +80,7 @@ fn main() {
             let rows = conditions
                 .as_deref()
                 .map_or_else(
-                    || Ok(filters.conditions(legacy)),
+                    || Ok(filters.clone().conditions(legacy)),
                     |json| {
                         if filters != Default::default() || legacy.is_some() {
                             return Err("cannot mix --conditions-v1 and legacy filters".to_string());

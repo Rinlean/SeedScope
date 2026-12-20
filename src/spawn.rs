@@ -284,7 +284,7 @@ fn find_near_spawn<M: Send + Sync>(
                         target_radius: recipe.target_radius,
                         ..wide
                     };
-                    if !crate::recipe::candidates(rows, seed, exact.target) {
+                    if !crate::recipe::candidates(rows, seed, exact.target, version) {
                         return None;
                     }
                     let hit = find_at(seed, exact, Some(&oracle))?;
@@ -440,7 +440,7 @@ mod tests {
                 oracle.apply_seed(row.hit.seed);
                 let target = (f64::from(row.target.0), f64::from(row.target.1));
                 oracle
-                    .matches_village_count(row.hit.seed, target, filter)
+                    .matches_village_count(row.hit.seed, target, &filter)
                     .then_some((row.hit.seed, row.target, row.hit.hut_coords()))
             })
             .collect();
@@ -454,7 +454,7 @@ mod tests {
                 version,
                 SearchFilters {
                     nearby_biome: None,
-                    village_count: Some(filter),
+                    village_count: Some(filter.clone()),
                     structure_count: None,
                     structure_cluster: None,
                     biome_diversity: None,
@@ -549,7 +549,7 @@ mod tests {
                 oracle.apply_seed(row.hit.seed);
                 let target = (f64::from(row.target.0), f64::from(row.target.1));
                 oracle
-                    .matches_structure_count(row.hit.seed, target, filter)
+                    .matches_structure_count(row.hit.seed, target, &filter)
                     .then_some((row.hit.seed, row.target, row.hit.hut_coords()))
             })
             .collect();
@@ -562,7 +562,7 @@ mod tests {
                 recipe,
                 version,
                 SearchFilters {
-                    structure_count: Some(filter),
+                    structure_count: Some(filter.clone()),
                     ..SearchFilters::default()
                 },
                 Some(workers),
@@ -595,7 +595,7 @@ mod tests {
                 oracle.apply_seed(row.hit.seed);
                 let target = (f64::from(row.target.0), f64::from(row.target.1));
                 oracle
-                    .matches_structure_cluster(row.hit.seed, target, filter)
+                    .matches_structure_cluster(row.hit.seed, target, &filter)
                     .then_some((row.hit.seed, row.target, row.hit.hut_coords()))
             })
             .collect();
@@ -608,7 +608,7 @@ mod tests {
                 recipe,
                 version,
                 SearchFilters {
-                    structure_cluster: Some(filter),
+                    structure_cluster: Some(filter.clone()),
                     ..SearchFilters::default()
                 },
                 Some(workers),
