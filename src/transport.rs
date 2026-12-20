@@ -61,6 +61,25 @@ enum Row {
         #[serde(default, deserialize_with = "patch_radius")]
         radius: Option<u16>,
     },
+    Height {
+        #[serde(default)]
+        dimension: Dimension,
+        min_y: i16,
+        max_y: i16,
+    },
+    Elevation {
+        #[serde(default)]
+        dimension: Dimension,
+        radius: u16,
+        min_y: i16,
+        max_y: i16,
+    },
+    Flatness {
+        #[serde(default)]
+        dimension: Dimension,
+        radius: u16,
+        max_spread: u16,
+    },
     Island {
         #[serde(default)]
         dimension: Dimension,
@@ -189,6 +208,26 @@ impl Row {
                 },
                 minimum,
             },
+            Row::Height {
+                dimension: Dimension::Overworld,
+                min_y,
+                max_y,
+            } => Condition::Height { min_y, max_y },
+            Row::Elevation {
+                dimension: Dimension::Overworld,
+                radius,
+                min_y,
+                max_y,
+            } => Condition::Elevation {
+                radius,
+                min_y,
+                max_y,
+            },
+            Row::Flatness {
+                dimension: Dimension::Overworld,
+                radius,
+                max_spread,
+            } => Condition::Flatness { radius, max_spread },
             Row::Island {
                 dimension: Dimension::Overworld,
                 minimum,
@@ -238,7 +277,11 @@ impl Row {
                         .map(CenterBiome::id),
                 ),
             ),
-            Row::Patch { .. } | Row::Island { .. } => return None,
+            Row::Patch { .. }
+            | Row::Island { .. }
+            | Row::Height { .. }
+            | Row::Elevation { .. }
+            | Row::Flatness { .. } => return None,
         })
     }
 }
@@ -266,9 +309,30 @@ pub fn parse_conditions_v1(json: &str, version: JavaVersion) -> Result<Vec<Condi
             serde_json::from_str::<Row>(r.get())
                 .ok()
                 .and_then(|row| row.convert(version))
-                .ok_or_else(|| format!("invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island require overworld)", i + 1))
+                .ok_or_else(|| format!("invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island and terrain measurements require overworld)", i + 1))
         })
         .collect::<Result<Vec<_>, _>>()?;
     crate::validate_conditions(&rows, None, false, version)?;
     Ok(rows)
+}
+
+#[test]
+fn terrain_requires_overworld() {
+    for row in [
+        r#""kind":"height","min_y":-64,"max_y":320"#,
+        r#""kind":"elevation","radius":128,"min_y":-64,"max_y":320"#,
+        r#""kind":"flatness","radius":4,"max_spread":0"#,
+    ] {
+        for dimension in ["overworld", "nether"] {
+            let json = format!(r#"[{{{row},"dimension":"{dimension}"}}]"#);
+            let result = parse_conditions_v1(&json, JavaVersion::default());
+            if dimension == "nether" {
+                assert!(result
+                    .unwrap_err()
+                    .contains("terrain measurements require overworld"));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
 }

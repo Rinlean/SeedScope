@@ -18,7 +18,7 @@ use crate::{
     Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 11;
+pub const ABI_VERSION: u32 = 12;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 32;
@@ -627,6 +627,21 @@ fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
                 biomes: decode_biomes(count, ids, version, dimension)?,
             })
         }
+        (7, &[a, b, c, d]) if dimension == Dimension::Overworld => Some(Condition::Height {
+            min_y: i16::from_le_bytes([a, b]),
+            max_y: i16::from_le_bytes([c, d]),
+        }),
+        (8, &[r, s, a, b, c, d]) if dimension == Dimension::Overworld => {
+            Some(Condition::Elevation {
+                radius: u16::from_le_bytes([r, s]),
+                min_y: i16::from_le_bytes([a, b]),
+                max_y: i16::from_le_bytes([c, d]),
+            })
+        }
+        (9, &[r, s, a, b]) if dimension == Dimension::Overworld => Some(Condition::Flatness {
+            radius: u16::from_le_bytes([r, s]),
+            max_spread: u16::from_le_bytes([a, b]),
+        }),
         (6, &[a, b, c, d]) if dimension == Dimension::Overworld => Some(Condition::Island {
             minimum: u16::from_le_bytes([a, b]),
             maximum: u16::from_le_bytes([c, d]),

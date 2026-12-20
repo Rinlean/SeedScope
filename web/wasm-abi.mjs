@@ -4,7 +4,7 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 11;
+export const ABI_VERSION = 12;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 32;
@@ -124,7 +124,7 @@ const netherIds = new Map([
 ]);
 const rules = ["any", "all", "only", "none"];
 const shapes = ["circle", "square"];
-const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island"];
+const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island", "height", "elevation", "flatness"];
 
 export function supportsBiome(name, version, dimension = "overworld") {
   if (dimension === "nether") return netherIds.has(name);
@@ -164,7 +164,21 @@ export function parseConditionsV1(json, version = "1.21.4") {
     if (!nether && dimension !== "overworld") fail("Unsupported dimension.");
     if (row.dimension !== undefined) out.dimension = dimension;
     if (nether && ["patch", "island"].includes(kind)) fail("Connected areas require the Overworld.");
-    if (kind === "patch") {
+    if (["height", "elevation", "flatness"].includes(kind)) {
+      if (nether) fail("Terrain measurements require the Overworld.");
+      if (kind !== "height") {
+        check("radius", radius, 4, 128);
+        out.radius = radius;
+      }
+      if (kind === "flatness") {
+        check("max_spread", row.max_spread, 0, 384);
+        out.max_spread = row.max_spread;
+      } else {
+        check("min_y", row.min_y, -64, 320);
+        check("max_y", row.max_y, row.min_y, 320);
+        Object.assign(out, {min_y: row.min_y, max_y: row.max_y});
+      }
+    } else if (kind === "patch") {
       check("minimum", minimum, 1, 258);
       if (row.scope === "nearby") {
         check("radius", radius, 1, 127);
@@ -227,7 +241,14 @@ function encodeConditions(json, version) {
     const nether = row.dimension === "nether";
     const ids = nether ? netherIds : biomeIds;
     bytes.push(kinds.indexOf(row.kind) | (nether ? 128 : 0));
-    if (row.kind === "patch") {
+    if (row.kind === "height" || row.kind === "elevation") {
+      if (row.kind === "elevation") word(row.radius);
+      word(row.min_y);
+      word(row.max_y);
+    } else if (row.kind === "flatness") {
+      word(row.radius);
+      word(row.max_spread);
+    } else if (row.kind === "patch") {
       bytes.push(row.scope === "target" ? 0 : 1, row.radius ?? 0);
       word(row.minimum);
       bytes.push(row.biomes.length, ...row.biomes.map(n => ids.get(n)));

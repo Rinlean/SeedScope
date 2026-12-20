@@ -35,6 +35,19 @@ pub enum Condition {
         minimum: u16,
         maximum: u16,
     },
+    Height {
+        min_y: i16,
+        max_y: i16,
+    },
+    Elevation {
+        radius: u16,
+        min_y: i16,
+        max_y: i16,
+    },
+    Flatness {
+        radius: u16,
+        max_spread: u16,
+    },
     Count(StructureCountFilter),
     Cluster(StructureClusterFilter),
 }
@@ -47,7 +60,11 @@ impl Condition {
             | Self::Diversity { dimension, .. } => *dimension,
             Self::Count(f) => f.structure().dimension(),
             Self::Cluster(f) => f.structure().dimension(),
-            Self::Patch { .. } | Self::Island { .. } => Dimension::Overworld,
+            Self::Patch { .. }
+            | Self::Island { .. }
+            | Self::Height { .. }
+            | Self::Elevation { .. }
+            | Self::Flatness { .. } => Dimension::Overworld,
         }
     }
     fn restriction(&self) -> Option<&[u8]> {
@@ -142,7 +159,23 @@ pub fn validate_conditions(
                     .iter()
                     .all(|b| CenterBiome::in_dimension(b.id(), version, dim).is_some())
         };
+        let valid_range = |lo: i16, hi: i16| -64 <= lo && lo <= hi && hi <= 320;
+        let valid_radius = |r: u16| {
+            (4..=128).contains(&r) && target.is_none_or(|t| circle(r, 64).supports_target(t))
+        };
         let valid = match row {
+            Condition::Height { min_y, max_y } => {
+                valid_range(*min_y, *max_y)
+                    && target.is_none_or(|t| circle(0, 64).supports_target(t))
+            }
+            Condition::Elevation {
+                radius,
+                min_y,
+                max_y,
+            } => valid_radius(*radius) && valid_range(*min_y, *max_y),
+            Condition::Flatness { radius, max_spread } => {
+                valid_radius(*radius) && *max_spread <= 384
+            }
             Condition::Target { selection, y, .. } => {
                 valid_biomes(&selection.biomes)
                     && dim.valid_y(*y)
@@ -402,6 +435,36 @@ pub(crate) fn inspect_seed(
         let target = dim.target(target);
         let dimension = dim.name();
         let passed = match row {
+            Condition::Height { min_y, max_y } => {
+                let y = oracle.approx_surface_height(target);
+                let ok = in_range(y, *min_y, *max_y);
+                write!(conds_json,r#"{{"index":{number},"kind":"height","passed":{ok},"observedY":{y},"minY":{min_y},"maxY":{max_y}"#).unwrap();
+                ok
+            }
+            Condition::Elevation { radius, .. } | Condition::Flatness { radius, .. } => {
+                let s = oracle.sample_surface_stats(target, *radius);
+                let ok = match row {
+                    Condition::Elevation { min_y, max_y, .. } => {
+                        write!(
+                            conds_json,
+                            r#"{{"index":{number},"kind":"elevation","minY":{min_y},"maxY":{max_y}"#
+                        )
+                        .unwrap();
+                        in_range(s.median_y, *min_y, *max_y)
+                    }
+                    Condition::Flatness { max_spread, .. } => {
+                        write!(
+                            conds_json,
+                            r#"{{"index":{number},"kind":"flatness","maxSpread":{max_spread}"#
+                        )
+                        .unwrap();
+                        s.spread <= f32::from(*max_spread)
+                    }
+                    _ => unreachable!(),
+                };
+                write!(conds_json,r#","passed":{ok},"radius":{radius},"medianY":{},"minObservedY":{},"maxObservedY":{},"spread":{},"sampleCount":{}"#,s.median_y,s.min_y,s.max_y,s.spread,s.sample_count).unwrap();
+                ok
+            }
             Condition::Target { selection, y, .. } => {
                 let observed = oracle.biome_at_target(target, *y);
                 let in_sel = selection.biomes.iter().any(|b| b.id() == observed);
@@ -675,6 +738,10 @@ fn eval_hut_gate(
     }
 }
 
+fn in_range(y: f32, min: i16, max: i16) -> bool {
+    (f32::from(min)..=f32::from(max)).contains(&y)
+}
+
 pub(crate) fn matches(
     rows: &[Condition],
     oracle: &mut BiomeOracle,
@@ -691,6 +758,21 @@ pub(crate) fn matches(
         }
         let target = dim.target(target);
         match row {
+            Condition::Height { min_y, max_y } => {
+                in_range(oracle.approx_surface_height(target), *min_y, *max_y)
+            }
+            Condition::Elevation {
+                radius,
+                min_y,
+                max_y,
+            } => in_range(
+                oracle.sample_surface_stats(target, *radius).median_y,
+                *min_y,
+                *max_y,
+            ),
+            Condition::Flatness { radius, max_spread } => {
+                oracle.sample_surface_stats(target, *radius).spread <= f32::from(*max_spread)
+            }
             Condition::Patch { .. } | Condition::Island { .. } => oracle
                 .area_window(target, &mut sampled)
                 .is_some_and(|(cells, traversal)| {
@@ -1073,6 +1155,80 @@ fn mixed_dimensions_project_targets_and_inspect_after_failure() {
                 }
             }
             rows.reverse();
+        }
+    }
+}
+
+#[test]
+fn terrain_boundaries() {
+    for v in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(v);
+        oracle.apply_seed(0);
+        // Exact integer observations at quart centers exercise equality and the odd median.
+        for d in [0, 1] {
+            for row in [
+                Condition::Height {
+                    min_y: 66 + d,
+                    max_y: 320,
+                },
+                Condition::Height {
+                    min_y: -64,
+                    max_y: 66 - d,
+                },
+                Condition::Elevation {
+                    radius: 4,
+                    min_y: 66 + d,
+                    max_y: 320,
+                },
+                Condition::Elevation {
+                    radius: 4,
+                    min_y: -64,
+                    max_y: 66 - d,
+                },
+            ] {
+                assert_eq!(matches(&[row], &mut oracle, 0, (-398., -118.)), d == 0);
+            }
+            let flat = Condition::Flatness {
+                radius: 4,
+                max_spread: 4 - d as u16,
+            };
+            assert_eq!(matches(&[flat], &mut oracle, 0, (-398., 226.)), d == 0);
+        }
+        for (t, point, median, spread) in [
+            ((-12800., -11136.), 64, 63, 17),
+            ((-12800., -9088.), 66, 66, 4),
+            ((-12544., -7040.), 196, 194, 14),
+        ] {
+            let mut check = |row, expected| {
+                assert!(validate_conditions(std::slice::from_ref(&row), Some(t), true, v).is_ok());
+                assert_eq!(matches(&[row], &mut oracle, 0, t), expected);
+            };
+            for (lo, hi, pass) in [(0, 1, true), (1, 1, false), (0, 0, false)] {
+                check(
+                    Condition::Height {
+                        min_y: point + lo,
+                        max_y: point + hi,
+                    },
+                    pass,
+                );
+                check(
+                    Condition::Elevation {
+                        radius: 32,
+                        min_y: median + lo,
+                        max_y: median + hi,
+                    },
+                    pass,
+                );
+            }
+            for d in [0, 1] {
+                check(
+                    Condition::Flatness {
+                        radius: 32,
+                        max_spread: spread - d,
+                    },
+                    d == 0,
+                );
+            }
         }
     }
 }

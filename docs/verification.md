@@ -41,6 +41,11 @@ For each release, record the date, deployed build if known, browser and actual r
 
 ## Local verification
 
+On 21 December 2026 (Milestone 6 `verify-terrain-measurements` build):
+
+- **Rust, WASM ABI v12, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 168 passed (1 ignored) Rust tests; 400 native/WASM ABI v12 parity cases (147 API, 88 CLI, 13 biome grids, 7 structure maps, 86 inspections, 59 validation errors); coast (`beach`), mountain (`frozen_peaks`), and plains (`plains`) surface-height, median-elevation, and flatness-spread fixtures plus exact integer boundary pass/reject checks across Java 1.21.1 and 1.21.4; Overworld-only terrain gating (rejecting Nether); and Workshop UI terrain search, inspection breakdown, pinned comparison, and ledger sorting. Note: `mapApproxHeight` is a Cubiomes climate-noise spline estimate; live Minecraft world error measurements remain unverified until in-game world checks are recorded.
+- **Static site verification (`./scripts/build-static-site.ps1 -Verify`):** Passed for all self-contained assets under root and subpath hosting.
+
 On 21 December 2026 (Milestone 5 `expand-feature-and-dimension-coverage` build):
 
 - **Rust, WASM ABI v11, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 164 passed (1 ignored) Rust tests; 259 native/WASM ABI v11 parity cases (103 API, 44 CLI, 13 biome grids, 7 structure maps, 42 inspections, 50 validation errors); positive and rejected fixtures for `monument`, `mansion`, `ancient_city`, `trial_chambers`, `fortress`, `bastion`, and `ruined_portal_n`; biome-restricted structure counts/clusters; cross-dimension Overworld + Nether recipes where only one dimension passes; Nether and custom-`Y` map inspection controls; and disabled unsupported controls (`End`, Nether connected areas, `pale_garden` on Java 1.21.1).

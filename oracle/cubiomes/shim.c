@@ -143,3 +143,9 @@ int oracle_java_nether_biome(const char *name, int patch) {
     }
     return none;
 }
+
+int oracle_approx_surface_heights(const void *handle, float *out_y, int qx, int qz, int width, int height) {
+    const Generator *g = (const Generator *)handle;
+    if (!g || !out_y || width <= 0 || height <= 0 || g->dim != DIM_OVERWORLD) return 1;
+    return mapApproxHeight(out_y, NULL, g, NULL, qx, qz, width, height);
+}

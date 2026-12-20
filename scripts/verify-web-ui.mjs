@@ -1396,6 +1396,80 @@ try {
     })()`);
   }
 
+  for (const targetName of Object.keys(targets)) {
+    await openTarget(targetName);
+    await openRecipe();
+    await evalExpr(targetName + "/terrain", `(async () => {
+      const $ = id => document.getElementById(id);
+      const wait = async (predicate, label) => {
+        for (let i = 0; i < 200; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        throw Error(label + ": " + $("inspection-breakdown").textContent + $("engine-notice").textContent);
+      };
+      const fill = (maxSpread, min = 64, max = 68, count = 1) => window.__fillForm({
+        target:"custom", x:-12800, z:-9088, mode:"general", startSeed:"0", count,
+        conditions:[
+          {kind:"height", min_y:min, max_y:max},
+          {kind:"elevation", radius:32, min_y:min, max_y:max},
+          {kind:"flatness", radius:32, max_spread:maxSpread}
+        ]
+      });
+      const labels = ["Surface height", "Median elevation", "Terrain spread"];
+      const expected = ["66.34", "66.19", "3.83"];
+      for (const limit of [4, 3]) {
+        fill(limit);
+        for (const row of $("condition-rows").children) {
+          if (!row.querySelector("[data-key=dimension]").disabled ||
+              !row.querySelector("option[value=nether]").disabled ||
+              !row.textContent.includes("unavailable in the Nether")) throw Error(row.textContent);
+        }
+        $("check-seed-input").value = "0";
+        $("check-seed-button").click();
+        const verdict = limit === 4 ? "Match" : "Missed";
+        await wait(() => $("result-inspection-heading").textContent.includes("Checked seed · " + verdict) &&
+          $("inspection-breakdown").textContent.includes("≤" + limit + " blocks"), verdict);
+        const rows = $("inspection-breakdown").querySelectorAll(".condition-eval-row");
+        expected.forEach((value, i) => {
+          const text = rows[i].textContent;
+          if (!text.includes(labels[i]) || !text.includes(value + " blocks") ||
+              !text.includes("Cubiomes spline surface estimate") ||
+              !rows[i].querySelector(i === 2 && limit === 3 ? ".fail" : ".pass") ||
+              (i && !text.includes("Min Y=64.14, max Y=67.97")) ||
+              (i && !text.includes("208 samples"))) throw Error(text);
+        });
+        $("start-search").click();
+        await window.__waitSettled();
+        if ($("results-body").rows.length !== (limit === 4 ? 1 : 0)) throw Error("Terrain search " + verdict);
+      }
+
+      fill(384, -64, 320, 8);
+      $("start-search").click();
+      await window.__waitSettled();
+      $("view-matches").click();
+      $("inspect-seed-0").click();
+      await wait(() => $("inspection-breakdown").textContent.includes("≤384 blocks"), "Inspect match");
+      $("pin-seed").click();
+      $("next-match").click();
+      await wait(() => $("comparison-detail").children.length === 2 &&
+        expected.every(value => $("comparison-detail").firstElementChild.textContent.includes(value + " blocks")), "Pinned terrain");
+      const sort = $("ledger-sort");
+      for (const [i, key] of ["height_0", "elevation_1", "flatness_2"].entries()) {
+        sort.value = key;
+        if (!sort.selectedOptions[0]?.textContent.includes(labels[i])) throw Error(key);
+        sort.dispatchEvent(new Event("change"));
+        await wait(() => !$("measurement-status").textContent, key);
+        const rows = [...$("results-body").rows];
+        const values = rows.map(row => parseFloat(row.querySelector(".metric-cell").textContent));
+        if (rows.length !== 8 || !values.every((v, j) => Number.isFinite(v) && (!j || values[j-1] <= v)) ||
+            !rows.find(row => row.dataset.index === "0").querySelector(".metric-cell").textContent.includes(expected[i] + " blocks"))
+          throw Error(key + ": " + values);
+      }
+    })()`);
+    console.log("ok terrain-" + targetName);
+  }
+
   let referenceMap;
   for (const targetName of Object.keys(targets)) {
     await openTarget(targetName);
