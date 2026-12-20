@@ -1270,7 +1270,7 @@ fn abi_v12_area_rows_roundtrip() {
     ];
     raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
     raw.extend(section);
-    assert_eq!(ABI_VERSION, 12);
+    assert_eq!(ABI_VERSION, 13);
     let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
     let AbiResponse::Ok { matches, .. } = scan(&raw) else {
         panic!("area scan failed")
@@ -1329,5 +1329,106 @@ fn terrain_rows_roundtrip_and_reject_nether_tags() {
         let mut bad = raw.clone();
         bad[tag] |= 128;
         assert!(matches!(scan(&bad), AbiResponse::Err { .. }));
+    }
+}
+
+#[test]
+fn abi_v13_slime_cluster_rows_roundtrip_inspect_and_reject_nether() {
+    use mc_seed_finder::slime::{inspect_slime_cluster, SlimeClusterFilter};
+    use mc_seed_finder::wasm_abi::handle_inspect;
+
+    let seed = 0_i64;
+    let probe = SlimeClusterFilter::new(4, 128, 128).unwrap();
+    let insp = inspect_slime_cluster(seed, 0.0, 0.0, &probe);
+    let measured = insp
+        .measured_radius
+        .expect("seed 0 has >= 4 slime chunks in r=128");
+    assert!(measured > 16.0, "expected measured > 16, got {measured}");
+    let pass_r = measured.ceil() as u16;
+    let fail_r = pass_r - 1;
+
+    let make_wire = |minimum: u16, radius: u16, cluster_radius: u16, tag: u8| {
+        let mut raw = encode_request(&ScanRequest {
+            mode: JobMode::General,
+            target_kind: AbiTargetKind::Origin,
+            target_radius: 0.0,
+            hut_radius: 0.0,
+            ..base_request(seed, 1)
+        });
+        let mut section = Vec::new();
+        section.extend_from_slice(&1_u16.to_le_bytes()); // row count
+        section.extend_from_slice(&7_u16.to_le_bytes()); // row byte length (1 tag + 6 payload)
+        section.push(tag);
+        section.extend_from_slice(&minimum.to_le_bytes());
+        section.extend_from_slice(&radius.to_le_bytes());
+        section.extend_from_slice(&cluster_radius.to_le_bytes());
+        raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
+        raw.extend(section);
+        raw
+    };
+
+    // Pass at ceil(measured_radius)
+    let pass_wire = make_wire(4, 128, pass_r, 10);
+    let AbiResponse::Ok { matches, .. } = decode_response(&handle_scan(&pass_wire)).unwrap() else {
+        panic!("expected Ok for passing slime_cluster");
+    };
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].seed, seed);
+
+    let pass_json = handle_inspect(&pass_wire).expect("inspect JSON for passing slime_cluster");
+    assert!(pass_json.contains(r#""kind":"slime_cluster""#));
+    assert!(pass_json.contains(r#""passed":true"#));
+    assert!(pass_json.contains(r#""dimension":"overworld""#));
+
+    // Reject at 1 block tighter
+    let fail_wire = make_wire(4, 128, fail_r, 10);
+    let AbiResponse::Ok { matches, .. } = decode_response(&handle_scan(&fail_wire)).unwrap() else {
+        panic!("expected Ok for rejecting slime_cluster");
+    };
+    assert!(matches.is_empty());
+
+    let fail_json = handle_inspect(&fail_wire).expect("inspect JSON for rejecting slime_cluster");
+    assert!(fail_json.contains(r#""kind":"slime_cluster""#));
+    assert!(fail_json.contains(r#""passed":false"#));
+    assert!(!fail_json.contains(r#""measuredRadius":null"#));
+    assert!(!fail_json.contains(r#""afk":null"#));
+
+    // Reject Nether tag (10 | 128)
+    let nether_wire = make_wire(4, 128, pass_r, 10 | 128);
+    assert!(matches!(
+        decode_response(&handle_validate(&nether_wire)).unwrap(),
+        AbiResponse::Err {
+            code: AbiErrorCode::MalformedRequest,
+            ..
+        }
+    ));
+    assert!(matches!(
+        decode_response(&handle_scan(&nether_wire)).unwrap(),
+        AbiResponse::Err {
+            code: AbiErrorCode::MalformedRequest,
+            ..
+        }
+    ));
+
+    // Reject out-of-range parameters
+    for (min, rad, cr) in [
+        (0, 128, 64),
+        (65, 128, 64),
+        (3, 15, 64),
+        (3, 513, 64),
+        (3, 128, 15),
+        (3, 128, 129),
+    ] {
+        let bad_wire = make_wire(min, rad, cr, 10);
+        assert!(
+            matches!(
+                decode_response(&handle_validate(&bad_wire)).unwrap(),
+                AbiResponse::Err {
+                    code: AbiErrorCode::MalformedRequest,
+                    ..
+                }
+            ),
+            "expected MalformedRequest for ({min}, {rad}, {cr})"
+        );
     }
 }

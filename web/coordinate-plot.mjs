@@ -8,6 +8,25 @@ const ZOOM_STEP = 1.5;
 const PAN_DEBOUNCE_MS = 110;
 const SAFE_BLOCK_LIMIT = 2_147_480_000;
 const MAX_STRUCTURE_SPAN = 16_384;
+const MAX_SLIME_VIEW_SPAN = 2048;
+
+export function isSlimeChunk(seed, cx, cz) {
+  const s = typeof seed === "bigint" ? seed : BigInt(seed);
+  const x = cx | 0;
+  const z = cz | 0;
+  const a = BigInt(Math.imul(Math.imul(x, x), 4987142));
+  const b = BigInt(Math.imul(x, 5947611));
+  const c = BigInt(Math.imul(z, z)) * 4392871n;
+  const d = BigInt(Math.imul(z, 389711));
+  const slimeSeed = BigInt.asIntN(64, s + a + b + c + d) ^ 987234911n;
+  let state = (slimeSeed ^ 0x5deece66dn) & ((1n << 48n) - 1n);
+  while (true) {
+    state = (state * 0x5deece66dn + 0xbn) & ((1n << 48n) - 1n);
+    const bits = Number(state >> 17n);
+    const val = bits % 10;
+    if (((bits - val + 9) | 0) >= 0) return val === 0;
+  }
+}
 
 const OVERWORLD_STRUCTURES = Object.freeze([
   "village",
@@ -456,6 +475,7 @@ export function disposeCoordinatePlot(mount) {
     mount.__plotDispose();
     mount.__plotDispose = null;
   }
+  if (mount) mount.__plotUpdateSlimeOverlay = null;
 }
 
 export function renderCoordinatePlot(mount, coordinates, options = {}) {
@@ -469,9 +489,17 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     heights = { overworld: 64, nether: 64 },
     sampleBiomes = null,
     sampleStructures = null,
+    farmAfk = null,
+    slimeChunks = null,
+    hasSlimeCondition = false,
+    showSlimeChunks = undefined,
   } = options;
   const nether = dimension === "nether";
   const kinds = structureKinds(dimension);
+  const recipeHasSlime = Boolean(
+    hasSlimeCondition || sourceRecipe?.conditions?.some((row) => row.kind === "slime_cluster"),
+  );
+  const seedBigInt = seed !== null ? (typeof seed === "bigint" ? seed : BigInt(seed)) : null;
   const recipe = sourceRecipe && {
     ...sourceRecipe,
     ...(nether && { mode: "general", spawnRadius: 0, centerBiome: "" }),
@@ -508,6 +536,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     showBiomes: Boolean(sampleBiomes && seed !== null),
     showHighlights: true,
     showStructures: Boolean(sampleStructures && seed !== null),
+    showSlimeChunks: !nether && seed !== null && (showSlimeChunks ?? recipeHasSlime),
     enabledStructures: new Set(kinds),
     highlightValue: "",
     hoveredWorld: null,
@@ -534,10 +563,20 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     dragMoved: false,
   };
 
+  const slimeState = {
+    farmAfk,
+    slimeChunks,
+    matchedChunkKeys: new Set((slimeChunks ?? []).map(([cx, cz]) => `${cx},${cz}`)),
+    farmAfkMarker: null,
+    farmAfkItem: null,
+    afkRingNoteItem: null,
+  };
+
   const field = doc.createElement("div");
   field.className = "plot-field";
   field.dataset.biomeState = mapState.showBiomes ? "loading" : "idle";
   field.dataset.structureState = mapState.showStructures ? "loading" : "idle";
+  field.dataset.slimeState = nether ? "disabled" : mapState.showSlimeChunks ? "ready" : "hidden";
   field.dataset.structureCount = "0";
 
   const toolbar = doc.createElement("div");
@@ -566,6 +605,15 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   if (!sampleBiomes || seed === null) biomesBtn.disabled = true;
   const structuresBtn = makeToolButton("Pins", "toggle-structures", "Toggle confirmed Overworld structure pins", mapState.showStructures);
   if (!sampleStructures || seed === null) structuresBtn.disabled = true;
+  const slimeBtn = makeToolButton("Slime chunks", "toggle-slime", "Toggle Overworld slime chunks layer", !nether && mapState.showSlimeChunks);
+  slimeBtn.dataset.layer = "slime";
+  if (nether) {
+    slimeBtn.disabled = true;
+    slimeBtn.title = "Slime chunks are Overworld-only";
+    slimeBtn.setAttribute("aria-pressed", "false");
+  } else if (seed === null) {
+    slimeBtn.disabled = true;
+  }
   const highlightsBtn = makeToolButton("Highlights", "toggle-highlights", "Toggle match highlights", mapState.showHighlights);
   const expand = makeToolButton("Expand map", "expand", "Expand map");
   expand.id = "expand-map";
@@ -606,7 +654,15 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   Object.assign(height, { min: nether ? 0 : -64, max: nether ? 127 : 319, value: heights[dimension] });
   selector.onchange = () => {
     const expanded = expand.getAttribute("aria-expanded") === "true";
-    renderCoordinatePlot(mount, coordinates, { ...options, dimension: selector.value, heights, expanded });
+    renderCoordinatePlot(mount, coordinates, {
+      ...options,
+      dimension: selector.value,
+      heights,
+      expanded,
+      farmAfk: slimeState.farmAfk,
+      slimeChunks: slimeState.slimeChunks,
+      hasSlimeCondition: recipeHasSlime,
+    });
     mount.querySelector("#map-dimension").focus({ preventScroll: true });
   };
   height.onchange = () => {
@@ -701,7 +757,11 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   scaleEl.className = "plot-scale";
   const readoutEl = doc.createElement("p");
   readoutEl.className = "plot-readout";
-  footer.append(scaleEl, readoutEl);
+  const slimeNoteEl = doc.createElement("p");
+  slimeNoteEl.className = "plot-slime-note";
+  slimeNoteEl.textContent = "Zoom in (≤2,048 blocks) to view slime chunks";
+  slimeNoteEl.hidden = true;
+  footer.append(scaleEl, readoutEl, slimeNoteEl);
 
   const retry = doc.createElement("button");
   retry.type = "button";
@@ -740,7 +800,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     layers.hidden = !layers.hidden;
     layerToggle.setAttribute("aria-expanded", String(!layers.hidden));
   };
-  layers.append(biomesBtn, structuresBtn, highlightsBtn, paletteLabel, highlightBar, structureBar);
+  layers.append(biomesBtn, structuresBtn, slimeBtn, highlightsBtn, paletteLabel, highlightBar, structureBar);
   const note = doc.createElement("small");
   note.textContent = (nether ? "Overworld structures and hut layers are hidden in the Nether. " : "") +
     "Pins show all starts. Check biome-restricted matches in the Inspector.";
@@ -810,6 +870,62 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     rowButtons.push(rowBtn);
     rowBiomeBadges.push(biomeBadge);
   }
+
+  function syncFarmAfkUi() {
+    slimeState.farmAfkMarker?.remove();
+    slimeState.farmAfkMarker = null;
+    slimeState.farmAfkItem?.remove();
+    slimeState.farmAfkItem = null;
+    slimeState.afkRingNoteItem?.remove();
+    slimeState.afkRingNoteItem = null;
+
+    const hasWitchAfk = points.some((p) => p.kind === "afk");
+    const activeFarmAfk = !nether && !hasWitchAfk ? slimeState.farmAfk : null;
+    if (activeFarmAfk) {
+      const label = activeFarmAfk.label ?? "Slime AFK";
+      const rx = Number(activeFarmAfk.x.toFixed(1));
+      const rz = Number(activeFarmAfk.z.toFixed(1));
+      const marker = doc.createElement("span");
+      marker.className = "plot-marker plot-marker--afk";
+      marker.dataset.farmAfk = "true";
+      marker.title = `${label} (X ${rx}, Z ${rz})`;
+      grid.append(marker);
+      slimeState.farmAfkMarker = marker;
+
+      const item = doc.createElement("li");
+      const rowBtn = doc.createElement("button");
+      rowBtn.type = "button";
+      rowBtn.className = "plot-coordinate-btn";
+      rowBtn.setAttribute("aria-label", `Center map on ${label} at X ${rx}, Z ${rz}`);
+      const symbol = doc.createElement("span");
+      symbol.className = "plot-marker plot-marker--afk";
+      symbol.setAttribute("aria-hidden", "true");
+      const name = doc.createElement("strong");
+      name.textContent = label;
+      const value = doc.createElement("code");
+      value.textContent = `X ${rx}, Z ${rz}`;
+      rowBtn.append(symbol, name, " ", value);
+      rowBtn.addEventListener("mouseenter", () => marker.classList.add("is-hovered"));
+      rowBtn.addEventListener("mouseleave", () => marker.classList.remove("is-hovered"));
+      rowBtn.addEventListener("click", () => {
+        mapState.selectedPinKey = null;
+        mapState.selectedPointIndex = null;
+        setView(activeFarmAfk.x, activeFarmAfk.z, view.halfSpan, { immediate: true });
+      });
+      item.append(rowBtn);
+      legend.append(item);
+      slimeState.farmAfkItem = item;
+    }
+
+    if (!nether && (hasWitchAfk || activeFarmAfk)) {
+      const noteItem = doc.createElement("li");
+      noteItem.className = "plot-afk-ring-note";
+      noteItem.textContent = "Rings: 24-block no-spawn / 128-block despawn (horizontal)";
+      legend.append(noteItem);
+      slimeState.afkRingNoteItem = noteItem;
+    }
+  }
+  syncFarmAfkUi();
 
   function toPercentX(worldX) {
     return 50 + 50 * ((worldX - view.centerX) / view.halfWidth);
@@ -906,6 +1022,44 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     const viewMinZ = view.centerZ - view.halfSpan;
     const viewMaxZ = view.centerZ + view.halfSpan;
 
+    // Render Overworld slime chunks beneath grid lines, rings, and markers.
+    const slimeZoomedOut = !nether && mapState.showSlimeChunks
+      && Math.max(view.halfWidth, view.halfSpan) * 2 > MAX_SLIME_VIEW_SPAN;
+    slimeNoteEl.hidden = !slimeZoomedOut;
+    field.dataset.slimeState = nether
+      ? "disabled"
+      : !mapState.showSlimeChunks
+        ? "hidden"
+        : slimeZoomedOut
+          ? "zoom-out"
+          : "ready";
+    if (!nether && mapState.showSlimeChunks && seedBigInt !== null && !slimeZoomedOut) {
+      const minCx = Math.floor(viewMinX / 16);
+      const maxCx = Math.floor(viewMaxX / 16);
+      const minCz = Math.floor(viewMinZ / 16);
+      const maxCz = Math.floor(viewMaxZ / 16);
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const y0 = toPercentZ(cz * 16);
+        const h = toPercentZ((cz + 1) * 16) - y0;
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          if (!isSlimeChunk(seedBigInt, cx, cz)) continue;
+          const x0 = toPercentX(cx * 16);
+          const w = toPercentX((cx + 1) * 16) - x0;
+          const rect = doc.createElementNS(SVG_NS, "rect");
+          const isMatch = mapState.showHighlights && slimeState.matchedChunkKeys.has(`${cx},${cz}`);
+          rect.setAttribute(
+            "class",
+            isMatch ? "plot-slime-chunk plot-slime-chunk--match" : "plot-slime-chunk",
+          );
+          rect.setAttribute("x", x0.toFixed(3));
+          rect.setAttribute("y", y0.toFixed(3));
+          rect.setAttribute("width", w.toFixed(3));
+          rect.setAttribute("height", h.toFixed(3));
+          fragment.append(rect);
+        }
+      }
+    }
+
     const ticks = doc.createDocumentFragment();
     function tick(axis, value, percent) {
       // Align labels with alternate grid lines and leave space for both corners.
@@ -946,10 +1100,11 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     if (mapState.showHighlights) {
       const targetPt = points[0];
       const afkPt = points[1];
+      const activeAfk = !nether ? (afkPt ?? slimeState.farmAfk) : null;
       const tx = toPercentX(targetPt.x);
       const tz = toPercentZ(targetPt.z);
-      const ax = afkPt && toPercentX(afkPt.x);
-      const az = afkPt && toPercentZ(afkPt.z);
+      const ax = activeAfk && toPercentX(activeAfk.x);
+      const az = activeAfk && toPercentZ(activeAfk.z);
 
       const addCircle = (cx, cy, radiusBlocks, cls) => {
         if (!Number.isFinite(radiusBlocks) || radiusBlocks <= 0) return;
@@ -969,8 +1124,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         for (const row of recipe.conditions) {
           if (!row.radius) continue;
           const cls = "plot-ring plot-ring--" + (row.structure ? "structure" : row.kind);
-          const x = row.structure ? tx : toPercentX(Math.floor(targetPt.x));
-          const z = row.structure ? tz : toPercentZ(Math.floor(targetPt.z));
+          const exactTarget = Boolean(row.structure || row.kind === "slime_cluster");
+          const x = exactTarget ? tx : toPercentX(Math.floor(targetPt.x));
+          const z = exactTarget ? tz : toPercentZ(Math.floor(targetPt.z));
           if (row.shape === "square") {
             const r = radiusToPercent(row.radius);
             const square = doc.createElementNS(SVG_NS, "rect");
@@ -987,19 +1143,30 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
           if (cluster) addCircle(toPercentX(cluster.centerX), toPercentZ(cluster.centerZ),
             row.cluster_radius, "plot-ring plot-ring--cluster");
         }
-        if (afkPt) addCircle(ax, az, recipe.hutRadius, "plot-ring plot-ring--afk");
+      }
+
+      // Shared 24-block inner no-spawn and 128-block outer despawn rings for any Overworld AFK point.
+      if (activeAfk) {
+        addCircle(ax, az, 24, "plot-ring plot-ring--afk-inner");
+        addCircle(ax, az, 128, "plot-ring plot-ring--afk-despawn");
+        const configuredRadius = afkPt ? recipe?.hutRadius : activeAfk.radius;
+        if (configuredRadius && configuredRadius !== 128) {
+          addCircle(ax, az, configuredRadius, "plot-ring plot-ring--afk");
+        }
       }
 
       // Connect Candidate AFK to each confirmed Witch Hut so the cluster pops on top of biomes.
-      for (let i = 2; i < points.length; i++) {
-        const hut = points[i];
-        const line = doc.createElementNS(SVG_NS, "line");
-        line.setAttribute("class", "plot-match-link");
-        line.setAttribute("x1", ax.toFixed(3));
-        line.setAttribute("y1", az.toFixed(3));
-        line.setAttribute("x2", toPercentX(hut.x).toFixed(3));
-        line.setAttribute("y2", toPercentZ(hut.z).toFixed(3));
-        fragment.append(line);
+      if (afkPt) {
+        for (let i = 2; i < points.length; i++) {
+          const hut = points[i];
+          const line = doc.createElementNS(SVG_NS, "line");
+          line.setAttribute("class", "plot-match-link");
+          line.setAttribute("x1", ax.toFixed(3));
+          line.setAttribute("y1", az.toFixed(3));
+          line.setAttribute("x2", toPercentX(hut.x).toFixed(3));
+          line.setAttribute("y2", toPercentZ(hut.z).toFixed(3));
+          fragment.append(line);
+        }
       }
     }
 
@@ -1166,6 +1333,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     zoomOutBtn.disabled = view.halfSpan >= MAX_VIEW_HALF_SPAN - 0.01;
     biomesBtn.setAttribute("aria-pressed", String(mapState.showBiomes));
     structuresBtn.setAttribute("aria-pressed", String(mapState.showStructures));
+    slimeBtn.setAttribute("aria-pressed", String(!nether && mapState.showSlimeChunks));
     highlightsBtn.setAttribute("aria-pressed", String(mapState.showHighlights));
     highlightSelect.disabled = !mapState.showBiomes || !sampleBiomes || seed === null;
 
@@ -1173,6 +1341,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const pt = points[i];
       markerEls[i].style.left = toPercentX(pt.x) + "%";
       markerEls[i].style.top = toPercentZ(pt.z) + "%";
+    }
+    if (slimeState.farmAfkMarker && slimeState.farmAfk) {
+      slimeState.farmAfkMarker.style.left = toPercentX(slimeState.farmAfk.x) + "%";
+      slimeState.farmAfkMarker.style.top = toPercentZ(slimeState.farmAfk.z) + "%";
     }
     updateStructurePinPositions();
 
@@ -1427,6 +1599,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     });
   }
 
+  slimeBtn.addEventListener("click", () => {
+    if (nether || seed === null) return;
+    mapState.showSlimeChunks = !mapState.showSlimeChunks;
+    syncView();
+  });
+
   highlightsBtn.addEventListener("click", () => {
     mapState.showHighlights = !mapState.showHighlights;
     renderStructurePins();
@@ -1618,6 +1796,15 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   if (mapState.showStructures) {
     scheduleStructureFetch(true);
   }
+
+  mount.__plotUpdateSlimeOverlay = ({ farmAfk: nextFarmAfk = null, slimeChunks: nextSlimeChunks = null } = {}) => {
+    if (mapState.disposed) return;
+    slimeState.farmAfk = nextFarmAfk;
+    slimeState.slimeChunks = nextSlimeChunks;
+    slimeState.matchedChunkKeys = new Set((nextSlimeChunks ?? []).map(([cx, cz]) => `${cx},${cz}`));
+    syncFarmAfkUi();
+    syncView();
+  };
 
   mount.__plotDispose = () => {
     observer.disconnect();

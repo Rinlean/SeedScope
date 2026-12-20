@@ -4,7 +4,7 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 12;
+export const ABI_VERSION = 13;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 32;
@@ -124,7 +124,7 @@ const netherIds = new Map([
 ]);
 const rules = ["any", "all", "only", "none"];
 const shapes = ["circle", "square"];
-const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island", "height", "elevation", "flatness"];
+const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island", "height", "elevation", "flatness", "slime_cluster"];
 
 export function supportsBiome(name, version, dimension = "overworld") {
   if (dimension === "nether") return netherIds.has(name);
@@ -189,6 +189,12 @@ export function parseConditionsV1(json, version = "1.21.4") {
       check("minimum", minimum, 1, 254);
       check("maximum", row.maximum, minimum, 255);
       Object.assign(out, {minimum, maximum: row.maximum});
+    } else if (kind === "slime_cluster") {
+      if (nether) fail("Slime chunks require the Overworld.");
+      check("minimum", minimum, 1, 64);
+      check("radius", radius, 16, 512);
+      check("cluster_radius", cluster_radius, 16, 128);
+      Object.assign(out, {minimum, radius, cluster_radius});
     } else if (kind === "count" || kind === "cluster") {
       if (typeof structure !== "string" || !Object.hasOwn(STRUCTURE_CODES, structure)) {
         fail("Unsupported structure.");
@@ -255,6 +261,10 @@ function encodeConditions(json, version) {
     } else if (row.kind === "island") {
       word(row.minimum);
       word(row.maximum);
+    } else if (row.kind === "slime_cluster") {
+      word(row.minimum);
+      word(row.radius);
+      word(row.cluster_radius);
     } else if (row.structure) {
       bytes.push(STRUCTURE_CODES[row.structure]);
       word(row.minimum);

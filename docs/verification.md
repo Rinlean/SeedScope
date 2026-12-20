@@ -46,6 +46,11 @@ On 21 December 2026, the live Cloudflare Pages deployment (`https://seedscope-ah
 
 ## Local verification
 
+On 21 December 2026 (Milestone 7 `plan-slime-chunk-farms` build):
+
+- **Rust, WASM ABI v13, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 178 passed (1 ignored) Rust tests; 443 native/WASM ABI v13 parity cases (159 API, 100 CLI, 13 biome grids, 7 structure maps, 98 inspections, 66 validation errors); exact Java 1.21.1/1.21.4 `WorldgenRandom.seedSlimeChunk` Rust/JS parity; `slime_cluster` (`ABI v13` tag 10) boundary pass/reject fixtures on seeds `0`, `2120`, and `-9007199254754573`; Overworld-only gating (rejecting Nether); and Workshop UI **Slime chunk cluster** search, single-seed inspection, Overworld **Slime chunks** overlay, shared 24-block/128-block AFK rings, pinned comparison, and ledger sorting.
+- **Static site verification (`./scripts/build-static-site.ps1 -Verify`):** Passed for all 12 self-contained assets under root and subpath hosting.
+
 On 21 December 2026 (Milestone 6 `verify-terrain-measurements` build):
 
 - **Rust, WASM ABI v12, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 168 passed (1 ignored) Rust tests; 400 native/WASM ABI v12 parity cases (147 API, 88 CLI, 13 biome grids, 7 structure maps, 86 inspections, 59 validation errors); coast (`beach`), mountain (`frozen_peaks`), and plains (`plains`) surface-height, median-elevation, and flatness-spread fixtures plus exact integer boundary pass/reject checks across Java 1.21.1 and 1.21.4; Overworld-only terrain gating (rejecting Nether); and Workshop UI terrain search, inspection breakdown, pinned comparison, and ledger sorting. Note: `mapApproxHeight` is a Cubiomes climate-noise spline estimate; live Minecraft world error measurements remain unverified until in-game world checks are recorded.

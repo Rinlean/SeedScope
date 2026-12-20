@@ -34,6 +34,7 @@ Use `--conditions-v1` on the CLI or one `conditions_v1` query parameter on searc
 | `height` | `min_y`, `max_y` | None (Overworld only, `-64..=320`) |
 | `elevation` | `radius`, `min_y`, `max_y` | None (Overworld only, radius `4..=128`) |
 | `flatness` | `radius`, `max_spread` | None (Overworld only, radius `4..=128`, spread `0..=384`) |
+| `slime_cluster` | `minimum`, `radius`, `cluster_radius` | None (Overworld only, `minimum` `1..=64`, `radius` `16..=512`, `cluster_radius` `16..=128`) |
 
 `biomes` is a nonempty array of names. The default `any` needs one selected biome, `all` needs every selected biome, `only` forbids unselected biomes and `none` forbids selected ones. Area grids use a circle or square of radius 1-128, Y from -64 through 319 (Overworld) or 0 through 127 (Nether), and step 1, 4 or 16. Each axis starts at the center and extends in both directions by whole steps. Sparse grids can miss biomes. Overworld rows evaluate distances in Overworld blocks around the resolved Overworld target; Nether rows (`dimension: "nether"`) evaluate distances in Nether blocks around `(overworld_x / 8, overworld_z / 8)`.
 
@@ -69,7 +70,8 @@ SeedScope enables only features backed by verified native and WASM providers and
 | Witch hut farm modes (`double` / `quad`) | Overworld only | Overworld only | Optional AFK center biome at `Y=64` |
 | Connected biome areas (`patch` / `island`) | Overworld `Y=64` only | Overworld `Y=64` only | Unavailable in the Nether (`±128` block sample around Overworld target) |
 | Terrain measurements (`height`, `elevation`, `flatness`) | Overworld only | Overworld only | Cubiomes `mapApproxHeight` (`np[NP_DEPTH] / 76.0`, 1:4 quart-block grid, sea level ≈ `Y=63`, flatness = `max - min`). Unavailable in the Nether. See [terrain-measurements.md](../tests/known_seeds/terrain-measurements.md). |
-| Map inspection controls | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | ABI v12 (`wasm_biomes` 32B / `wasm_structures` 36B) and `/api/biomes` + `/api/structures` |
+| Slime-chunk clusters & AFK rings (`slime_cluster`) | Overworld only | Overworld only | Exact Java `WorldgenRandom.seedSlimeChunk` formula (WASM ABI v13 tag 10, `minimum` `1..=64`, `radius` `16..=512`, `cluster_radius` `16..=128`), Overworld **Slime chunks** map layer, and shared 24-block no-spawn / 128-block despawn horizontal AFK rings. Unavailable in the Nether. See [slime-chunks.md](../tests/known_seeds/slime-chunks.md). |
+| Map inspection controls | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | ABI v13 (`wasm_biomes` 32B / `wasm_structures` 36B) and `/api/biomes` + `/api/structures` |
 
 ## Accuracy and coverage
 

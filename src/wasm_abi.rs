@@ -18,7 +18,7 @@ use crate::{
     Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 12;
+pub const ABI_VERSION: u32 = 13;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 32;
@@ -646,6 +646,14 @@ fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
             minimum: u16::from_le_bytes([a, b]),
             maximum: u16::from_le_bytes([c, d]),
         }),
+        (10, &[a, b, c, d, e, f]) if dimension == Dimension::Overworld => {
+            crate::slime::SlimeClusterFilter::new(
+                u16::from_le_bytes([a, b]),
+                u16::from_le_bytes([c, d]),
+                u16::from_le_bytes([e, f]),
+            )
+            .map(Condition::SlimeCluster)
+        }
         _ => None,
     }
 }

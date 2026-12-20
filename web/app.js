@@ -284,9 +284,15 @@ function addRow({kind, ...values}, focus = false) {
   }
   const terrain = terrainMetrics[kind];
   if (terrain) row.classList.add("terrain");
-  const overworldOnly = !!terrain || kind === "patch" || kind === "island";
+  const overworldOnly = !!terrain || kind === "patch" || kind === "island" || kind === "slime_cluster";
   const dimension = field("dimension", "Dimension", "overworld", {
-    overworld: "Overworld", nether: overworldOnly ? "Nether (requires Overworld terrain)" : "Nether", end: "End (unsupported)",
+    overworld: "Overworld",
+    nether: kind === "slime_cluster"
+      ? "Nether (slime chunks are Overworld-only)"
+      : overworldOnly
+        ? "Nether (requires Overworld terrain)"
+        : "Nether",
+    end: "End (unsupported)",
   });
   dimension.options[2].disabled = true;
   dimension.options[1].disabled = overworldOnly;
@@ -299,6 +305,10 @@ function addRow({kind, ...values}, focus = false) {
       field("min_y", "Minimum Y", 64, null, -64, 320);
       field("max_y", "Maximum Y", 68, null, -64, 320);
     }
+  } else if (kind === "slime_cluster") {
+    field("minimum", "Minimum chunks", 4, null, 1, 64);
+    field("radius", "Search radius", 256, null, 16, 512);
+    field("cluster_radius", "Cluster radius", 64, null, 16, 128);
   } else if (kind === "patch") {
     field("biomes", "Connected biomes, comma-separated");
     field("scope", "Patch must touch", "target", {target: "Target block", nearby: "Search circle"});
@@ -609,6 +619,10 @@ function describeRow(row) {
   if (row.kind === "height") return `Point height Y=${row.min_y}–${row.max_y} at target`;
   if (row.kind === "elevation") return `Median elevation Y=${row.min_y}–${row.max_y} within ${row.radius} blocks`;
   if (row.kind === "flatness") return `Terrain spread ≤${row.max_spread} blocks within ${row.radius} blocks`;
+  if (row.kind === "slime_cluster") {
+    const unit = row.minimum === 1 ? "slime chunk" : "slime chunks";
+    return `Cluster of ${row.minimum} ${unit} within ${row.cluster_radius} blocks inside ${row.radius} Overworld blocks`;
+  }
   if (row.kind === "patch") {
     const scope = row.scope === "target" ? "at target" : `within ${row.radius} blocks`;
     return `Patch of ${row.biomes.join(", ")} ${scope}, at least ${row.minimum} chunk equivalents at Y=64`;
@@ -1036,6 +1050,9 @@ function formatCompactCondition(row) {
     const name = structureLabel(row.structure, row.minimum);
     return `${row.minimum} ${name} cluster ≤${row.cluster_radius}`;
   }
+  if (row.kind === "slime_cluster") {
+    return `${row.minimum} slime chunks ≤${row.cluster_radius}`;
+  }
   if (row.kind === "target") return `Target ${row.rule} ${row.biomes.slice(0, 2).join(", ")}`;
   if (row.kind === "nearby") return `Nearby ${row.rule} ${row.biomes.slice(0, 2).join(", ")} ≤${row.radius}`;
   if (row.kind === "diversity") return `${row.minimum}+ biomes ≤${row.radius}`;
@@ -1263,6 +1280,8 @@ function syncConditionCount() {
       warning.textContent = "Terrain measurements are unavailable in the Nether. " +
         (kind === "height" ? "Uses the estimated surface at the target."
           : "Samples a circle on a 4-block grid. Spread is the highest minus the lowest surface Y.");
+    } else if (kind === "slime_cluster") {
+      warning.textContent = "Slime chunks are Overworld-only. Cluster radius measures chunk centers around a candidate AFK point.";
     } else if (kind === "patch" || kind === "island") {
       const rule = kind === "patch"
         ? "Selected biomes connect along sides, even beyond the circle. A patch reaching the edge can prove a minimum."
@@ -1512,6 +1531,11 @@ function configureMetrics(config) {
         metric("cluster", "Confirmed " + structure, item => item.confirmedInSearch);
         metric("radius", "Cluster radius", item => item.measuredRadius ?? Infinity,
           value => Number.isFinite(value) ? value.toFixed(2) + " blocks" : "None");
+        break;
+      case "slime_cluster":
+        metric("slime_chunks", "Slime chunks in cluster", item => item.qualifyingCount);
+        metric("slime_radius", "Slime cluster radius", item => item.measuredRadius ?? Infinity,
+          value => Number.isFinite(value) ? value.toFixed(2) + " blocks" : "—");
         break;
       case "diversity": metric("diversity", "Distinct biomes", item => item.observedCount); break;
       case "target": metric("target", "Biome at Y=" + rule.y, item => biomeLabel(item.observedBiomeId)); break;
@@ -1796,6 +1820,30 @@ function formatTerrainMeasurement(item, value) {
   return Number(value.toPrecision(8)).toString();
 }
 
+function formatSlimeRadius(item) {
+  if (item.measuredRadius == null) return null;
+  const rounded = Number(item.measuredRadius.toFixed(2));
+  const obscuredMiss = !item.passed && rounded <= item.clusterRadius;
+  return obscuredMiss
+    ? Number(item.measuredRadius.toPrecision(8)).toString()
+    : item.measuredRadius.toFixed(2);
+}
+
+function extractSlimeOverlay(report, config) {
+  const hasSlimeCondition = Boolean(config?.conditions?.some(row => row.kind === "slime_cluster"));
+  if (!report || !Array.isArray(report.conditions)) {
+    return { farmAfk: null, slimeChunks: null, hasSlimeCondition };
+  }
+  const slimeRows = report.conditions.filter(item => item.kind === "slime_cluster");
+  const bestRow = slimeRows.find(item => item.passed && item.afk) ?? slimeRows.find(item => item.afk) ?? null;
+  const isGeneral = config?.mode === "general";
+  const farmAfk = isGeneral && bestRow?.afk
+    ? { x: bestRow.afk[0], z: bestRow.afk[1], radius: bestRow.clusterRadius, label: "Slime AFK" }
+    : null;
+  const slimeChunks = bestRow?.chunks ?? slimeRows.find(item => item.chunks?.length)?.chunks ?? null;
+  return { farmAfk, slimeChunks, hasSlimeCondition: hasSlimeCondition || slimeRows.length > 0 };
+}
+
 function conditionDetail(item) {
   const terrain = terrainMetrics[item.kind];
   if (terrain) {
@@ -1826,6 +1874,23 @@ function conditionDetail(item) {
     const measured = item.measuredRadius != null ? ` (enclosing ${item.measuredRadius.toFixed(2)} blocks)` : "";
     const detail = `${item.confirmedInSearch} confirmed ${unit} within ${item.searchRadius.toLocaleString("en-US")} blocks${measured}; requires ${item.minimum} within ${item.clusterRadius} blocks.`;
     return { title: `${item.index}. ${unit} cluster`, detail };
+  }
+  if (item.kind === "slime_cluster") {
+    const chunkWord = item.qualifyingCount === 1 ? "slime chunk" : "slime chunks";
+    const parts = [
+      `${item.qualifyingCount} qualifying ${chunkWord} (${item.minimum} required)`,
+      `${item.totalInSearch} total in ${item.radius.toLocaleString("en-US")}-block search radius`,
+    ];
+    if (item.afk) {
+      parts.push(`candidate AFK (${Number(item.afk[0].toFixed(1))}, ${Number(item.afk[1].toFixed(1))})`);
+    }
+    const radiusText = formatSlimeRadius(item);
+    if (radiusText !== null) {
+      parts.push(`enclosing radius ${radiusText} / ${item.clusterRadius} blocks`);
+    } else {
+      parts.push(`cluster radius ${item.clusterRadius} blocks`);
+    }
+    return { title: `${item.index}. Slime chunk cluster`, detail: parts.join(" · ") + "." };
   }
   if (item.kind === "target") {
     const detail = `Observed ${biomeLabel(item.observedBiomeId)} at Y=${item.y}; rule: ${item.rule} (${formatBiomes(item.biomeIds)}).`;
@@ -1952,6 +2017,7 @@ async function inspectConditions(selection, preloadedReport = null) {
     counts.textContent = centerSummary(report);
     counts.hidden = !counts.textContent;
     renderAreas(report);
+    $("coordinate-plot").__plotUpdateSlimeOverlay?.(extractSlimeOverlay(report, selection.config));
     if (!selection.example) renderConditionBreakdown(report, selection.config);
     updateMatchTools();
   } catch {
@@ -2056,6 +2122,8 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
   $("minecraft-guide").textContent = "In Minecraft Java " + config.version +
     ", create a Normal world with the exact seed " + result.seed + ". Map height is adjustable. Target biome uses Y=64.";
+  const initialReport = checkedReport ?? measurements.get(result)?.report ?? null;
+  const slimeOverlay = extractSlimeOverlay(initialReport, config);
   inspectConditions(state.inspected, checkedReport);
   renderCoordinatePlot(
     $("coordinate-plot"),
@@ -2069,6 +2137,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
       recipe: config,
       sampleBiomes: runner.sampleBiomes,
       sampleStructures: runner.sampleStructures,
+      ...slimeOverlay,
     },
   );
   syncInspectionFavoriteButton();

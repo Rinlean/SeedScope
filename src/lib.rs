@@ -16,6 +16,7 @@ pub mod rng;
 pub mod search;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub mod server;
+pub mod slime;
 pub mod spawn;
 pub mod structures;
 pub mod wasm_abi;
