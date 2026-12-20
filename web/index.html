@@ -157,6 +157,19 @@ SOFTWARE.
 
           <div class="tip"><p id="mode-tip">Use the target radius to limit how far the candidate AFK point can be from the target. The flat radius limits how far the huts can be from that point.</p></div>
 
+          <details id="storage-diagnostics">
+            <summary>Storage &amp; diagnostics</summary>
+            <p id="storage-status"></p>
+            <div>Sessions <strong id="sessions-health"></strong><button type="button" class="button small" id="reset-sessions">Reset saved sessions</button></div>
+            <div>Favorites <strong id="favorites-health"></strong><button type="button" class="button small" id="reset-favorites">Reset favorites</button></div>
+            <div>Workspace <strong id="workspace-health"></strong><button type="button" class="button small" id="reset-workspace">Reset workspace</button></div>
+            <label for="diagnostics-preview">Review diagnostics</label>
+            <textarea id="diagnostics-preview" rows="12" readonly spellcheck="false"></textarea>
+            <button type="button" class="button small" id="copy-diagnostics">Copy diagnostics</button>
+            <button type="button" class="button small" id="export-diagnostics">Export diagnostics (.json)</button>
+            <p role="status" id="diagnostics-feedback"></p>
+          </details>
+
           <div class="sessions-panel" id="saved-sessions-panel">
             <div class="sessions-header">
               <h3>Saved sessions <span class="count-pill" id="sessions-count">0</span></h3>
@@ -225,7 +238,15 @@ SOFTWARE.
             <label class="match-filter"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
   <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
 </svg><input id="match-query" type="search" placeholder="Find seed…" aria-label="Find seed in this run" autocomplete="off" /></label>
-            <button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button><button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button></div>
+            <button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button>
+            <button type="button" class="button small" id="copy-visible-results" disabled>Copy visible</button>
+            <button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button></div>
+        </div>
+        <div class="ledger-controls">
+          <label>Sort by <select id="ledger-sort" disabled><option>Scan order</option></select></label>
+          <button type="button" class="button small" id="sort-direction" disabled>Ascending</button>
+          <span role="status" id="measurement-status"></span>
+          <span role="status" id="copy-visible-status"></span>
         </div>
         <div class="empty-state" id="empty-state"><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
         <div id="outside-filter" tabindex="-1" hidden>
@@ -238,6 +259,7 @@ SOFTWARE.
               <th scope="col">AFK X</th><th scope="col">AFK Z</th>
               <th scope="col">Hut coordinates</th>
               <th scope="col" id="distance-header"><button type="button" data-sort="distance">Farthest hut</button></th>
+              <th scope="col" id="metric-header" hidden></th>
               <th scope="col">Actions</th>
             </tr></thead>
             <tbody id="results-body"></tbody>

@@ -381,10 +381,11 @@ pub(crate) struct StructureCountInspection {
     pub nearest_excluded: Option<StructureDistance>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StructureClusterInspection {
     pub passed: bool,
     pub confirmed_in_search: usize,
+    pub measured_radius: Option<f64>,
 }
 
 /// Requires at least `min_count` confirmed starts of a verified Overworld
@@ -484,18 +485,22 @@ impl StructureClusterFilter {
 /// Returns true iff `points` contains at least `min_count` points enclosed by
 /// some closed horizontal circle of radius `cluster_radius`.
 pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_radius: u16) -> bool {
-    if min_count < 2 || points.len() < min_count {
+    has_cluster_of_points_f64(points, min_count, f64::from(cluster_radius))
+}
+
+fn has_cluster_of_points_f64(points: &[(i32, i32)], min_count: usize, r: f64) -> bool {
+    if min_count < 2 || points.len() < min_count || !r.is_finite() || r < 0.0 {
         return false;
     }
-    let max_diam = 2_i64 * i64::from(cluster_radius);
-    let max_diam_sq = max_diam * max_diam;
+    let max_diam = 2.0 * r;
+    let max_diam_sq = max_diam * max_diam * (1.0 + 1e-12);
 
     if min_count == 2 {
         for i in 0..points.len() {
             let (xi, zi) = points[i];
             for &(xj, zj) in &points[(i + 1)..] {
-                let dx = i64::from(xj) - i64::from(xi);
-                let dz = i64::from(zj) - i64::from(zi);
+                let dx = f64::from(xj - xi);
+                let dz = f64::from(zj - zi);
                 if dx * dx + dz * dz <= max_diam_sq {
                     return true;
                 }
@@ -504,7 +509,6 @@ pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_ra
         return false;
     }
 
-    let r = f64::from(cluster_radius);
     let r_sq = r * r;
     // Allow tiny IEEE-754 sqrt rounding on exact cocircular points (~1e-9 blocks at r=4096).
     let r_sq_tol = r_sq * (1.0 + 1e-12);
@@ -527,12 +531,12 @@ pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_ra
                 }
                 continue;
             }
-            if d2_i > max_diam_sq {
-                continue;
-            }
             let dx = dx_i as f64;
             let dz = dz_i as f64;
             let d2 = d2_i as f64;
+            if d2 > max_diam_sq {
+                continue;
+            }
             let mx = 0.5 * dx;
             let mz = 0.5 * dz;
             let h2 = (r_sq - 0.25 * d2).max(0.0);
@@ -555,7 +559,7 @@ pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_ra
                     }
                     let px_i = i64::from(xk) - i64::from(xi);
                     let pz_i = i64::from(zk) - i64::from(zi);
-                    if px_i * px_i + pz_i * pz_i > max_diam_sq {
+                    if ((px_i * px_i + pz_i * pz_i) as f64) > max_diam_sq {
                         continue;
                     }
                     let ddx = (px_i as f64) - cx;
@@ -571,6 +575,50 @@ pub fn has_cluster_of_points(points: &[(i32, i32)], min_count: usize, cluster_ra
         }
     }
     false
+}
+
+/// Returns the smallest horizontal enclosing circle radius covering at least `min_count`
+/// points from `points`, or `None` if fewer than `min_count` points exist.
+fn min_enclosing_cluster_radius(points: &[(i32, i32)], min_count: usize) -> Option<f64> {
+    if min_count < 2 || points.len() < min_count {
+        return None;
+    }
+    if min_count == 2 {
+        let mut best_sq = f64::INFINITY;
+        for i in 0..points.len() {
+            let (xi, zi) = points[i];
+            for &(xj, zj) in &points[(i + 1)..] {
+                let dx = f64::from(xj - xi);
+                let dz = f64::from(zj - zi);
+                best_sq = best_sq.min(dx * dx + dz * dz);
+            }
+        }
+        return Some(0.5 * best_sq.sqrt());
+    }
+
+    let mut max_d2 = 0.0_f64;
+    for i in 0..points.len() {
+        let (xi, zi) = points[i];
+        for &(xj, zj) in &points[(i + 1)..] {
+            let dx = f64::from(xj - xi);
+            let dz = f64::from(zj - zi);
+            max_d2 = max_d2.max(dx * dx + dz * dz);
+        }
+    }
+    let mut lo = 0.0_f64;
+    let mut hi = max_d2.sqrt();
+    if hi == 0.0 {
+        return Some(0.0);
+    }
+    for _ in 0..32 {
+        let mid = 0.5 * (lo + hi);
+        if has_cluster_of_points_f64(points, min_count, mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(hi)
 }
 
 /// Requires at least `min_count` biome-confirmed Overworld villages whose chunk
@@ -1133,9 +1181,11 @@ impl BiomeOracle {
         }
         let passed = confirmed.len() >= usize::from(filter.min_count)
             && has_cluster_of_points(&confirmed, usize::from(filter.min_count), filter.cluster_radius);
+        let measured_radius = min_enclosing_cluster_radius(&confirmed, usize::from(filter.min_count));
         StructureClusterInspection {
             passed,
             confirmed_in_search: confirmed.len(),
+            measured_radius,
         }
     }
 

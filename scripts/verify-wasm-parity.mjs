@@ -1811,6 +1811,11 @@ async function main() {
       const apiResp = await fetch(`${server.url}/api/inspect?${ic.qs}`);
       assert.equal(apiResp.status, 200, `${ic.label}: expected /api/inspect 200`);
       const apiPayload = await apiResp.json();
+      assert.equal(
+        Number.isInteger(apiPayload.targetBiomeId) && apiPayload.targetBiomeId >= 0,
+        true,
+        `${ic.label}: expected non-negative integer targetBiomeId`,
+      );
       const wasmPayload = engine.inspect(ic.req);
       assert.deepEqual(wasmPayload, apiPayload, `${ic.label}: WASM inspect differs from native /api/inspect`);
     }

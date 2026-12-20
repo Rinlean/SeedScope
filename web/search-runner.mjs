@@ -100,15 +100,37 @@ export function createHttpRunner(apiBase) {
     },
     async run(job, { pauseSignal, cancelSignal, onProgress }) {
       try {
+        let retried = false;
         // Pause lets the in-flight loopback batch finish cleanly; Cancel (new Search) aborts fetch immediately.
         while (!pauseSignal?.aborted && !cancelSignal?.aborted) {
-          const batch = await post(
-            "jobs/batch",
-            new URLSearchParams({ job: job.id, offset: job.scanned }),
-            cancelSignal,
-          );
+          const { config, scanned } = job;
+          if (scanned >= config.count) return { done: true };
+          if (job.needsRestart) {
+            const id = crypto.randomUUID().replaceAll("-", "");
+            const startSeed = (BigInt(config.startSeed) + BigInt(scanned)).toString();
+            const continuation = { ...config, startSeed, count: config.count - scanned };
+            const result = await this.start({ id, config: continuation }, { pauseSignal, cancelSignal });
+            if (result.aborted) return { done: false };
+            Object.assign(job, { runnerJobId: id, baseScanned: scanned, needsRestart: false });
+          }
+          const base = job.baseScanned ?? 0;
+          let batch;
+          try {
+            batch = await post(
+              "jobs/batch",
+              new URLSearchParams({ job: job.runnerJobId ?? job.id, offset: scanned - base }),
+              cancelSignal,
+            );
+          } catch (error) {
+            // Retry a missing or advanced job once at the last committed cursor.
+            if (![404, 409].includes(error.status) || retried) throw error;
+            retried = job.needsRestart = true;
+            continue;
+          }
+          retried = false;
           if (cancelSignal?.aborted) return { done: false };
-          onProgress(batch);
+          // The server already returns nextSeed as an absolute decimal seed.
+          onProgress({ ...batch, scanned: base + batch.scanned, requested: config.count });
           if (batch.nextSeed === null) return { done: true };
         }
         return { done: false };

@@ -691,3 +691,23 @@ input::placeholder {color:var(--muted);opacity:.87}
 .eval-badge.pass { background:var(--selection); color:var(--green); }
 .eval-badge.fail { background:color-mix(in srgb, var(--danger, #b42318) 14%, transparent); color:var(--danger, #b42318); }
 .eval-detail { color:var(--muted); font-size:12px; }
+
+#storage-diagnostics { margin-top: 16px; font-size: 13px; }
+#storage-diagnostics summary { cursor: pointer; font-weight: 600; }
+#storage-diagnostics div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+#storage-diagnostics strong { color: var(--green); }
+#storage-diagnostics strong[data-error], #storage-warning a { color: inherit; }
+#storage-diagnostics button { margin-bottom: 4px; }
+#diagnostics-preview { display: block; width: 100%; resize: vertical; margin: 6px 0; padding: 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+#comparison-detail {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%;overflow-wrap:anywhere}
+#comparison-detail div > div {margin-top:5px}
+.ledger-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;font-size:13px}
+.ledger-controls select {width:auto;max-width:60vw}
+#results:has(#ledger-toggle[aria-expanded=false]) .ledger-controls,
+#results:has(#ledger-sort:disabled) .ledger-controls {display:none}
+#results .metric-cell {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#results .inspect-result {scroll-margin-block:50px 8px}
+@media(max-width:600px) {
+  #comparison-detail {grid-template-columns:1fr}
+  #results .metric-cell {grid-column:1/-1}
+}
