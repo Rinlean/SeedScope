@@ -333,6 +333,7 @@ pub(crate) fn inspect_seed(
 
     // Re-apply seed in case hut gate evaluation touched anything; area window shares samples.
     oracle.apply_seed(seed);
+    let target_biome_id = oracle.biome_at_target(target, 64);
     let mut area_sampled = false;
     let mut all_conditions_passed = true;
     let mut conds_json = String::from("[");
@@ -498,12 +499,13 @@ pub(crate) fn inspect_seed(
                 let report = oracle.inspect_structure_cluster(seed, target, *filter);
                 write!(
                     conds_json,
-                    r#"{{"index":{number},"kind":"cluster","passed":{},"structure":"{}","confirmedInSearch":{},"minimum":{},"clusterRadius":{},"searchRadius":{}}}"#,
+                    r#"{{"index":{number},"kind":"cluster","passed":{},"structure":"{}","confirmedInSearch":{},"minimum":{},"clusterRadius":{},"measuredRadius":{},"searchRadius":{}}}"#,
                     report.passed,
                     filter.structure().as_str(),
                     report.confirmed_in_search,
                     filter.min_count(),
                     filter.cluster_radius(),
+                    report.measured_radius.map_or_else(|| "null".into(), |r| format!("{r:.2}")),
                     filter.search_radius()
                 )
                 .unwrap();
@@ -527,7 +529,7 @@ pub(crate) fn inspect_seed(
     let mut out = String::new();
     write!(
         out,
-        r#"{{"seed":"{seed}","version":"{version}","mode":"{mode_str}","matched":{matched},"target":{{"x":{},"z":{},"estimatedSpawn":{estimated_spawn}}},"hutGate":"#,
+        r#"{{"seed":"{seed}","version":"{version}","mode":"{mode_str}","matched":{matched},"target":{{"x":{},"z":{},"estimatedSpawn":{estimated_spawn}}},"targetBiomeId":{target_biome_id},"hutGate":"#,
         target.0,
         target.1
     )
@@ -867,5 +869,62 @@ mod area_tests {
         .unwrap();
         assert!(hut_miss.contains(r#""matched":false"#));
         assert!(hut_miss.contains(r#""hutGate":{"passed":false"#));
+
+        // Verify targetBiomeId at Y=64 matches BiomeOracle directly for fixed, projected,
+        // and estimated-spawn targets across Java 1.21.1 and 1.21.4.
+        for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+            let mut oracle = BiomeOracle::for_java_version(version);
+            oracle.apply_seed(2);
+            let (sx, sz) = oracle.estimate_spawn();
+            let spawn_biome = oracle.biome_at_target((f64::from(sx), f64::from(sz)), 64);
+            let spawn_json = inspect_seed(
+                2,
+                version,
+                JobMode::General,
+                gen_spawn,
+                &[Condition::Count(StructureCountFilter::new(Village, 1, 1024).unwrap())],
+            )
+            .unwrap();
+            assert!(
+                spawn_json.contains(&format!(r#""targetBiomeId":{spawn_biome}"#)),
+                "expected targetBiomeId {spawn_biome} in {spawn_json}"
+            );
+
+            let fixed_target = (-408., 648.);
+            let fixed_biome = oracle.biome_at_target(fixed_target, 64);
+            let fixed_json = inspect_seed(
+                2,
+                version,
+                JobMode::General,
+                fixed_400,
+                &[Condition::Count(StructureCountFilter::new(Village, 1, 400).unwrap())],
+            )
+            .unwrap();
+            assert!(
+                fixed_json.contains(&format!(r#""targetBiomeId":{fixed_biome}"#)),
+                "expected fixed targetBiomeId {fixed_biome} in {fixed_json}"
+            );
+
+            // Projected Nether target: Nether (500, 490) -> Overworld (4000, 3920) on seed 257.
+            let projected_target = (500. * 8., 490. * 8.);
+            oracle.apply_seed(257);
+            let projected_biome = oracle.biome_at_target(projected_target, 64);
+            let projected_recipe = JobRecipe::General(crate::GeneralRecipe {
+                target: Some(projected_target),
+                target_biome: None,
+            });
+            let projected_json = inspect_seed(
+                257,
+                version,
+                JobMode::General,
+                projected_recipe,
+                &[Condition::Count(StructureCountFilter::new(Village, 1, 1024).unwrap())],
+            )
+            .unwrap();
+            assert!(
+                projected_json.contains(&format!(r#""targetBiomeId":{projected_biome}"#)),
+                "expected projected targetBiomeId {projected_biome} in {projected_json}"
+            );
+        }
     }
 }

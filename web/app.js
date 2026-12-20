@@ -40,17 +40,72 @@ const runner = selectRunner(window.location);
 // Keep unreadable data for a compatible build. Never fall back to a stale v1
 // session when a newer record exists but cannot be decoded.
 const protectedStores = new Set();
-function protectStorage(key) {
+const storageKeys = { sessions: SESSIONS_STORAGE_KEY, favorites: FAVORITES_STORAGE_KEY, workspace: WORKSPACE_KEY };
+const storageHealth = state.storageHealth = Object.fromEntries(Object.entries(storageKeys).map(([name, key]) =>
+  [name, { key, status: "ok", detail: null, protected: false }]));
+
+function markStorage(key, status, detail = null) {
+  const slice = Object.values(storageHealth).find(item => item.key === key);
+  Object.assign(slice, { status, detail, protected: protectedStores.has(key) });
+  renderDiagnostics();
+}
+
+function renderDiagnostics() {
+  const failed = Object.values(storageHealth).find(slice => slice.status === "unavailable");
+  const availability = failed?.detail ?? "available";
+  const affected = [];
+  for (const [name, slice] of Object.entries(storageHealth)) {
+    const badge = $(name + "-health");
+    badge.textContent = slice.status;
+    badge.toggleAttribute("data-error", slice.status !== "ok");
+    if (slice.status !== "ok") affected.push(name + " (" + slice.status + ")");
+  }
+  const warning = $("storage-warning");
+  const status = availability === "quota_exceeded" ? "Storage quota exceeded" : "Storage " + availability;
+  $("storage-status").textContent = status;
+  if (affected.length) {
+    const link = document.createElement("a");
+    link.href = "#storage-diagnostics";
+    link.textContent = "Storage & diagnostics";
+    link.onclick = () => { $("storage-diagnostics").open = true; };
+    warning.replaceChildren(status + ". Check " + affected.join(", ") + ". Changes may only last in this tab. ", link);
+  } else warning.replaceChildren();
+  const config = state.resultConfig;
+  $("diagnostics-preview").value = JSON.stringify({
+    runner: runner.kind, availability, storage: storageHealth,
+    counts: { sessions: state.sessions.items.length, favorites: state.favorites.length, matches: state.results.length },
+    recipe: config && { mode: config.mode, version: config.version, target: config.targetKind,
+      count: config.count, conditions: config.conditions?.length ?? 0,
+      maxResults: config.maxResults, maxTimeSeconds: config.maxTimeSeconds },
+  }, null, 2);
+}
+
+function protectStorage(key, status = "malformed") {
   protectedStores.add(key);
-  $("storage-warning").textContent = "Some saved recipes are invalid or unsupported. Affected local data will stay unchanged.";
+  markStorage(key, status);
+}
+
+function storageFailure(key, error) {
+  markStorage(key, "unavailable", error.name === "QuotaExceededError" ? "quota_exceeded" : "unavailable");
 }
 
 function readStorage(key, legacyKey) {
+  let raw;
   try {
-    const raw = window.localStorage?.getItem(key) ?? (legacyKey && window.localStorage?.getItem(legacyKey));
-    if (raw == null) return null;
+    raw = localStorage.getItem(key) ?? (legacyKey && localStorage.getItem(legacyKey));
+  } catch (error) {
+    protectedStores.add(key);
+    storageFailure(key, error);
+    return null;
+  }
+  if (raw == null) return null;
+  try {
     const data = JSON.parse(raw);
     if (data == null) protectStorage(key);
+    if (data?.schemaVersion != null || data?.version != null || data?.schema != null) {
+      protectStorage(key, "unsupported");
+      return null;
+    }
     return data;
   } catch {
     protectStorage(key);
@@ -59,14 +114,72 @@ function readStorage(key, legacyKey) {
 }
 
 function writeStorage(key, value) {
-  if (protectedStores.has(key)) return false;
+  if (protectedStores.has(key)) {
+    renderDiagnostics();
+    return false;
+  }
   try {
-    window.localStorage?.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, JSON.stringify(value));
+    markStorage(key, "ok");
     return true;
-  } catch {
+  } catch (error) {
+    storageFailure(key, error);
     return false;
   }
 }
+
+const legacyStorageKeys = { sessions: "seedscope.sessions.v1", favorites: "seedscope.favorites.v1" };
+for (const [name, key] of Object.entries(storageKeys)) {
+  $("reset-" + name).onclick = () => {
+    try {
+      localStorage.removeItem(key);
+      if (legacyStorageKeys[name]) localStorage.removeItem(legacyStorageKeys[name]);
+    } catch (error) {
+      storageFailure(key, error);
+      $("diagnostics-feedback").textContent = "Could not reset " + name + ".";
+      return;
+    }
+    protectedStores.delete(key);
+    if (name === "sessions") {
+      state.sessions = { activeId: null, items: [] };
+      state.currentSessionId = null;
+      syncSearchButtons();
+    } else if (name === "favorites") {
+      state.favorites = [];
+      renderFavorites();
+      syncResultFavoriteButtons();
+      syncInspectionFavoriteButton();
+      applyResultFilters();
+    } else {
+      lastValidDraft = null;
+      if (state.resultConfig) applyConfigToForm(state.resultConfig);
+      else {
+        $("search-form").reset();
+        chooseGoal("villages");
+      }
+    }
+    markStorage(key, "ok");
+    $("diagnostics-feedback").textContent = "Reset " + name + ".";
+  };
+}
+$("storage-diagnostics").ontoggle = renderDiagnostics;
+$("copy-diagnostics").onclick = async () => {
+  const preview = $("diagnostics-preview");
+  try {
+    await navigator.clipboard.writeText(preview.value);
+    $("diagnostics-feedback").textContent = "Diagnostics copied.";
+  } catch {
+    preview.select();
+    $("diagnostics-feedback").textContent = "Copy the selected diagnostics manually.";
+  }
+};
+$("export-diagnostics").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([$("diagnostics-preview").value], { type: "application/json" }));
+  link.download = "seedscope-diagnostics.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 
 function isSigned64Decimal(value) {
   if (typeof value !== "string" || !/^-?(?:0|[1-9][0-9]*)$/.test(value)) return false;
@@ -478,7 +591,10 @@ function loadFavorites() {
   const seen = new Set();
   const list = [];
   for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
+    if (!item || typeof item !== "object") {
+      protectStorage(FAVORITES_STORAGE_KEY);
+      continue;
+    }
     const result = sanitizeResult(item, item.recipe?.mode);
     const recipe = sanitizeConfig(item.recipe);
     if (!result || !recipe) {
@@ -702,6 +818,13 @@ function exportFavoritesCsv() {
   $("favorites-status").textContent = `Exported ${items.length.toLocaleString()} favorite seed${items.length === 1 ? "" : "s"} to CSV.`;
 }
 
+function exactScannedAfterResult(result, config) {
+  if (!result || !config) return 0;
+  const offset = BigInt(result.seed) - BigInt(config.startSeed) + 1n;
+  if (offset <= 0n) return 0;
+  return Number(offset > BigInt(config.count) ? BigInt(config.count) : offset);
+}
+
 function sanitizeSession(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (typeof raw.id !== "string" || !/^[0-9a-f]{32}$/.test(raw.id)) return null;
@@ -714,17 +837,24 @@ function sanitizeSession(raw) {
     ? raw.completionReason : null;
   const runnerKind = raw.runnerKind === "http" ? "http" : "wasm";
   const results = [];
-  if (Array.isArray(raw.results)) {
+  if (!Array.isArray(raw.results)) protectStorage(SESSIONS_STORAGE_KEY);
+  else {
     for (const item of raw.results) {
       const clean = sanitizeResult(item, config.mode);
       if (clean) results.push(clean);
+      else protectStorage(SESSIONS_STORAGE_KEY);
     }
   }
   return {
     id: raw.id,
     runnerKind,
+    targetMaxResults: Number.isSafeInteger(raw.targetMaxResults) && raw.targetMaxResults > results.length &&
+      raw.targetMaxResults <= results.length + config.maxResults ? raw.targetMaxResults : null,
+    budgetStart: Number.isFinite(raw.budgetStart) && raw.budgetStart >= 0 && raw.budgetStart <= elapsedSeconds
+      ? raw.budgetStart : null,
     status,
     completionReason,
+    exactCursor: raw.exactCursor === true,
     config,
     scanned: raw.scanned,
     elapsedSeconds,
@@ -758,8 +888,9 @@ function loadSessions() {
 }
 
 function saveSessionsStore() {
-  if (protectedStores.has(SESSIONS_STORAGE_KEY)) return;
+  if (protectedStores.has(SESSIONS_STORAGE_KEY)) return renderDiagnostics();
   if (writeStorage(SESSIONS_STORAGE_KEY, state.sessions)) return;
+  if (storageHealth.sessions.detail !== "quota_exceeded") return;
   // Quota fallback: drop oldest non-active sessions first, then cap stored results if needed.
   const trimmed = { activeId: state.sessions.activeId, items: [...state.sessions.items] };
   while (trimmed.items.length > 1) {
@@ -771,13 +902,23 @@ function saveSessionsStore() {
     }
   }
   if (trimmed.items.length === 1) {
-    const compact = { ...trimmed.items[0], results: trimmed.items[0].results.slice(0, 250) };
+    const base = trimmed.items[0];
+    const kept = base.results.slice(0, 250);
+    const compact = {
+      ...base,
+      results: kept,
+      scanned: kept.length ? exactScannedAfterResult(kept.at(-1), base.config) : 0,
+      exactCursor: true,
+    };
     if (writeStorage(SESSIONS_STORAGE_KEY, { activeId: trimmed.activeId, items: [compact] })) {
       state.sessions = { activeId: trimmed.activeId, items: [compact] };
+      storageFailure(SESSIONS_STORAGE_KEY, { name: "QuotaExceededError" });
       return;
     }
-    const cursorOnly = { ...trimmed.items[0], results: [] };
-    writeStorage(SESSIONS_STORAGE_KEY, { activeId: trimmed.activeId, items: [cursorOnly] });
+    const cursorOnly = { ...base, results: [], scanned: 0, exactCursor: true };
+    if (writeStorage(SESSIONS_STORAGE_KEY, { activeId: trimmed.activeId, items: [cursorOnly] })) {
+      storageFailure(SESSIONS_STORAGE_KEY, { name: "QuotaExceededError" });
+    }
   }
 }
 
@@ -792,8 +933,11 @@ function persistCurrentSession({ status, completionReason = null, force = false,
   const entry = {
     id: state.currentSessionId,
     runnerKind: runner.kind,
+    targetMaxResults: state.job?.targetMaxResults,
+    budgetStart: state.job?.budgetStart,
     status,
     completionReason,
+    exactCursor: true,
     config: structuredClone(state.resultConfig),
     scanned,
     elapsedSeconds,
@@ -905,41 +1049,41 @@ function restoreSession(session, { fromLoad = false } = {}) {
   applyConfigToForm(session.config);
   clearResults(structuredClone(session.config));
   appendResults(session.results);
+  const effectiveScanned = session.completionReason === "max_results" &&
+    !session.exactCursor && session.results.length > 0
+    ? exactScannedAfterResult(session.results.at(-1), session.config)
+    : session.scanned;
   setProgress(
-    session.scanned,
+    effectiveScanned,
     session.config.count,
-    session.elapsedSeconds ? session.scanned / session.elapsedSeconds : null,
+    session.elapsedSeconds ? effectiveScanned / session.elapsedSeconds : null,
   );
   state.currentSessionId = session.id;
   state.sessions.activeId = session.id;
   saveSessionsStore();
 
-  const isPaused = session.status !== "complete" && session.scanned < session.config.count;
-  const canResume = isPaused && (runner.kind === "wasm" || session.runnerKind === runner.kind);
+  const isPaused = session.status !== "complete" && effectiveScanned < session.config.count;
+  const capped = ["max_results", "max_time"].includes(session.completionReason);
   const verb = fromLoad ? "Restored" : "Loaded";
 
-  if (canResume) {
+  if (isPaused || (capped && effectiveScanned < session.config.count)) {
     state.job = {
       id: session.id,
       config: structuredClone(session.config),
       previousJob: null,
       started: true,
-      scanned: session.scanned,
+      needsRestart: true,
+      targetMaxResults: session.targetMaxResults,
+      budgetStart: session.budgetStart,
+      scanned: effectiveScanned,
       elapsedSeconds: session.elapsedSeconds,
     };
     showSearchStatus(
-      `${verb} paused search at ${session.scanned.toLocaleString()} of ${session.config.count.toLocaleString()} seeds. Continue uses the original settings.`,
-      "Search paused",
+      `${verb} ${capped ? "limited" : "paused"} search at ${effectiveScanned.toLocaleString()} of ${session.config.count.toLocaleString()} seeds. ` +
+        (capped ? "Continue starts a fresh limit with the same settings." : "Continue uses the original settings."),
+      capped ? "Search complete" : "Search paused",
       "No matches so far",
       "Select Continue to scan the rest of the original seed range."
-    );
-  } else if (isPaused) {
-    state.job = null;
-    showSearchStatus(
-      `${verb} saved session (${session.scanned.toLocaleString()} of ${session.config.count.toLocaleString()} seeds). Start a new search to continue on ${runner.engineName}.`,
-      "Saved session loaded",
-      "No matches so far",
-      "Start a new search to scan this recipe with the active engine."
     );
   } else {
     state.job = null;
@@ -1099,46 +1243,62 @@ function setProgress(scanned, total, rate = null) {
   if (rate !== null) $("rate-label").textContent = `${Math.round(rate).toLocaleString()} seeds/sec`;
 }
 
-// Keep a run-local reference. Row order and exact seed strings come from the ledger.
-// Sample the accepted radius independently of the map's viewport and layers.
-const measurements = new WeakMap();
-async function measureCenters({ config, result }, [x, z], rules) {
-  const radius = Math.max(...rules.map(row => row.radius));
-  const origin = config.targetKind === "spawn" ? "estimated spawn" : "Overworld target";
-  const { structures } = await runner.sampleStructures({
-    seed: result.seed, version: config.version,
-    minX: Math.floor(x - radius), maxX: Math.ceil(x + radius),
-    minZ: Math.floor(z - radius), maxZ: Math.ceil(z + radius),
-    structures: [...new Set(rules.map(row => row.structure))],
-  });
-  return rules.map(row => {
-    const centers = structures.filter(pin => pin.kind === row.structure)
-      .map(pin => ({ ...pin, distance: Math.hypot(pin.x - x, pin.z - z) }))
-      .filter(pin => pin.distance <= row.radius).sort((a, b) => a.distance - b.distance);
-    const first = centers[0];
+// Share completed reports and pending requests across all views of this run.
+let runController = new AbortController();
+let measurements = new WeakMap();
+function measure(result, config, signal) {
+  const cache = measurements;
+  const existing = cache.get(result);
+  if (existing?.report || (existing && !existing.signal.aborted)) return existing.promise;
+  const entry = { signal };
+  cache.set(result, entry);
+  entry.promise = runner.inspectSeed({ ...config, startSeed: result.seed }, { signal })
+    .then(report => {
+      entry.report = report;
+      return report;
+    }).catch(error => {
+      if (cache.get(result) === entry) cache.delete(result);
+      throw error;
+    });
+  return entry.promise;
+}
+
+function centerSummary(report) {
+  const { x, z, estimatedSpawn } = report.target;
+  const origin = estimatedSpawn ? "estimated spawn" : "Overworld target";
+  return report.conditions.filter(item => item.kind === "count").map(item => {
+    const first = item.nearestQualifying;
     const nearest = first ? ", nearest center " + Math.round(first.distance) +
       " blocks away at (" + first.x + ", " + first.z + ")" : "";
-    return row.structure.replaceAll("_", " ") + " · " + centers.length +
-      " qualifying centers within " + row.radius.toLocaleString("en-US") + " blocks of " +
-      origin + " (" + x + ", " + z + "), " + row.minimum + " required" + nearest;
+    return item.structure.replaceAll("_", " ") + " · " + item.qualifyingCount +
+      " qualifying centers within " + item.radius.toLocaleString("en-US") + " blocks of " +
+      origin + " (" + x + ", " + z + "), " + item.minimum + " required" + nearest;
   }).join(" · ");
 }
 
-async function explainCenters(selection, target) {
-  const { config, result } = selection;
-  const rules = config.conditions.filter(row => row.kind === "count");
-  const panel = $("inspection-counts");
-  panel.hidden = !rules.length;
-  panel.textContent = "";
-  if (!rules.length) return;
-  if (!measurements.has(result)) {
-    measurements.set(result, measureCenters(selection, target, rules).catch(() => {
-      measurements.delete(result);
-      return "Center measurements unavailable.";
-    }));
+function targetBiome(report) {
+  return (report.target.estimatedSpawn ? "Spawn" : "Target") +
+    " biome at Y=64 · " + biomeLabel(report.targetBiomeId);
+}
+
+function comparisonColumn(result, report) {
+  const column = document.createElement("div");
+  const heading = document.createElement("strong");
+  heading.textContent = "Seed " + result.seed;
+  column.append(heading);
+  const lines = [targetBiome(report)];
+  if (result.huts?.length) lines.push("Farthest hut " + maxHutDistance(result).toFixed(1) + " blocks from AFK");
+  for (const item of report.conditions) {
+    const { title, detail } = formatConditionEvaluation(item);
+    lines.push(title + " · " + detail);
   }
-  const summary = await measurements.get(result);
-  if (selection === state.inspected) panel.textContent = summary;
+  if (report.conditions.some(item => item.kind === "count")) lines.push(centerSummary(report));
+  for (const text of lines) {
+    const line = document.createElement("div");
+    line.textContent = text;
+    column.append(line);
+  }
+  return column;
 }
 
 let pinnedMatch = null;
@@ -1166,24 +1326,13 @@ function updateMatchTools() {
   $("pin-seed").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
   if (!pinnedMatch) return;
   $("pinned-label").textContent = "Pinned seed " + pinnedMatch.seed;
-  if (state.resultConfig.mode === "general") {
-    const pinned = pinnedMatch;
-    const detail = $("comparison-detail");
-    detail.textContent = "Target X " + pinned.targetX + ", Z " + pinned.targetZ;
-    if (measurements.has(pinned) && measurements.has(result)) {
-      Promise.all([measurements.get(pinned), measurements.get(result)]).then(([base, current]) => {
-        if (pinnedMatch === pinned && state.inspected?.result === result) {
-          detail.textContent = base + " · Seed " + result.seed + " · " + current;
-        }
-      });
-    }
+  const detail = $("comparison-detail");
+  const base = measurements.get(pinnedMatch)?.report;
+  const current = measurements.get(result)?.report;
+  if (base && current) {
+    detail.replaceChildren(comparisonColumn(pinnedMatch, base), comparisonColumn(result, current));
   } else {
-    const base = maxHutDistance(pinnedMatch);
-    const delta = maxHutDistance(result) - base;
-    const difference = Math.abs(delta) < .05 ? "same distance" :
-      Math.abs(delta).toFixed(1) + " blocks " + (delta < 0 ? "closer" : "farther");
-    $("comparison-detail").textContent = "Farthest hut " + base.toFixed(1) + " blocks from AFK" +
-      (same ? "" : " · Current seed: " + difference);
+    detail.textContent = "Evaluating seeds…";
   }
 }
 
@@ -1202,6 +1351,41 @@ function stepMatch(direction) {
   }
 }
 
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+      event.target.closest("input,textarea,select,[contenteditable]")) return;
+  const row = event.target.closest("tr[data-index]");
+  const rowIndex = row ? Number(row.dataset.index) : Number(event.target.closest(".inspect-result")?.dataset.resultIndex);
+  const index = visibleMatches.indexOf(rowIndex);
+  if (!event.altKey && visibleMatches.length && $("results-table-wrap").contains(event.target)) {
+    const last = visibleMatches.length - 1;
+    const position = { Home: 0, End: last, ArrowDown: Math.min(last, index + 1),
+      ArrowUp: index < 0 ? last : Math.max(0, index - 1) }[event.key];
+    if (Number.isInteger(position)) {
+      event.preventDefault();
+      $("inspect-seed-" + visibleMatches[position]).focus();
+      return;
+    }
+  }
+  if (!state.selectedButton?.classList.contains("inspect-result")) return;
+  const direction = event.altKey ? { ArrowLeft: -1, ArrowRight: 1 } : { "[": -1, "]": 1 };
+  if (Object.hasOwn(direction, event.key)) {
+    event.preventDefault();
+    stepMatch(direction[event.key]);
+  }
+});
+
+$("copy-visible-results").onclick = async () => {
+  const seeds = visibleMatches.map(i => state.results[i].seed);
+  const status = $("copy-visible-status");
+  try {
+    await navigator.clipboard.writeText(seeds.join("\n"));
+    status.textContent = "Copied " + seeds.length + " visible seeds.";
+  } catch {
+    status.textContent = "Clipboard unavailable. Select and copy the seed numbers manually.";
+  }
+};
+
 $("previous-match").onclick = () => stepMatch(-1);
 $("next-match").onclick = () => stepMatch(1);
 $("pin-seed").onclick = () => {
@@ -1216,13 +1400,92 @@ $("unpin").onclick = () => {
 
 // Sort the displayed rows only. Sessions, result IDs and CSV retain scan order.
 let ledgerSort = null;
+let sortController;
+const metrics = new Map();
+
+function configureMetrics(config) {
+  metrics.clear();
+  const select = $("ledger-sort");
+  select.replaceChildren(new Option("Scan order", ""), new Option("Seed", "seed"));
+  if (config?.mode !== "general") select.add(new Option("Farthest hut", "distance"));
+  function add(key, label, value, format = String) {
+    metrics.set(key, { label, value, format });
+    select.add(new Option(label, key));
+  }
+  add("target_biome", config?.targetKind === "spawn" ? "Spawn biome (Y=64)" : "Target biome (Y=64)",
+    report => biomeLabel(report.targetBiomeId));
+  config?.conditions.forEach((rule, i) => {
+    const metric = (key, name, read, format) => add(key + "_" + i, (i + 1) + ". " + name,
+      report => read(report.conditions[i]), format);
+    const structure = rule.structure?.replaceAll("_", " ");
+    switch (rule.kind) {
+      case "count":
+        metric("nearest", "Nearest " + structure, item => item.nearestQualifying?.distance ?? Infinity,
+          value => Number.isFinite(value) ? value + " blocks" : "None");
+        metric("count", structure + " count", item => item.qualifyingCount);
+        break;
+      case "cluster":
+        metric("cluster", "Confirmed " + structure, item => item.confirmedInSearch);
+        metric("radius", "Cluster radius", item => item.measuredRadius ?? Infinity,
+          value => Number.isFinite(value) ? value.toFixed(2) + " blocks" : "None");
+        break;
+      case "diversity": metric("diversity", "Distinct biomes", item => item.observedCount); break;
+      case "target": metric("target", "Biome at Y=" + rule.y, item => biomeLabel(item.observedBiomeId)); break;
+      case "nearby": metric("nearby", "Matched biomes", item => item.matchedBiomeIds.length); break;
+      case "patch":
+      case "island":
+        metric(rule.kind, rule.kind === "patch" ? "Patch area" : "Island area", item => item.blocks,
+          (value, report) => (report.conditions[i].lowerBound ? "at least " : "") + value.toLocaleString("en-US") + " blocks");
+    }
+  });
+}
+
+async function measureLedger() {
+  if (sortController) return;
+  const controller = sortController = new AbortController();
+  const { signal } = controller;
+  const status = $("measurement-status");
+  const metric = metrics.get(ledgerSort.key);
+  try {
+    for (let i = 0; i < state.results.length; ) {
+      const batch = state.results.slice(i, i + 8);
+      if (batch.some(result => !measurements.get(result)?.report)) {
+        status.textContent = "Measuring " + i + " / " + state.results.length + "…";
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (signal.aborted) return;
+        await Promise.all(batch.map(result => measure(result, state.resultConfig, signal)));
+        if (signal.aborted) return;
+      }
+      batch.forEach((result, offset) => {
+        const report = measurements.get(result)?.report;
+        const cell = $("inspect-seed-" + (i + offset))?.closest("tr")?.querySelector(".metric-cell");
+        if (report && cell) cell.textContent = metric.format(metric.value(report), report);
+      });
+      i += batch.length;
+    }
+    status.textContent = "";
+    orderLedger();
+    applyResultFilters();
+  } catch {
+    if (!signal.aborted) status.textContent = "Measurement unavailable. Change sort to retry.";
+  } finally {
+    if (sortController === controller) sortController = null;
+  }
+}
+
 const sortButtons = document.querySelectorAll("#results [data-sort]");
 function orderLedger(firstNew = 0) {
   const body = $("results-body");
   const rows = Array.from(body.rows);
   const key = ledgerSort?.key;
   const direction = ledgerSort?.descending ? -1 : 1;
-  const keys = key ? state.results.map(result => key === "seed" ? BigInt(result.seed) : maxHutDistance(result)) : [];
+  const metric = metrics.get(key);
+  const keys = key ? state.results.map(result => {
+    if (!metric) return key === "seed" ? BigInt(result.seed) : maxHutDistance(result);
+    const report = measurements.get(result)?.report;
+    return report ? metric.value(report) : Infinity;
+  }) : [];
+  const focus = body.contains(document.activeElement) ? document.activeElement : null;
   rows.sort((left, right) => {
     const a = Number(left.dataset.index), b = Number(right.dataset.index);
     if (!key) return a - b;
@@ -1237,26 +1500,49 @@ function orderLedger(firstNew = 0) {
     }
     next = row;
   }
+  focus?.focus();
 }
 
 function setLedgerSort(sort) {
+  sortController?.abort();
+  sortController = null;
+  $("measurement-status").textContent = "";
   ledgerSort = sort;
+  $("ledger-sort").value = sort?.key ?? "";
+  $("sort-direction").disabled = !sort;
+  $("sort-direction").textContent = sort?.descending ? "Descending" : "Ascending";
+  const metric = metrics.get(sort?.key);
+  const header = $("metric-header");
+  header.hidden = !metric;
+  header.textContent = metric?.label ?? "";
+  header.setAttribute("aria-sort", sort?.descending ? "descending" : "ascending");
+  for (const cell of $("results-body").querySelectorAll(".metric-cell")) {
+    cell.hidden = !metric;
+    cell.textContent = "";
+  }
   for (const button of sortButtons) {
     const th = button.closest("th");
     if (button.dataset.sort === sort?.key) {
       th.setAttribute("aria-sort", sort.descending ? "descending" : "ascending");
     } else th.removeAttribute("aria-sort");
   }
+  $("results-table-wrap").scrollTop = 0;
+  if (metric) measureLedger();
+  else {
+    orderLedger();
+    applyResultFilters();
+  }
 }
+
+$("ledger-sort").onchange = event => setLedgerSort(event.target.value
+  ? { key: event.target.value, descending: false } : null);
+$("sort-direction").onclick = () => setLedgerSort({ ...ledgerSort, descending: !ledgerSort.descending });
 
 for (const button of sortButtons) {
   button.addEventListener("click", () => {
     const key = button.dataset.sort;
     const repeat = key === ledgerSort?.key;
     setLedgerSort(repeat && ledgerSort.descending ? null : { key, descending: repeat });
-    orderLedger();
-    applyResultFilters();
-    $("results-table-wrap").scrollTop = 0;
   });
 }
 $("match-query").addEventListener("input", () => {
@@ -1290,6 +1576,8 @@ function applyResultFilters() {
   $("result-count").textContent = query || state.filterResultsFavorites
     ? visible.length.toLocaleString() + " of " + total : total;
   visibleMatches = visible;
+  $("copy-visible-results").disabled = !visible.length;
+  $("ledger-sort").disabled = !state.results.length;
   updateMatchTools();
 
   if (state.results.length === 0) {
@@ -1359,55 +1647,42 @@ function appendResults(results) {
     inspect.setAttribute("aria-controls", "result-inspection");
     inspect.setAttribute("aria-pressed", "false");
 
+    const metricCell = row.insertCell();
+    metricCell.className = "metric-cell";
+    metricCell.hidden = !metrics.has(ledgerSort?.key);
     actions.append(favorite, inspect);
     row.insertCell().append(actions);
     rows.append(row);
   }
   $("results-body").append(rows);
   for (const result of results) state.results.push(result);
-  if (ledgerSort) orderLedger(state.results.length - results.length);
+  if (metrics.has(ledgerSort?.key)) measureLedger();
+  else if (ledgerSort) orderLedger(state.results.length - results.length);
   updateResultCount();
 }
 
-async function inspectAreas(selection, [x, z]) {
-  const { result, config } = selection;
+function renderAreas(report) {
   const panel = $("inspection-areas");
-  const rows = config.conditions.map((row, index) => ({ row, number: index + 1 }))
-    .filter(({ row }) => row.kind === "patch" || row.kind === "island");
-  panel.hidden = !rows.length;
-  panel.replaceChildren();
-  if (!rows.length) return;
-
-  selection.areaController = new AbortController();
-  const { signal } = selection.areaController;
-  panel.textContent = "Measuring connected areas…";
-  try {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Missing target");
-    const measurements = await runner.measureAreas({
-      seed: result.seed, version: config.version, x, z, conditions: rows.map(({ row }) => row),
-    }, { signal });
-    if (signal.aborted) return;
-    const lines = rows.map(({ row, number }, index) => {
-      const line = document.createElement("div");
-      const label = row.kind === "island" ? "Island estimate"
-        : row.scope === "nearby" ? "Largest observed nearby patch" : "Target patch";
-      const area = measurements[index];
-      let value = "Unavailable";
-      if (area && !(row.kind === "island" && area.lowerBound)) {
-        const chunks = area.blocks / 256;
-        const estimate = area.lowerBound ? Math.floor(chunks * 100) / 100 : chunks;
-        value = `${area.lowerBound ? "at least " : ""}${area.blocks.toLocaleString("en-US")} blocks (${estimate.toFixed(2)} chunk equivalents)`;
-      }
-      line.textContent = `${number}. ${label} · ${value}`;
-      return line;
-    });
-    const note = document.createElement("div");
-    note.textContent = "Biome estimates at Y=64, sampled 128 blocks each way from the target.";
-    if (measurements.some(area => area?.lowerBound)) note.textContent += " Patches at the edge may extend farther.";
-    panel.replaceChildren(...lines, note);
-  } catch {
-    if (!signal.aborted) panel.textContent = "Area measurements unavailable.";
-  }
+  const areas = report.conditions.filter(item => item.kind === "patch" || item.kind === "island");
+  if (!areas.length) return;
+  const lines = areas.map(area => {
+    const line = document.createElement("div");
+    const label = area.kind === "island" ? "Island estimate"
+      : area.scope === "nearby" ? "Largest observed nearby patch" : "Target patch";
+    let value = "Unavailable";
+    if (area.blocks != null && !area.incomplete) {
+      const chunks = area.blocks / 256;
+      const estimate = area.lowerBound ? Math.floor(chunks * 100) / 100 : chunks;
+      value = `${area.lowerBound ? "at least " : ""}${area.blocks.toLocaleString("en-US")} blocks (${estimate.toFixed(2)} chunk equivalents)`;
+    }
+    line.textContent = `${area.index}. ${label} · ${value}`;
+    return line;
+  });
+  const note = document.createElement("div");
+  note.textContent = "Biome estimates at Y=64, sampled 128 blocks each way from the target.";
+  if (areas.some(area => area.lowerBound)) note.textContent += " Patches at the edge may extend farther.";
+  panel.replaceChildren(...lines, note);
+  panel.hidden = false;
 }
 
 function biomeLabel(id) {
@@ -1430,7 +1705,8 @@ function formatConditionEvaluation(item) {
   }
   if (item.kind === "cluster") {
     const unit = item.structure.replaceAll("_", " ") + "s";
-    const detail = `${item.confirmedInSearch} confirmed ${unit} within ${item.searchRadius.toLocaleString("en-US")} blocks; requires ${item.minimum} within ${item.clusterRadius} blocks.`;
+    const measured = item.measuredRadius != null ? ` (enclosing ${item.measuredRadius.toFixed(2)} blocks)` : "";
+    const detail = `${item.confirmedInSearch} confirmed ${unit} within ${item.searchRadius.toLocaleString("en-US")} blocks${measured}; requires ${item.minimum} within ${item.clusterRadius} blocks.`;
     return { title: `${item.index}. ${unit} cluster`, detail };
   }
   if (item.kind === "target") {
@@ -1492,7 +1768,7 @@ function renderConditionBreakdown(report, config) {
   verdict.textContent = (report.matched
     ? `Matched all ${totalChecks} evaluated check${totalChecks === 1 ? "" : "s"}`
     : `Missed ${failedCount} of ${totalChecks} evaluated check${totalChecks === 1 ? "" : "s"}`) +
-    ` · Target: ${targetNote}.`;
+    ` · Target: ${targetNote}. ${targetBiome(report)}.`;
   panel.append(verdict);
 
   const list = document.createElement("ul");
@@ -1535,29 +1811,35 @@ function renderConditionBreakdown(report, config) {
 
 async function inspectConditions(selection, preloadedReport = null) {
   const panel = $("inspection-breakdown");
-  if (selection.example) {
-    panel.hidden = true;
-    panel.replaceChildren();
-    return;
-  }
-  if (preloadedReport) {
-    renderConditionBreakdown(preloadedReport, selection.config);
-    return;
-  }
-  selection.inspectController = new AbortController();
-  const { signal } = selection.inspectController;
-  panel.hidden = false;
+  const counts = $("inspection-counts");
+  counts.hidden = true;
+  counts.textContent = "";
+  $("inspection-areas").hidden = true;
+  $("inspection-areas").replaceChildren();
+  panel.hidden = selection.example;
   panel.textContent = "Evaluating conditions…";
   try {
-    const report = await runner.inspectSeed(
-      { ...selection.config, startSeed: selection.result.seed },
-      { signal },
-    );
-    if (signal.aborted) return;
-    renderConditionBreakdown(report, selection.config);
+    const { signal } = runController;
+    const inspect = () => measure(selection.result, selection.config, signal);
+    // A shared request may belong to a sort that was cancelled while inspecting.
+    const report = preloadedReport ?? await inspect().catch(error => {
+      if (error.name === "AbortError" && !signal.aborted &&
+          (state.inspected === selection || selection.result === pinnedMatch)) return inspect();
+      throw error;
+    });
+    if (state.inspected !== selection) {
+      if (selection.result === pinnedMatch) updateMatchTools();
+      return;
+    }
+    counts.textContent = centerSummary(report);
+    counts.hidden = !counts.textContent;
+    renderAreas(report);
+    if (!selection.example) renderConditionBreakdown(report, selection.config);
+    updateMatchTools();
   } catch {
-    if (!signal.aborted) {
+    if (state.inspected === selection) {
       panel.textContent = "Per-condition breakdown unavailable.";
+      if (pinnedMatch) $("comparison-detail").textContent = "Comparison unavailable.";
     }
   }
 }
@@ -1629,8 +1911,6 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   state.selectedButton?.setAttribute("aria-pressed", "false");
   state.selectedButton = button;
   button?.setAttribute("aria-pressed", "true");
-  state.inspected?.areaController?.abort();
-  state.inspected?.inspectController?.abort();
   state.inspected = { result, config, example, checkedReport };
   const isMissedCheck = Boolean(checkedReport && !checkedReport.matched);
   $("result-inspection-heading").textContent = example
@@ -1658,9 +1938,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
   $("minecraft-guide").textContent = "In Minecraft Java " + config.version +
     ", create a Normal world with the exact seed " + result.seed + ". Biomes sampled at Y=64.";
-  explainCenters(state.inspected, targetCoordinates);
   inspectConditions(state.inspected, checkedReport);
-  inspectAreas(state.inspected, targetCoordinates);
   renderCoordinatePlot(
     $("coordinate-plot"),
     {
@@ -1713,6 +1991,7 @@ async function copySelectedSeed() {
 }
 
 function updateResultCount() {
+  if ($("storage-diagnostics").open) renderDiagnostics();
   $("matches-label").textContent = state.results.length.toLocaleString();
   for (const button of sortButtons) button.disabled = state.results.length < 2;
   $("export-results").disabled = state.results.length === 0;
@@ -1756,6 +2035,8 @@ $("view-matches").onclick = () => {
 };
 
 function syncSearchButtons() {
+  $("reset-sessions").disabled = state.running;
+  renderDiagnostics();
   const complete = !state.running && state.lastStatus.resultsStatus === "Search complete";
   $("view-matches").hidden = !complete || !state.results.length;
   $("search-recovery").hidden = !complete || state.results.length > 0;
@@ -1785,18 +2066,22 @@ function clearResults(config) {
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   pinnedMatch = null;
+  $("results-body").replaceChildren();
+  $("copy-visible-status").textContent = "";
+  configureMetrics(config);
   setLedgerSort(null);
   $("match-query").value = "";
   $("distance-header").hidden = config?.mode === "general";
   $("results-table-wrap").classList.toggle("general-ledger", config?.mode === "general");
   $("results").dispatchEvent(new Event("preview"));
-  state.inspected?.areaController?.abort();
+  runController.abort();
+  runController = new AbortController();
+  measurements = new WeakMap();
   state.inspected = null;
   $("outside-filter").hidden = true;
   $("tab-recipe").click();
   $("result-inspection-heading").textContent = "Selected result";
   state.filterResultsFavorites = false;
-  $("results-body").replaceChildren();
   disposeCoordinatePlot($("coordinate-plot"));
   $("coordinate-plot").replaceChildren();
   $("inspection-details").hidden = true;
@@ -1881,6 +2166,13 @@ function currentJobElapsed(job) {
   return job.elapsedSeconds;
 }
 
+function finishCappedSearch(job, completionReason) {
+  job.targetMaxResults = job.budgetStart = null;
+  job.elapsedSeconds = currentJobElapsed(job);
+  persistCurrentSession({ status: "complete", completionReason, force: true });
+  if (job.scanned >= job.config.count) state.job = null;
+}
+
 async function runSearch() {
   const job = state.job;
   let limitReached = false;
@@ -1937,9 +2229,12 @@ async function runSearch() {
     runStartedAt = performance.now();
     elapsedAtRunStart = job.elapsedSeconds;
     state.activeRunTiming = { job, startedAt: runStartedAt, elapsedAtStart: elapsedAtRunStart };
-    const maxTimeSeconds = job.config.maxTimeSeconds;
+    job.targetMaxResults ??= state.results.length + job.config.maxResults;
+    job.budgetStart ??= elapsedAtRunStart;
+    job.runTimeBudgetSeconds = job.config.maxTimeSeconds;
+    const maxTimeSeconds = job.runTimeBudgetSeconds;
     if (maxTimeSeconds > 0) {
-      const remainingMs = Math.max(0, (maxTimeSeconds - elapsedAtRunStart) * 1000);
+      const remainingMs = Math.max(0, (maxTimeSeconds - (elapsedAtRunStart - job.budgetStart)) * 1000);
       timeLimitTimer = setTimeout(() => {
         if (!isCurrent()) return;
         timeLimitReached = true;
@@ -1952,17 +2247,22 @@ async function runSearch() {
       cancelSignal,
       onProgress(batch) {
         if (!isCurrent()) return;
+        job.scanned = batch.scanned;
         if (job.config.maxResults > 0) {
-          const remaining = Math.max(0, job.config.maxResults - state.results.length);
+          const remaining = Math.max(0, job.targetMaxResults - state.results.length);
           const toAppend = remaining < batch.results.length ? batch.results.slice(0, remaining) : batch.results;
+          if (toAppend.length && toAppend.length < batch.results.length) {
+            const lastKept = toAppend.at(-1);
+            job.scanned = Math.min(job.config.count, Number(BigInt(lastKept.seed) - BigInt(job.config.startSeed) + 1n));
+            job.needsRestart = true;
+          }
           appendResults(toAppend);
         } else {
           appendResults(batch.results);
         }
-        job.scanned = batch.scanned;
         job.elapsedSeconds += batch.elapsedSeconds;
         setProgress(job.scanned, batch.requested, job.elapsedSeconds ? job.scanned / job.elapsedSeconds : null);
-        if (job.config.maxResults > 0 && state.results.length >= job.config.maxResults) {
+        if (job.config.maxResults > 0 && state.results.length >= job.targetMaxResults) {
           limitReached = true;
           clearTimeLimitTimer();
           cancelController.abort("limit");
@@ -1970,7 +2270,7 @@ async function runSearch() {
         }
         const wallElapsed = elapsedAtRunStart + (performance.now() - runStartedAt) / 1000;
         if (batch.nextSeed !== null && maxTimeSeconds > 0 &&
-            (job.elapsedSeconds >= maxTimeSeconds || wallElapsed >= maxTimeSeconds)) {
+            Math.max(job.elapsedSeconds, wallElapsed) - job.budgetStart >= maxTimeSeconds) {
           timeLimitReached = true;
           clearTimeLimitTimer();
           pauseController.abort("time_limit");
@@ -1982,14 +2282,7 @@ async function runSearch() {
     clearTimeLimitTimer();
     if (!isCurrent()) return;
     if (limitReached) {
-      state.job = null;
-      persistCurrentSession({
-        status: "complete",
-        completionReason: "max_results",
-        force: true,
-        scannedOverride: job.scanned,
-        elapsedOverride: job.elapsedSeconds,
-      });
+      finishCappedSearch(job, "max_results");
       showSearchStatus(
         `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached limit of ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} after scanning ${job.scanned.toLocaleString()} seeds.`,
         "Search complete",
@@ -2017,15 +2310,7 @@ async function runSearch() {
       return;
     }
     if (timeLimitReached) {
-      job.elapsedSeconds = currentJobElapsed(job);
-      state.job = null;
-      persistCurrentSession({
-        status: "complete",
-        completionReason: "max_time",
-        force: true,
-        scannedOverride: job.scanned,
-        elapsedOverride: job.elapsedSeconds,
-      });
+      finishCappedSearch(job, "max_time");
       showTimeLimitStatus(job);
       return;
     }
@@ -2036,14 +2321,7 @@ async function runSearch() {
     clearTimeLimitTimer();
     if (!isCurrent()) return;
     if (limitReached) {
-      state.job = null;
-      persistCurrentSession({
-        status: "complete",
-        completionReason: "max_results",
-        force: true,
-        scannedOverride: job.scanned,
-        elapsedOverride: job.elapsedSeconds,
-      });
+      finishCappedSearch(job, "max_results");
       showSearchStatus(
         `Search complete in ${job.elapsedSeconds.toFixed(2)}s. Reached limit of ${state.results.length.toLocaleString()} confirmed match${state.results.length === 1 ? "" : "es"} after scanning ${job.scanned.toLocaleString()} seeds.`,
         "Search complete",
@@ -2053,15 +2331,7 @@ async function runSearch() {
       return;
     }
     if (timeLimitReached) {
-      job.elapsedSeconds = currentJobElapsed(job);
-      state.job = null;
-      persistCurrentSession({
-        status: "complete",
-        completionReason: "max_time",
-        force: true,
-        scannedOverride: job.scanned,
-        elapsedOverride: job.elapsedSeconds,
-      });
+      finishCappedSearch(job, "max_time");
       showTimeLimitStatus(job);
       return;
     }
@@ -2512,14 +2782,11 @@ function saveWorkspace() {
   });
 }
 
-function restoreWorkspace() {
+function restoreWorkspace(saved, draft) {
   const session = state.sessions.items.find(item => item.id === state.sessions.activeId);
   if (session) restoreSession(session, { fromLoad: true });
   else reset({ clearActivePointer: false });
 
-  const saved = readStorage(WORKSPACE_KEY);
-  const draft = sanitizeConfig(saved?.draft);
-  if (saved !== null && !draft) protectStorage(WORKSPACE_KEY);
   if (draft && saved.sessionId === state.currentSessionId) {
     lastValidDraft = draft;
     applyConfigToForm(draft);
@@ -2536,6 +2803,9 @@ function restoreWorkspace() {
   chooseGoal("villages");
 }
 
+const savedWorkspace = readStorage(WORKSPACE_KEY);
+const savedDraft = sanitizeConfig(savedWorkspace?.draft);
+if (savedWorkspace !== null && !savedDraft) protectStorage(WORKSPACE_KEY);
 state.favorites = loadFavorites();
 state.sessions = loadSessions();
 renderFavorites();
@@ -2551,8 +2821,9 @@ if (hasUrlRecipeParams()) {
     $("recipe-error").textContent = state.linkError;
   }
 } else {
-  restoreWorkspace();
+  restoreWorkspace(savedWorkspace, savedDraft);
 }
+renderDiagnostics();
 
 $("search-form").addEventListener("input", saveWorkspace);
 $("search-form").addEventListener("change", saveWorkspace);

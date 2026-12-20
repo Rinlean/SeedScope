@@ -41,6 +41,11 @@ For each release, record the date, deployed build if known, browser and actual r
 
 ## Local verification
 
+On 21 December 2026 (Milestone 4 `continue-search-and-compare-results` build):
+
+- **Rust, WASM, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered `targetBiomeId` (`Y=64`) and measured enclosing `clusterRadius` (`measuredRadius`) parity between `GET /api/inspect` and `wasm_inspect`; restored and extended small-`max_results` and `max_time` scans matching uninterrupted scans with zero gaps, zero duplicates, and preserved favorites (including loopback HTTP 404/409 continuation recovery); pinned comparison and ledger sorting across target/spawn biome and measured conditions matching Inspector output verbatim; 67-row biome sort latency measured at **248 ms** (mobile WASM), **274 ms** (mobile native), and **292 ms** (desktop static API); keyboard navigation (`ArrowUp`/`ArrowDown`/`Home`/`End`, `[` / `]`, `Alt+Arrow*`) and **Copy visible** (exact signed 64-bit digits in visible order) vs. **Export CSV** (full scan order); and storage resilience under unavailable `localStorage` and malformed sessions with review-before-export diagnostics and scoped per-slice reset preserving valid favorites.
+- **Static site verification (`./scripts/build-static-site.ps1 -Verify`):** Passed for all 12 self-contained assets under root and subpath hosting.
+
 On 20 December 2026 (Milestone 2 `explore-single-seed` build):
 
 - **Rust, WASM, parity, worker, and UI suite (`./scripts/build-wasm.ps1 -Test -Parity -Worker -Ui`):** Passed across browser WASM Workers, native `/app/`, and static `?api=` loopback. Covered 45 passed (1 ignored) unit tests including `inspect_seed` boundary radius (`453` pass vs `452` miss, exact `400` vs `399`), non-short-circuiting multi-condition evaluation, extreme signed 64-bit seeds (`i64::MIN`, `-9007199254754573`, `i64::MAX`), and double-hut gate inspection; 65 API parity cases + 4 `wasm_inspect` vs `GET /api/inspect` parity cases; worker isolation; and all 22 UI parity scenarios plus Milestone 2 single-seed checking, per-condition pass/miss breakdowns, draft-edit retention/restore, invalid-seed rejection, and descriptive saved session titles with independent restoration on both WASM and native targets.

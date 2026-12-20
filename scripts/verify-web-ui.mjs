@@ -1197,10 +1197,18 @@ try {
         out.guide = $("minecraft-guide").textContent;
         const tab = () => one('[role=tab][aria-selected=true]').textContent;
         out.open = tab();
+        const inspector = () => [
+          one(".breakdown-verdict").textContent.match(/Spawn biome at Y=64 · [^.]+/)?.[0],
+          ...Array.from(document.querySelectorAll("#inspection-breakdown .eval-detail"), el => el.textContent)
+        ];
+        const pinned = inspector();
         click("pin-seed");
         click("next-match");
         await wait(() => $("comparison-detail").textContent.includes("886"));
         out.comparison = $("comparison-detail").textContent;
+        out.consistent = [pinned, inspector()].every((values, i) => values.length > 1 &&
+          values.every(value => value && !value.includes("undefined") &&
+            $("comparison-detail").children[i].textContent.includes(value)));
         out.step = tab();
         click("previous-match");
         await wait(() => summary().includes("nearest"));
@@ -1274,6 +1282,56 @@ try {
         row.click();
         click("inspection-back");
         out.back = [offset, list.scrollTop, document.activeElement.id];
+        const sort = key => {
+          $("ledger-sort").value = key;
+          $("ledger-sort").dispatchEvent(new Event("change"));
+        };
+        const rows = () => Array.from($("results-body").rows).filter(r => !r.hidden);
+        const verify = (key, descending) => {
+          const data = rows().map(r => {
+            const text = r.querySelector(".metric-cell").textContent;
+            return [key === "target_biome" ? text : parseFloat(text), Number(r.dataset.index)];
+          });
+          if (!data.every(([x, index], i) => {
+            if (x === "" || Number.isNaN(x)) return false;
+            if (!i) return true;
+            const [prev, prior] = data[i - 1];
+            return prev === x ? prior < index : descending ? prev > x : prev < x;
+          })) throw Error("Bad sort " + key + JSON.stringify(data));
+        };
+        sort("nearest_0");
+        if (!$("measurement-status").textContent.includes("Measuring")) throw Error("Missing progress");
+        sort("");
+        const started = performance.now();
+        for (const key of ["target_biome", "nearest_0", "count_0"]) {
+          sort(key);
+          await wait(() => !$("measurement-status").textContent);
+          if (key === "target_biome") out.sortMs = Math.round(performance.now() - started);
+          verify(key, false);
+          click("sort-direction");
+          verify(key, true);
+        }
+        sort("");
+        if (!rows().every((r,i) => Number(r.dataset.index) === i)) throw Error("Scan order");
+        sort("seed");
+        click("sort-direction");
+        edit("match-query", "1");
+        const buttons = rows().map(r => r.querySelector(".inspect-result"));
+        const press = (key, altKey = false) =>
+          document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles:true, cancelable:true }));
+        buttons[0].focus();
+        for (const [key,i] of [["ArrowDown",1],["ArrowUp",0],["End",buttons.length-1],["Home",0]]) {
+          press(key);
+          if (document.activeElement !== buttons[i]) throw Error("Focus " + key);
+        }
+        buttons[0].click();
+        for (const [key,i] of [["]",1],["[",0],["ArrowRight",1],["ArrowLeft",0]]) {
+          press(key, key.startsWith("Arrow"));
+          if ($("inspection-seed").textContent !== rows()[i].cells[0].textContent) throw Error("Step " + key);
+        }
+        $("match-query").focus();
+        if (!press("]") || !press("ArrowRight", true) || $("inspection-seed").textContent !== rows()[0].cells[0].textContent)
+          throw Error("Intercepted editable shortcut");
         click("theme");
         out.overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
         return out;
@@ -1282,6 +1340,7 @@ try {
       assert.match(check.summary, /4 qualifying centers within 1,024 blocks of estimated spawn \(-24, 8\).*3 required.*nearest.*453 blocks.*\(-408, 248\)/);
       assert.match(check.target, /climate-selected chunk center.*terrain/);
       assert.match(check.guide, /Java 1.21.4.*seed 2/);
+      assert.ok(check.consistent, check.comparison);
       assert.match(check.comparison, /453 blocks.*886 blocks/);
       if (phone) assert.deepEqual([check.open, check.step], ["Inspector", "Inspector"]);
       const [w, h, rx, rz] = check.shape;
@@ -1304,7 +1363,7 @@ try {
       assert.ok(check.back[0] > 0);
       assert.deepEqual(check.back.slice(1), [check.back[0], "inspect-seed-40"]);
       assert.equal(check.overflow, 0);
-      console.log("ok compare-villages-" + width + "-" + runner);
+      console.log("ok compare-villages-" + width + "-" + runner + " 67-row biome sort " + check.sortMs + " ms");
     }
   }
   await command("Emulation.clearDeviceMetricsOverride");
@@ -2008,18 +2067,130 @@ try {
     rows[0].querySelector(".inspect-result").click();
     $("next-match").click();
     const inspected = $("inspection-seed").textContent;
-    $("match-query").value = seeds[0];
+    const filter = value => {
+      $("match-query").value = value;
+      $("match-query").dispatchEvent(new Event("input"));
+    };
+    filter("no matches");
+    if (!$("copy-visible-results").disabled) throw Error("Empty copy enabled");
+    const digit = [..."0123456789"].find(d => {
+      const n = seeds.filter(seed => seed.includes(d)).length;
+      return n > 1 && n < seeds.length;
+    });
+    if (!digit) throw Error("Need a partial filter");
+    filter(digit);
+    $("copy-visible-results").click();
+    const copied = __copied.at(-1);
+    filter(seeds[0]);
     $("match-query").dispatchEvent(new Event("input"));
     const visible = rows.filter(row => !row.hidden).length;
     $("export-results").click();
     const csv = await window.__downloads.at(-1).blob.text();
-    return { seeds, inspected, visible, csv };
+    return { seeds, inspected, visible, csv, copied, digit };
   })()`);
   assert.deepEqual(sortedView.seeds, bigUninterrupted.rows.map(row => row[0]).reverse());
   assert.equal(sortedView.inspected, sortedView.seeds[1]);
   assert.equal(sortedView.visible, 1);
+  assert.equal(sortedView.copied, sortedView.seeds.filter(seed => seed.includes(sortedView.digit)).join("\n"));
   assert.deepEqual(sortedView.csv.trimEnd().split("\n").slice(1).map(row => row.split(",")[0]), [...sortedView.seeds].reverse());
   console.log(`ok saved-session-reload-resume (paused at ${pausedBeforeReload.pausedScanned}/160000 -> reloaded -> resumed exact ${bigUninterrupted.rows.length} >2^53 matches)`);
+
+  const extensionRecipe = { target: "origin", mode: "general", startSeed: "9007199254740993",
+    count: "12", minVillages: 1, villageRadius: 1024, threads: 1 };
+  for (const name of ["wasm", "native"]) {
+    await openTarget(name);
+    const baseline = await evalExpr(name + "/uncapped", `(async () => {
+      const out = await __driveSearch(${JSON.stringify(extensionRecipe)});
+      document.querySelectorAll(".favorite-result")[3].click();
+      document.getElementById("reset-sessions").click();
+      return out.rows.map(row => row[0]);
+    })()`);
+    assert.ok(baseline.length > 3);
+    const initial = await evalExpr(name + "/capped", `(async () => {
+      await __driveSearch(${JSON.stringify({ ...extensionRecipe, maxResults: 2 })});
+      document.querySelector(".favorite-result").click();
+      return JSON.parse(localStorage.getItem("seedscope.sessions.v2")).items[0];
+    })()`);
+    assert.equal(initial.completionReason, "max_results");
+    assert.equal(initial.scanned, Number(BigInt(baseline[1]) - BigInt(extensionRecipe.startSeed) + 1n));
+    await openTarget(name, { clearStorage: false });
+    const extended = await evalExpr(name + "/extend", `(async () => {
+      const $ = id => document.getElementById(id);
+      const sizes = [];
+      while (!$("toggle-search").hidden && sizes.length < 12) {
+        $("toggle-search").click();
+        await __waitSettled();
+        sizes.push($("results-body").rows.length);
+      }
+      const saved = JSON.parse(localStorage.getItem("seedscope.sessions.v2"));
+      return { sizes, ids: saved.items.map(item => item.id), scanned: saved.items[0].scanned,
+        rows: [...$("results-body").rows].map(row => row.cells[0].textContent),
+        stars: [...document.querySelectorAll('.favorite-result[aria-pressed="true"]')].map(b => b.dataset.resultIndex),
+        favorites: $("favorites-count").textContent };
+    })()`);
+    assert.equal(extended.sizes[0], 4);
+    assert.deepEqual(extended.rows, baseline);
+    assert.equal(extended.scanned, Number(extensionRecipe.count));
+    assert.deepEqual(extended.ids, [initial.id]);
+    assert.deepEqual(extended.stars, ["0", "3"]);
+    assert.equal(extended.favorites, "2");
+    console.log("ok restored-capped-extension-" + name);
+  }
+
+  await evalExpr("break sessions", 'localStorage.setItem("seedscope.sessions.v2", "broken")');
+  await openTarget("native", { clearStorage: false });
+  assert.deepEqual(await evalExpr("review and repair sessions", `(async () => {
+    const $ = id => document.getElementById(id);
+    const key = "seedscope.sessions.v2";
+    const favorites = localStorage.getItem("seedscope.favorites.v2");
+    document.querySelector("#storage-warning a").click();
+    const preview = $("diagnostics-preview").value;
+    const { storage } = JSON.parse(preview);
+    $("copy-diagnostics").click();
+    $("export-diagnostics").click();
+    const exported = await __downloads.at(-1).blob.text();
+    const before = localStorage.getItem(key);
+    $("reset-sessions").click();
+    const removed = localStorage.getItem(key);
+    await __driveSearch(${JSON.stringify(extensionRecipe)});
+    return [$("storage-diagnostics").open, storage.sessions.status, storage.favorites.status,
+      preview === exported, preview === __copied.at(-1), before, removed,
+      JSON.parse(localStorage.getItem(key)).items.length, $("favorites-count").textContent,
+      favorites === localStorage.getItem("seedscope.favorites.v2")];
+  })()`), [true, "malformed", "ok", true, true, "broken", null, 1, "2", true]);
+
+  await evalExpr("invalid favorites and future workspace", `(() => {
+    localStorage.setItem("seedscope.favorites.v2", "[null]");
+    localStorage.setItem("seedscope.workspace.v1", JSON.stringify({ schemaVersion: 99 }));
+  })()`);
+  await openTarget("native", { clearStorage: false });
+  assert.deepEqual(await evalExpr("isolate malformed favorites", `(() => {
+    const $ = id => document.getElementById(id);
+    const { storage } = JSON.parse($("diagnostics-preview").value);
+    const sessions = localStorage.getItem("seedscope.sessions.v2");
+    $("reset-favorites").click();
+    const workspace = localStorage.getItem("seedscope.workspace.v1");
+    $("reset-workspace").click();
+    return [storage.favorites.status, storage.workspace.status, JSON.parse(workspace).schemaVersion,
+      localStorage.getItem("seedscope.favorites.v2"), localStorage.getItem("seedscope.workspace.v1"),
+      localStorage.getItem("seedscope.sessions.v2") === sessions];
+  })()`), ["malformed", "unsupported", 99, null, null, true]);
+
+  for (const [error, expected] of [["SecurityError", "unavailable"], ["QuotaExceededError", "quota_exceeded"]]) {
+    await openTarget("wasm");
+    const { identifier } = await command("Page.addScriptToEvaluateOnNewDocument", { source: `
+      Storage.prototype.setItem = () => { throw new DOMException("blocked", "${error}"); };
+      if ("${error}" === "SecurityError") Storage.prototype.getItem = Storage.prototype.setItem;
+    ` });
+    await openTarget("wasm", { clearStorage: false });
+    await command("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    assert.deepEqual(await evalExpr(error, `(async () => {
+      const out = await __driveSearch(${JSON.stringify(extensionRecipe)});
+      const report = JSON.parse(document.getElementById("diagnostics-preview").value);
+      return [report.availability, report.storage.sessions.status, out.rows.length > 0, !!out.csv.text];
+    })()`), [expected, "unavailable", true, true]);
+  }
+  console.log("ok storage diagnostics, scoped reset and blocked storage");
 
   // Optional scan time limit (max_time): validation + clean stop without stale worker chunks across WASM, native /app/, and static ?api=
   for (const targetName of Object.keys(targets)) {
@@ -2059,7 +2230,17 @@ try {
     })()`);
     assert.equal(timeLimitOut.invalidNotice, "Enter a max time limit from 1 to 3600 seconds.");
     assert.equal(timeLimitOut.resultsStatus, "Search complete");
-    assert.equal(timeLimitOut.toggleHidden, true);
+    assert.equal(timeLimitOut.toggleHidden, false);
+    if (targetName === "native") await openTarget(targetName, { clearStorage: false });
+    const extension = await evalExpr(targetName + "/extend-time", `(async () => {
+      const started = performance.now();
+      document.getElementById("toggle-search").click();
+      await __waitSettled(20000);
+      const session = JSON.parse(localStorage.getItem("seedscope.sessions.v2")).items[0];
+      return [performance.now() - started, session.elapsedSeconds, session.completionReason];
+    })()`);
+    assert.ok(extension[0] >= 900 && extension[1] >= 1.8, JSON.stringify(extension));
+    assert.equal(extension[2], "max_time");
     assert.match(timeLimitOut.notice, /Reached time limit of 1s after scanning [\d,]+ of 200,000 seeds\./);
     assert.ok(timeLimitOut.scannedAtStop < 200_000, `${targetName}: expected stop before 200k, got ${timeLimitOut.scannedAtStop}`);
     assert.equal(timeLimitOut.afterWaitScanned, timeLimitOut.scannedAtStop, `${targetName}: stale progress after time limit`);
