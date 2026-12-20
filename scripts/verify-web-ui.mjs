@@ -2340,8 +2340,134 @@ try {
   assert.deepEqual(mapResults.wasm, mapResults.native, "WASM and native biome maps and structure pins must render identically");
   assert.deepEqual(mapResults["static-api"], mapResults.native, "static-api and native biome maps and structure pins must render identically");
 
+  // Milestone 2: Single-seed exploration, per-condition breakdown, and descriptive saved session titles
+  for (const targetName of ["wasm", "native"]) {
+    await openTarget(targetName);
+    await openRecipe();
+    const m2 = await evalExpr(`m2-single-seed-${targetName}`, `(async () => {
+      const $ = id => document.getElementById(id);
+      const waitFor = async (fn, msg) => {
+        for (let i = 0; i < 120; i++) {
+          if (fn()) return;
+          await new Promise(r => setTimeout(r, 30));
+        }
+        throw new Error("Timed out waiting for: " + msg);
+      };
+
+      // 1. Boundary pass: seed 2, 1 village within 453 blocks of estimated spawn
+      window.__fillForm({
+        target: "spawn", version: "1.21.4", mode: "general", startSeed: "0", count: 8,
+        conditions: [{ kind: "count", structure: "village", minimum: 1, radius: 453 }],
+      });
+      $("check-seed-input").value = "2";
+      $("check-seed-button").click();
+      await waitFor(() => $("result-inspection-heading").textContent.includes("Checked seed · Match") && $("inspection-breakdown").textContent.includes("452.83"), "boundary pass");
+      const passHeading = $("result-inspection-heading").textContent;
+      const passShareHidden = $("share-result").hidden;
+      const passTarget = $("inspection-target").textContent;
+      const passBreakdown = $("inspection-breakdown").textContent;
+
+      // 2. Shrink radius by 1 block -> boundary miss with nearest excluded distance
+      window.__fillForm({
+        target: "spawn", version: "1.21.4", mode: "general", startSeed: "0", count: 8,
+        conditions: [{ kind: "count", structure: "village", minimum: 1, radius: 452 }],
+      });
+      $("check-seed-input").value = "2";
+      $("check-seed-button").click();
+      await waitFor(() => $("result-inspection-heading").textContent.includes("Checked seed · Missed") && $("inspection-breakdown").textContent.includes("Nearest excluded"), "boundary miss");
+      const missHeading = $("result-inspection-heading").textContent;
+      const missShareHidden = $("share-result").hidden;
+      const missBreakdown = $("inspection-breakdown").textContent;
+
+      // 3. Multi-condition non-short-circuiting: row 1 fails (452), row 2 passes (3+ villages within 1024)
+      window.__fillForm({
+        target: "spawn", version: "1.21.4", mode: "general", startSeed: "0", count: 8,
+        conditions: [
+          { kind: "count", structure: "village", minimum: 1, radius: 452 },
+          { kind: "count", structure: "village", minimum: 3, radius: 1024 },
+        ],
+      });
+      $("check-seed-input").value = "2";
+      $("check-seed-button").click();
+      await waitFor(() => document.querySelectorAll("#inspection-breakdown .condition-eval-row").length === 2, "multi-condition breakdown");
+      const badges = [...document.querySelectorAll("#inspection-breakdown .eval-badge")].map(el => el.textContent);
+      const multiText = $("inspection-breakdown").textContent;
+
+      // 4. Draft edit after check retains evaluated seed & breakdown, offers restore
+      document.querySelector('[data-key="radius"]').value = "900";
+      document.querySelector('[data-key="radius"]').dispatchEvent(new Event("input", { bubbles: true }));
+      const draftStatusAfterEdit = $("draft-status").textContent;
+      const restoreDisabledAfterEdit = $("restore-run").disabled;
+      const seedKeptAfterEdit = $("inspection-seed").textContent;
+      $("restore-run").click();
+      const restoredRadius = document.querySelector('[data-key="radius"]').value;
+
+      // 5. Invalid seed input shows error without disturbing current inspection
+      $("check-seed-input").value = "not-a-seed";
+      $("check-seed-button").click();
+      const invalidErr = $("check-seed-error").textContent;
+      const seedAfterInvalid = $("inspection-seed").textContent;
+
+      // 6. Descriptive saved session titles for two identically ranged searches (0-7)
+      window.__fillForm({
+        target: "spawn", version: "1.21.4", mode: "general", startSeed: "0", count: 8,
+        conditions: [{ kind: "count", structure: "village", minimum: 3, radius: 1024 }],
+      });
+      $("start-search").click();
+      await window.__waitSettled();
+      const firstMatchCount = $("results-body").children.length;
+
+      window.__fillForm({
+        target: "origin", version: "1.21.4", mode: "general", startSeed: "0", count: 8,
+        conditions: [{ kind: "count", structure: "village", minimum: 1, radius: 1024 }],
+      });
+      $("start-search").click();
+      await window.__waitSettled();
+      const secondMatchCount = $("results-body").children.length;
+
+      const sessionTitles = [...document.querySelectorAll("#sessions-list .session-item-top strong")].map(el => el.textContent);
+      // Restore the older session (index 1) and verify its settings and results recover
+      document.querySelectorAll("#sessions-list .load-session")[1].click();
+      const restoredMin = document.querySelector('[data-key="minimum"]').value;
+      const restoredMatchCount = $("results-body").children.length;
+
+      return {
+        passHeading, passShareHidden, passTarget, passBreakdown,
+        missHeading, missShareHidden, missBreakdown,
+        badges, multiText,
+        draftStatusAfterEdit, restoreDisabledAfterEdit, seedKeptAfterEdit, restoredRadius,
+        invalidErr, seedAfterInvalid,
+        firstMatchCount, secondMatchCount, sessionTitles, restoredMin, restoredMatchCount,
+      };
+    })()`);
+
+    assert.equal(m2.passHeading, "Checked seed · Match");
+    assert.equal(m2.passShareHidden, false, `${targetName}: Share result must be enabled for a matched checked seed`);
+    assert.match(m2.passTarget, /^Evaluated target: Estimated spawn\./);
+    assert.match(m2.passBreakdown, /Estimated spawn \(-24, 8\)/);
+    assert.match(m2.passBreakdown, /452\.83 blocks/);
+    assert.equal(m2.missHeading, "Checked seed · Missed");
+    assert.equal(m2.missShareHidden, true, `${targetName}: Share result must be hidden for a missed checked seed`);
+    assert.match(m2.missBreakdown, /Nearest excluded: \(-408, 248\), 452\.83 blocks/);
+    assert.deepEqual(m2.badges, ["Miss", "Pass"]);
+    assert.match(m2.multiText, /4 villages within 1,024 blocks/);
+    assert.equal(m2.draftStatusAfterEdit, "Changed since last run");
+    assert.equal(m2.restoreDisabledAfterEdit, false);
+    assert.equal(m2.seedKeptAfterEdit, "2");
+    assert.equal(m2.restoredRadius, "452");
+    assert.match(m2.invalidErr, /signed 64-bit/i);
+    assert.equal(m2.seedAfterInvalid, "2");
+    assert.equal(m2.sessionTitles.length, 2);
+    assert.notEqual(m2.sessionTitles[0], m2.sessionTitles[1], `${targetName}: identically ranged sessions must have distinct titles`);
+    assert.match(m2.sessionTitles[0], /1\+ village ≤1,024 · Origin · Java 1\.21\.4/);
+    assert.match(m2.sessionTitles[1], /3\+ villages ≤1,024 · Estimated spawn · Java 1\.21\.4/);
+    assert.equal(m2.restoredMin, "3");
+    assert.equal(m2.restoredMatchCount, m2.firstMatchCount);
+    console.log(`ok m2-single-seed-and-sessions-${targetName}`);
+  }
+
   console.log(
-    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, scan time limits, and interactive biome map + structure pin parity across browser WASM Workers, native /app/, and static ?api= loopback.`,
+    `PASS: headless Chrome (crossOriginIsolated=false) verified ${scenarios.length} parity scenarios plus live progress, exact Pause/Continue, immediate Cancel, shareable recipe URLs, favorites persistence, saved session reload/resume, scan time limits, interactive biome map + structure pin parity, and Milestone 2 single-seed inspection + descriptive session titles across browser WASM Workers, native /app/, and static ?api= loopback.`,
   );
 } finally {
   native.kill();

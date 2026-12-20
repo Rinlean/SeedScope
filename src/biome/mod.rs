@@ -367,6 +367,26 @@ impl StructureCountFilter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StructureDistance {
+    pub x: i32,
+    pub z: i32,
+    pub distance: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StructureCountInspection {
+    pub qualifying_count: usize,
+    pub nearest_qualifying: Option<StructureDistance>,
+    pub nearest_excluded: Option<StructureDistance>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StructureClusterInspection {
+    pub passed: bool,
+    pub confirmed_in_search: usize,
+}
+
 /// Requires at least `min_count` confirmed starts of a verified Overworld
 /// structure whose chunk centers lie inside the inclusive `search_radius`
 /// horizontal circle around the evaluated target AND all lie inside some closed
@@ -1029,6 +1049,94 @@ impl BiomeOracle {
             min_needed,
             filter.cluster_radius,
         )
+    }
+
+    pub(crate) fn inspect_structure_count(
+        &mut self,
+        seed: i64,
+        target: (f64, f64),
+        filter: StructureCountFilter,
+    ) -> StructureCountInspection {
+        let radius = f64::from(filter.radius);
+        let radius_sq = radius * radius;
+        let outer_radius = (radius + 512.0).min(4608.0);
+        let search_radius = if StructureCountFilter::region_bounds(filter.structure, target.0, outer_radius).is_some()
+            && StructureCountFilter::region_bounds(filter.structure, target.1, outer_radius).is_some()
+        {
+            outer_radius
+        } else {
+            radius
+        };
+        let outer_sq = search_radius * search_radius;
+        let rx_range = StructureCountFilter::region_bounds(filter.structure, target.0, search_radius)
+            .expect("validated structure X area");
+        let rz_range = StructureCountFilter::region_bounds(filter.structure, target.1, search_radius)
+            .expect("validated structure Z area");
+        let config = filter.structure.config();
+        let kind = filter.structure.abi_code() as c_int;
+        let mut qualifying_count = 0usize;
+        let mut nearest_qualifying: Option<StructureDistance> = None;
+        let mut nearest_excluded: Option<StructureDistance> = None;
+
+        for rx in rx_range {
+            for rz in rz_range.clone() {
+                let (cx, cz) = get_structure_chunk(seed, rx, rz, config);
+                let (bx, bz) = chunk_to_block_center(cx, cz);
+                let dx = bx - target.0;
+                let dz = bz - target.1;
+                let dist_sq = dx * dx + dz * dz;
+                if dist_sq > outer_sq {
+                    continue;
+                }
+                let viable = unsafe { oracle_is_structure_viable(self.handle, kind, cx * 16, cz * 16) };
+                if viable == 0 {
+                    continue;
+                }
+                let entry = StructureDistance {
+                    x: bx as i32,
+                    z: bz as i32,
+                    distance: dist_sq.sqrt(),
+                };
+                if dist_sq <= radius_sq {
+                    qualifying_count += 1;
+                    if nearest_qualifying.as_ref().is_none_or(|best| entry.distance < best.distance) {
+                        nearest_qualifying = Some(entry);
+                    }
+                } else if nearest_excluded.as_ref().is_none_or(|best| entry.distance < best.distance) {
+                    nearest_excluded = Some(entry);
+                }
+            }
+        }
+        StructureCountInspection {
+            qualifying_count,
+            nearest_qualifying,
+            nearest_excluded,
+        }
+    }
+
+    pub(crate) fn inspect_structure_cluster(
+        &mut self,
+        seed: i64,
+        target: (f64, f64),
+        filter: StructureClusterFilter,
+    ) -> StructureClusterInspection {
+        filter.collect_candidate_centers(seed, target, &mut self.structure_candidates);
+        let kind = filter.structure.abi_code() as c_int;
+        let mut confirmed = Vec::new();
+        for &(center_x, center_z) in &self.structure_candidates {
+            let viable = unsafe {
+                oracle_is_structure_viable(self.handle, kind, center_x - 8, center_z - 8)
+            };
+            if viable != 0 {
+                confirmed.push((center_x, center_z));
+            }
+        }
+        let passed = confirmed.len() >= usize::from(filter.min_count)
+            && has_cluster_of_points(&confirmed, usize::from(filter.min_count), filter.cluster_radius);
+        StructureClusterInspection {
+            passed,
+            confirmed_in_search: confirmed.len(),
+        }
     }
 
     /// Generates an Overworld biome ID grid at Y=64 in row-major (`dz * width + dx`) order.

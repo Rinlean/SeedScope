@@ -58,7 +58,7 @@ The V2.2 dry run at 1366×768 and 390×844 returned seeds 2 and 3, kept the thre
 
 ### 2. Explore and explain any single seed
 
-**Planned.** Why did this seed miss my village requirement? Let a player enter a signed seed or select a match, then inspect each condition against the evaluated recipe. Show the resolved target, eligible structure distances, thresholds and sampling limits. Distinguish an estimated spawn from a fixed target. Name recent searches after their conditions and target so players can recover a previous search even when the scan ranges are identical.
+**Verified locally.** Why did this seed miss my village requirement? Players can enter any signed 64-bit seed via **Check a seed** or select a match, then inspect every condition in the evaluated recipe without short-circuiting. Both the loopback API (`GET /api/inspect`) and browser WASM (`wasm_inspect`) return the resolved target (distinguishing estimated spawn from fixed Origin/Overworld/Nether coordinates), hut-cluster gate status, per-condition pass/miss outcomes, eligible and nearest-excluded structure distances, thresholds, and sampling limits. Editing the draft leaves the evaluated seed and breakdown intact with **Restore last run**, and saved sessions are named after their conditions, target, and Java version so identically ranged searches stay distinguishable and independently recoverable.
 
 **Acceptance** — Test a village center exactly on the radius, then shrink the radius by one block. Explain both outcomes. Changing a draft must leave the previous result and its explanation intact. Restore two similarly configured searches and check that each recovers its own settings and results.
 

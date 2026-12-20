@@ -219,6 +219,377 @@ pub(crate) fn inspect_areas(
     Some(json)
 }
 
+fn rule_name(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Any => "any",
+        Rule::All => "all",
+        Rule::Only => "only",
+        Rule::None => "none",
+    }
+}
+
+fn shape_name(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Circle => "circle",
+        Shape::Square => "square",
+    }
+}
+
+fn push_u8_array(out: &mut String, values: &[u8]) {
+    use std::fmt::Write;
+    out.push('[');
+    for (i, v) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write!(out, "{v}").unwrap();
+    }
+    out.push(']');
+}
+
+fn push_structure_distance(out: &mut String, dist: Option<StructureDistance>) {
+    use std::fmt::Write;
+    match dist {
+        Some(d) => write!(
+            out,
+            r#"{{"x":{},"z":{},"distance":{:.2}}}"#,
+            d.x, d.z, d.distance
+        )
+        .unwrap(),
+        None => out.push_str("null"),
+    }
+}
+
+/// Evaluates a single signed seed against a validated recipe without
+/// short-circuiting, returning a JSON breakdown for both native and WASM.
+pub(crate) fn inspect_seed(
+    seed: i64,
+    version: JavaVersion,
+    mode: crate::jobs::JobMode,
+    recipe: crate::jobs::JobRecipe,
+    rows: &[Condition],
+) -> Option<String> {
+    use crate::jobs::{JobMode, JobRecipe};
+    use std::fmt::Write;
+
+    if validate_conditions(rows, recipe.target(), mode == JobMode::General, version).is_err() {
+        return None;
+    }
+
+    let mut oracle = BiomeOracle::for_java_version(version);
+    oracle.apply_seed(seed);
+
+    let (target, estimated_spawn, hut_gate) = match (mode, recipe) {
+        (JobMode::General, JobRecipe::General(gen)) => {
+            let (t, est) = match gen.target {
+                Some(t) => (t, false),
+                None => {
+                    let (x, z) = oracle.estimate_spawn();
+                    ((f64::from(x), f64::from(z)), true)
+                }
+            };
+            (t, est, None)
+        }
+        (JobMode::Double | JobMode::Quad, JobRecipe::Fixed { recipe: hut, .. }) => {
+            let (passed, afk, huts) = eval_hut_gate(seed, version, mode, hut);
+            (
+                hut.target,
+                false,
+                Some((
+                    passed,
+                    hut.target_radius,
+                    hut.hut_radius,
+                    hut.center_biome.map(CenterBiome::id),
+                    afk,
+                    huts,
+                )),
+            )
+        }
+        (JobMode::Double | JobMode::Quad, JobRecipe::EstimatedSpawn(est)) => {
+            let (x, z) = oracle.estimate_spawn();
+            let t = (f64::from(x), f64::from(z));
+            let hut = crate::HutSearchRecipe {
+                target: t,
+                target_radius: est.target_radius,
+                hut_radius: est.hut_radius,
+                center_biome: est.center_biome,
+            };
+            let (passed, afk, huts) = eval_hut_gate(seed, version, mode, hut);
+            (
+                t,
+                true,
+                Some((
+                    passed,
+                    est.target_radius,
+                    est.hut_radius,
+                    est.center_biome.map(CenterBiome::id),
+                    afk,
+                    huts,
+                )),
+            )
+        }
+        _ => return None,
+    };
+
+    // Re-apply seed in case hut gate evaluation touched anything; area window shares samples.
+    oracle.apply_seed(seed);
+    let mut area_sampled = false;
+    let mut all_conditions_passed = true;
+    let mut conds_json = String::from("[");
+
+    for (idx, row) in rows.iter().enumerate() {
+        if idx > 0 {
+            conds_json.push(',');
+        }
+        let number = idx + 1;
+        let passed = match row {
+            Condition::Target { selection, y } => {
+                let observed = oracle.biome_at_target(target, *y);
+                let in_sel = selection.biomes.iter().any(|b| b.id() == observed);
+                let ok = match selection.rule {
+                    Rule::Any => in_sel,
+                    Rule::None => !in_sel,
+                    Rule::Only => in_sel,
+                    Rule::All => selection.biomes.len() == 1 && in_sel,
+                };
+                let ids: Vec<u8> = selection.biomes.iter().map(|b| b.id()).collect();
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"target","passed":{ok},"rule":"{}","y":{y},"observedBiomeId":{observed},"biomeIds":"#,
+                    rule_name(selection.rule)
+                )
+                .unwrap();
+                push_u8_array(&mut conds_json, &ids);
+                conds_json.push('}');
+                ok
+            }
+            Condition::Nearby { selection, grid } => {
+                let (seen, _) = oracle.sample_seen_biomes(target, *grid);
+                let ids: Vec<u8> = selection.biomes.iter().map(|b| b.id()).collect();
+                let mut matched_ids = Vec::new();
+                let mut missing_ids = Vec::new();
+                for &id in &ids {
+                    if seen[usize::from(id)] {
+                        matched_ids.push(id);
+                    } else {
+                        missing_ids.push(id);
+                    }
+                }
+                let mut unexpected_count = 0usize;
+                for (id, &was_seen) in seen.iter().enumerate() {
+                    if was_seen && !ids.contains(&(id as u8)) {
+                        unexpected_count += 1;
+                    }
+                }
+                let ok = match selection.rule {
+                    Rule::Any => !matched_ids.is_empty(),
+                    Rule::All => missing_ids.is_empty(),
+                    Rule::Only => unexpected_count == 0,
+                    Rule::None => matched_ids.is_empty(),
+                };
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"nearby","passed":{ok},"rule":"{}","shape":"{}","radius":{},"y":{},"step":{},"unexpectedCount":{unexpected_count},"biomeIds":"#,
+                    rule_name(selection.rule),
+                    shape_name(grid.shape),
+                    grid.radius,
+                    grid.y,
+                    grid.step
+                )
+                .unwrap();
+                push_u8_array(&mut conds_json, &ids);
+                conds_json.push_str(r#","matchedBiomeIds":"#);
+                push_u8_array(&mut conds_json, &matched_ids);
+                conds_json.push_str(r#","missingBiomeIds":"#);
+                push_u8_array(&mut conds_json, &missing_ids);
+                conds_json.push('}');
+                ok
+            }
+            Condition::Diversity { minimum, grid } => {
+                let (_, distinct) = oracle.sample_seen_biomes(target, *grid);
+                let ok = distinct >= usize::from(*minimum);
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"diversity","passed":{ok},"observedCount":{distinct},"minimum":{minimum},"shape":"{}","radius":{},"y":{},"step":{}}}"#,
+                    shape_name(grid.shape),
+                    grid.radius,
+                    grid.y,
+                    grid.step
+                )
+                .unwrap();
+                ok
+            }
+            Condition::Patch {
+                biomes,
+                scope,
+                minimum,
+            } => {
+                let ids: Vec<u8> = biomes.iter().map(|b| b.id()).collect();
+                let (ok, blocks, lower_bound) = match oracle.area_window(target, &mut area_sampled) {
+                    Some((cells, traversal)) => {
+                        let ok = evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match;
+                        match evaluate_area::<true>(row, cells, traversal) {
+                            areas::Outcome::Measured {
+                                blocks,
+                                lower_bound,
+                            } => (ok, Some(blocks), lower_bound),
+                            _ => (ok, None, false),
+                        }
+                    }
+                    None => (false, None, false),
+                };
+                let (scope_str, nearby_radius) = match scope {
+                    PatchScope::Target => ("target", 0u16),
+                    PatchScope::Nearby(r) => ("nearby", *r),
+                };
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"patch","passed":{ok},"scope":"{scope_str}","nearbyRadius":{nearby_radius},"minimum":{minimum},"blocks":{},"lowerBound":{lower_bound},"sampleHalfSpan":{},"y":64,"biomeIds":"#,
+                    blocks.map_or_else(|| "null".into(), |b| b.to_string()),
+                    areas::RADIUS
+                )
+                .unwrap();
+                push_u8_array(&mut conds_json, &ids);
+                conds_json.push('}');
+                ok
+            }
+            Condition::Island { minimum, maximum } => {
+                let (ok, blocks, lower_bound) = match oracle.area_window(target, &mut area_sampled) {
+                    Some((cells, traversal)) => {
+                        let ok = evaluate_area::<false>(row, cells, traversal) == areas::Outcome::Match;
+                        match evaluate_area::<true>(row, cells, traversal) {
+                            areas::Outcome::Measured {
+                                blocks,
+                                lower_bound,
+                            } => (ok, Some(blocks), lower_bound),
+                            _ => (ok, None, false),
+                        }
+                    }
+                    None => (false, None, false),
+                };
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"island","passed":{ok},"minimum":{minimum},"maximum":{maximum},"blocks":{},"lowerBound":{lower_bound},"incomplete":{lower_bound},"sampleHalfSpan":{},"y":64}}"#,
+                    blocks.map_or_else(|| "null".into(), |b| b.to_string()),
+                    areas::RADIUS
+                )
+                .unwrap();
+                ok
+            }
+            Condition::Count(filter) => {
+                let report = oracle.inspect_structure_count(seed, target, *filter);
+                let ok = report.qualifying_count >= usize::from(filter.min_count());
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"count","passed":{ok},"structure":"{}","qualifyingCount":{},"minimum":{},"radius":{},"nearestQualifying":"#,
+                    filter.structure().as_str(),
+                    report.qualifying_count,
+                    filter.min_count(),
+                    filter.radius()
+                )
+                .unwrap();
+                push_structure_distance(&mut conds_json, report.nearest_qualifying);
+                conds_json.push_str(r#","nearestExcluded":"#);
+                push_structure_distance(&mut conds_json, report.nearest_excluded);
+                conds_json.push('}');
+                ok
+            }
+            Condition::Cluster(filter) => {
+                let report = oracle.inspect_structure_cluster(seed, target, *filter);
+                write!(
+                    conds_json,
+                    r#"{{"index":{number},"kind":"cluster","passed":{},"structure":"{}","confirmedInSearch":{},"minimum":{},"clusterRadius":{},"searchRadius":{}}}"#,
+                    report.passed,
+                    filter.structure().as_str(),
+                    report.confirmed_in_search,
+                    filter.min_count(),
+                    filter.cluster_radius(),
+                    filter.search_radius()
+                )
+                .unwrap();
+                report.passed
+            }
+        };
+        if !passed {
+            all_conditions_passed = false;
+        }
+    }
+    conds_json.push(']');
+
+    let hut_passed = hut_gate.as_ref().map_or(true, |g| g.0);
+    let matched = hut_passed && all_conditions_passed;
+    let mode_str = match mode {
+        JobMode::General => "general",
+        JobMode::Double => "double",
+        JobMode::Quad => "quad",
+    };
+
+    let mut out = String::new();
+    write!(
+        out,
+        r#"{{"seed":"{seed}","version":"{version}","mode":"{mode_str}","matched":{matched},"target":{{"x":{},"z":{},"estimatedSpawn":{estimated_spawn}}},"hutGate":"#,
+        target.0,
+        target.1
+    )
+    .unwrap();
+    match hut_gate {
+        None => out.push_str("null"),
+        Some((passed, spawn_radius, hut_radius, center_biome_id, afk, huts)) => {
+            write!(
+                out,
+                r#"{{"passed":{passed},"spawnRadius":{spawn_radius},"hutRadius":{hut_radius},"centerBiomeId":{},"afk":"#,
+                center_biome_id.map_or_else(|| "null".into(), |id| id.to_string())
+            )
+            .unwrap();
+            match afk {
+                Some((ax, az)) => write!(out, "[{ax},{az}]").unwrap(),
+                None => out.push_str("null"),
+            }
+            out.push_str(r#","huts":["#);
+            for (i, (hx, hz)) in huts.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write!(out, "[{hx},{hz}]").unwrap();
+            }
+            out.push_str("]}");
+        }
+    }
+    write!(out, r#","conditions":{conds_json}}}"#).unwrap();
+    Some(out)
+}
+
+fn eval_hut_gate(
+    seed: i64,
+    version: JavaVersion,
+    mode: crate::jobs::JobMode,
+    hut: crate::HutSearchRecipe,
+) -> (bool, Option<(f64, f64)>, Vec<(f64, f64)>) {
+    match mode {
+        crate::jobs::JobMode::Double => {
+            match crate::find_confirmed_double_with_conditions(seed, 1, hut, version, &[], Some(1))
+                .1
+                .into_iter()
+                .next()
+            {
+                Some(hit) => (true, Some((hit.afk_x, hit.afk_z)), hit.hut_coords().to_vec()),
+                None => (false, None, Vec::new()),
+            }
+        }
+        crate::jobs::JobMode::Quad => {
+            match crate::find_confirmed_quad_with_conditions(seed, 1, hut, version, &[], Some(1))
+                .1
+                .into_iter()
+                .next()
+            {
+                Some(hit) => (true, Some((hit.afk_x, hit.afk_z)), hit.hut_coords().to_vec()),
+                None => (false, None, Vec::new()),
+            }
+        }
+        crate::jobs::JobMode::General => (true, None, Vec::new()),
+    }
+}
+
 pub(crate) fn matches(
     rows: &[Condition],
     oracle: &mut BiomeOracle,
@@ -360,5 +731,141 @@ mod area_tests {
             assert!(!matches(&[island], &mut oracle, 1, target));
             assert_eq!(oracle.area_samples, 4);
         }
+    }
+
+    #[test]
+    fn inspect_seed_explains_boundary_radius_and_non_short_circuiting() {
+        use crate::jobs::{JobMode, JobRecipe};
+        use crate::structures::OverworldStructure::Village;
+
+        // Seed 2 on Java 1.21.4 has estimated spawn (-24, 8) and nearest village at (-408, 248):
+        // dx = -384, dz = 240 => sqrt(384^2 + 240^2) = sqrt(205056) = 452.831...
+        // Using exact integer radius 453 includes it; shrinking to 452 excludes it.
+        let gen_spawn = JobRecipe::General(crate::GeneralRecipe {
+            target: None,
+            target_biome: None,
+        });
+        let pass_row = Condition::Count(StructureCountFilter::new(Village, 1, 453).unwrap());
+        let pass_json = inspect_seed(
+            2,
+            JavaVersion::V1_21_4,
+            JobMode::General,
+            gen_spawn,
+            &[pass_row],
+        )
+        .unwrap();
+        assert!(pass_json.contains(r#""seed":"2""#));
+        assert!(pass_json.contains(r#""matched":true"#));
+        assert!(pass_json.contains(r#""estimatedSpawn":true"#));
+        assert!(pass_json.contains(r#""qualifyingCount":1"#));
+        assert!(pass_json.contains(r#""nearestQualifying":{"x":-408,"z":248,"distance":452.83}"#));
+
+        let miss_row = Condition::Count(StructureCountFilter::new(Village, 1, 452).unwrap());
+        let miss_json = inspect_seed(
+            2,
+            JavaVersion::V1_21_4,
+            JobMode::General,
+            gen_spawn,
+            &[miss_row.clone()],
+        )
+        .unwrap();
+        assert!(miss_json.contains(r#""matched":false"#));
+        assert!(miss_json.contains(r#""qualifyingCount":0"#));
+        assert!(miss_json.contains(r#""nearestQualifying":null"#));
+        assert!(miss_json.contains(r#""nearestExcluded":{"x":-408,"z":248,"distance":452.83}"#));
+
+        // Exact integer distance boundary: target (-408, 248) to village (-408, 248) is 0,
+        // and from (-408, 248 + 400) = (-408, 648) is exactly 400.00 blocks.
+        let fixed_400 = JobRecipe::General(crate::GeneralRecipe {
+            target: Some((-408., 648.)),
+            target_biome: None,
+        });
+        let exact_pass = inspect_seed(
+            2,
+            JavaVersion::V1_21_4,
+            JobMode::General,
+            fixed_400,
+            &[Condition::Count(StructureCountFilter::new(Village, 1, 400).unwrap())],
+        )
+        .unwrap();
+        assert!(exact_pass.contains(r#""matched":true"#));
+        assert!(exact_pass.contains(r#""estimatedSpawn":false"#));
+        assert!(exact_pass.contains(r#""distance":400.00"#));
+
+        let exact_miss = inspect_seed(
+            2,
+            JavaVersion::V1_21_4,
+            JobMode::General,
+            fixed_400,
+            &[Condition::Count(StructureCountFilter::new(Village, 1, 399).unwrap())],
+        )
+        .unwrap();
+        assert!(exact_miss.contains(r#""matched":false"#));
+        assert!(exact_miss.contains(r#""nearestExcluded":{"x":-408,"z":248,"distance":400.00}"#));
+
+        // Multi-condition failing seed: row 1 fails (452 radius), row 2 passes (1024 radius, 4 villages).
+        let multi = inspect_seed(
+            2,
+            JavaVersion::V1_21_4,
+            JobMode::General,
+            gen_spawn,
+            &[
+                miss_row,
+                Condition::Count(StructureCountFilter::new(Village, 3, 1024).unwrap()),
+            ],
+        )
+        .unwrap();
+        assert!(multi.contains(r#""matched":false"#));
+        assert!(multi.contains(r#""index":1,"kind":"count","passed":false"#));
+        assert!(multi.contains(r#""index":2,"kind":"count","passed":true,"structure":"village","qualifyingCount":4"#));
+
+        // Extreme signed 64-bit seeds preserve exact decimal digits.
+        let origin_gen = JobRecipe::General(crate::GeneralRecipe {
+            target: Some((0., 0.)),
+            target_biome: None,
+        });
+        for seed in [i64::MIN, -9_007_199_254_754_573, i64::MAX] {
+            let json = inspect_seed(
+                seed,
+                JavaVersion::V1_21_4,
+                JobMode::General,
+                origin_gen,
+                &[Condition::Count(StructureCountFilter::new(Village, 1, 4096).unwrap())],
+            )
+            .unwrap();
+            assert!(json.contains(&format!(r#""seed":"{seed}""#)));
+        }
+
+        // Double-hut mode: seed 2120 passes hut gate, seed 0 fails hut gate.
+        let double_origin = JobRecipe::Fixed {
+            recipe: crate::HutSearchRecipe {
+                target: (0., 0.),
+                target_radius: 512.,
+                hut_radius: 128.,
+                center_biome: None,
+            },
+            target_biome: None,
+        };
+        let hut_pass = inspect_seed(
+            2120,
+            JavaVersion::V1_21_4,
+            JobMode::Double,
+            double_origin,
+            &[],
+        )
+        .unwrap();
+        assert!(hut_pass.contains(r#""matched":true"#));
+        assert!(hut_pass.contains(r#""hutGate":{"passed":true"#));
+
+        let hut_miss = inspect_seed(
+            0,
+            JavaVersion::V1_21_4,
+            JobMode::Double,
+            double_origin,
+            &[],
+        )
+        .unwrap();
+        assert!(hut_miss.contains(r#""matched":false"#));
+        assert!(hut_miss.contains(r#""hutGate":{"passed":false"#));
     }
 }

@@ -919,6 +919,10 @@ export async function instantiateWasmEngine(source) {
       const bytes = callRaw(exports.wasm_areas, encodeRequest(params));
       return JSON.parse(textDecoder.decode(bytes));
     },
+    inspect(params) {
+      const bytes = callRaw(exports.wasm_inspect, encodeRequest({ ...params, count: 1n }));
+      return JSON.parse(textDecoder.decode(bytes));
+    },
     biomes(paramsOrBytes) {
       const reqBytes =
         paramsOrBytes instanceof Uint8Array ? paramsOrBytes : encodeBiomeRequest(paramsOrBytes);

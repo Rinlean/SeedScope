@@ -126,6 +126,21 @@ export function createHttpRunner(apiBase) {
       if (!response.ok) throw new Error("Failed to measure areas.");
       return checkedAreas(await response.json(), conditions.length);
     },
+    async inspectSeed(config, { signal } = {}) {
+      const params = searchParams({ ...config, count: 1 });
+      const response = await fetch(`${apiBase}/api/inspect?${params}`, { signal });
+      if (!response.ok) {
+        let message = "Failed to inspect seed.";
+        try {
+          const body = await response.json();
+          if (body?.error) message = body.error;
+        } catch {}
+        throw new Error(message);
+      }
+      const report = await response.json();
+      if (!report || typeof report !== "object") throw new Error("Invalid inspection response.");
+      return report;
+    },
     async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
       const params = new URLSearchParams({
         seed: String(seed),
@@ -589,6 +604,30 @@ export function createWasmRunner({
       );
       if (res.aborted || signal?.aborted) throw new DOMException("Area measurement aborted", "AbortError");
       return checkedAreas(res.areas, conditions.length);
+    },
+    async inspectSeed(config, { signal } = {}) {
+      const prepared = await raceAbort(ensureMapWorker(), signal);
+      if (prepared.aborted) throw new DOMException("Seed inspection aborted", "AbortError");
+      const res = await request(
+        prepared.value,
+        {
+          type: "inspect",
+          requestId: `inspect-${nextRequest++}`,
+          params: {
+            ...wasmParams(config),
+            startSeed: String(config.startSeed),
+            count: 1,
+          },
+        },
+        ["inspect"],
+        signal,
+        { abortOnPoolReset: false },
+      );
+      if (res.aborted || signal?.aborted) throw new DOMException("Seed inspection aborted", "AbortError");
+      if (!res.inspection || typeof res.inspection !== "object") {
+        throw new Error("Invalid seed inspection response.");
+      }
+      return res.inspection;
     },
     async sampleBiomes({ seed, version, scale, x, z, width, height }, { signal } = {}) {
       const prepared = await raceAbort(ensureMapWorker(), signal);

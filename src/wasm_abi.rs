@@ -409,6 +409,20 @@ pub fn handle_validate(raw: &[u8]) -> Vec<u8> {
     }
 }
 
+pub fn handle_inspect(raw: &[u8]) -> Option<String> {
+    let valid = decode_and_validate(raw).ok()?;
+    if valid.count != 1 {
+        return None;
+    }
+    crate::recipe::inspect_seed(
+        valid.start_seed,
+        valid.version,
+        valid.mode,
+        valid.recipe,
+        &valid.rows,
+    )
+}
+
 pub fn handle_scan(raw: &[u8]) -> Vec<u8> {
     let valid = match decode_and_validate(raw) {
         Ok(valid) => valid,
@@ -1687,6 +1701,17 @@ mod ffi {
             }
             crate::recipe::inspect_areas(p.start_seed, p.version, p.recipe.target()?, &p.rows)
         });
+        WasmBuffer::into_raw(json.unwrap_or_else(|| "null".into()).into_bytes())
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn wasm_inspect(req_ptr: *const u8, req_len: usize) -> *mut WasmBuffer {
+        let raw = if req_ptr.is_null() || req_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+        };
+        let json = super::handle_inspect(raw);
         WasmBuffer::into_raw(json.unwrap_or_else(|| "null".into()).into_bytes())
     }
 

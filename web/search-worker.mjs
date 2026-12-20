@@ -121,6 +121,15 @@ async function handleAreas({ requestId, params }) {
   }
 }
 
+async function handleInspect({ requestId, params }) {
+  try {
+    const engine = await ensureEngine();
+    self.postMessage({ type: "inspect", requestId, inspection: engine.inspect(params) });
+  } catch (error) {
+    postError({ requestId }, error);
+  }
+}
+
 async function handleStructures({ requestId, params }) {
   try {
     const engine = await ensureEngine();
@@ -255,6 +264,9 @@ self.onmessage = ({ data }) => {
       break;
     case "areas":
       handleAreas(data);
+      break;
+    case "inspect":
+      handleInspect(data);
       break;
     case "structures":
       handleStructures(data);
