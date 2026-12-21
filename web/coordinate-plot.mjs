@@ -991,7 +991,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         setView(activeFarmAfk.x, activeFarmAfk.z, view.halfSpan, { immediate: true });
       });
       item.append(rowBtn);
-      legend.append(item);
+      legend.insertBefore(item, landmarks);
       slimeState.markers.push({marker, item, point: activeFarmAfk});
     }
 
@@ -999,12 +999,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const noteItem = doc.createElement("li");
       noteItem.className = "plot-afk-ring-note";
       noteItem.textContent = "Rings: 24-block no-spawn / 128-block despawn (horizontal)";
-      legend.append(noteItem);
+      legend.insertBefore(noteItem, landmarks);
       slimeState.afkRingNoteItem = noteItem;
     }
   }
-  syncFarmAfkUi();
   legend.append(landmarks);
+  syncFarmAfkUi();
 
   function toPercentX(worldX) {
     return 50 + 50 * ((worldX - view.centerX) / view.halfWidth);
