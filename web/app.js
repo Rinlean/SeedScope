@@ -1,5 +1,5 @@
 import { parseConditionsV1, supportsBiome } from "./wasm-abi.mjs";
-import { OVERWORLD_BIOMES, NETHER_BIOMES, STRUCTURE_META, structureKinds, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { biomeStrata, OVERWORLD_BIOMES, NETHER_BIOMES, STRUCTURE_META, structureKinds, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -765,6 +765,28 @@ function describeRow(row) {
   return `${rule} within ${row.radius} ${dim} blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
 }
 
+function recipeSentence(config) {
+  const target = config.targetKind === "spawn" ? "estimated spawn" :
+    config.targetKind === "origin" ? "the origin" :
+    `${config.target.dimension} (${config.target.x}, ${config.target.z})`;
+  const [first] = config.conditions;
+  const huts = config.mode !== "general";
+  const extra = config.conditions.length - (huts ? 0 : 1);
+  let sentence;
+  if (huts) {
+    const count = config.mode === "double" ? "Two" : "Four";
+    sentence = `${count} witch huts within ${config.hutRadius} blocks of an AFK point up to ${config.spawnRadius} blocks from ${target}`;
+    if (config.centerBiome) sentence += " with AFK biome " + config.centerBiome.replaceAll("_", " ") + " at Y=64";
+  } else if (!first) {
+    return "Add a condition around " + target + ".";
+  } else if (first.kind === "count" && !first.biomes?.length && !first.surround && first.dimension !== "nether") {
+    sentence = `At least ${first.minimum} ${structureLabel(first.structure, first.minimum)} within ${first.radius.toLocaleString("en-US")} blocks of ${target}`;
+  } else {
+    sentence = describeRow(first) + " · Target " + target;
+  }
+  return sentence + (extra ? " + " + extra + " more" : ".");
+}
+
 function formatRecipeSummary(config) {
   const {mode, version, spawnRadius, hutRadius, centerBiome, maxResults, maxTimeSeconds} = config;
   const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
@@ -1274,7 +1296,7 @@ function renderSavedSessions() {
   $("sessions-empty").hidden = items.length !== 0;
 }
 
-function restoreSession(session, { fromLoad = false } = {}) {
+function restoreSession(session, { fromLoad = false, selectedSeed } = {}) {
   if (!session || state.running) return;
   applyConfigToForm(session.config);
   clearResults(structuredClone(session.config));
@@ -1335,6 +1357,11 @@ function restoreSession(session, { fromLoad = false } = {}) {
   }
   syncSearchButtons();
   renderSavedSessions();
+  if (state.results.length) {
+    // Older workspaces and manually loaded sessions may have no saved selection.
+    const index = Math.max(0, state.results.findIndex(result => result.seed === selectedSeed));
+    inspectEntry(state.results[index], state.resultConfig, $("inspect-seed-" + index), { focus: false });
+  }
   if (!fromLoad) saveWorkspace();
 }
 
@@ -1451,6 +1478,7 @@ function syncConditionCount() {
   const goal = $("mode").value === "general" ? (villages ? "villages" : "custom") : $("mode").value;
   $("preset").value = villages ? "villages" : "custom";
   for (const name of goals) $("goal-" + name).setAttribute("aria-pressed", String(name === goal));
+  $("recipe-summary").textContent = draft ? recipeSentence(draft) : "Open the recipe to complete your conditions.";
   $("draft-status").textContent = baseline && JSON.stringify(draft) !== JSON.stringify(baseline)
     ? "Changed since last run" : "";
 }
@@ -1551,6 +1579,15 @@ function maxHutDistance(result) {
 function updateMatchTools() {
   const selected = state.selectedButton;
   const active = selected?.classList.contains("inspect-result");
+  const activeCard = active && specimens.get(state.inspected.result);
+  const previous = strip.querySelector('[aria-pressed="true"]');
+  if (previous !== activeCard) {
+    previous?.setAttribute("aria-pressed", "false");
+    if (activeCard?.isConnected) {
+      activeCard.ariaPressed = "true";
+      activeCard.scrollIntoView({block: "nearest", inline: "nearest"});
+    }
+  }
   $("match-tools").hidden = !active;
   $("comparison").hidden = !active || !pinnedMatch;
   $("outside-filter").hidden = !active || !selected.closest("tr").hidden;
@@ -1563,7 +1600,7 @@ function updateMatchTools() {
   $("next-match").disabled = idx + 1 >= visibleMatches.length;
   const same = pinnedMatch === result;
   $("pin-seed").setAttribute("aria-pressed", String(same));
-  $("pin-seed").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
+  $("pin-seed").querySelector("span").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
   if (!pinnedMatch) return;
   $("pinned-label").textContent = "Pinned seed " + pinnedMatch.seed;
   const detail = $("comparison-detail");
@@ -1592,7 +1629,7 @@ function stepMatch(direction) {
 }
 
 document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+  if ($("finder").inert || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
       event.target.closest("input,textarea,select,[contenteditable]")) return;
   const row = event.target.closest("tr[data-index]");
   const rowIndex = row ? Number(row.dataset.index) : Number(event.target.closest(".inspect-result")?.dataset.resultIndex);
@@ -1817,6 +1854,118 @@ $("clear-filter").onclick = () => {
   $("match-query").focus();
 };
 
+// Only sample cards in view. A result object belongs to one run and never enters
+// storage with presentation data attached. Keep preview work serial and abortable.
+const strip = $("specimen-strip");
+let specimens = new WeakMap();
+const pendingCards = new Set();
+let sampling = false;
+const cardObserver = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting && target.isConnected) pendingCards.add(target);
+    else pendingCards.delete(target);
+  }
+  sampleCards();
+}, { root: strip });
+
+async function sampleCards() {
+  if (sampling) return;
+  sampling = true;
+  try {
+    while (pendingCards.size && !state.running) {
+      const [card] = pendingCards;
+      pendingCards.delete(card);
+      if (!card.isConnected) continue;
+      const result = state.results[card.dataset.index];
+      const config = state.resultConfig;
+      const { signal } = runController;
+      const metric = card.querySelector("small");
+      const bar = card.querySelector(".strata");
+      let measured = Boolean(result.huts);
+      try {
+        if (!result.huts) {
+          // A shared ledger sort can be cancelled while this card is visible.
+          const report = await measure(result, config, signal).catch(error => {
+            if (error.name === "AbortError" && !signal.aborted) return measure(result, config, signal);
+            throw error;
+          });
+          if (signal.aborted) continue;
+          const primary = report.conditions[0];
+          if (primary?.kind === "count") {
+            const distance = primary.nearestQualifying?.distance;
+            metric.textContent = primary.qualifyingCount + " " + structureLabel(primary.structure, primary.qualifyingCount) +
+              (distance == null ? "" : " · " + Math.round(distance) + " blocks");
+          } else if (primary?.kind === "cluster") {
+            metric.textContent = primary.confirmedInSearch + " " +
+              structureLabel(primary.structure, primary.confirmedInSearch);
+          } else if (primary?.kind === "slime_cluster") {
+            metric.textContent = primary.qualifyingCount + " slime chunks";
+          } else if (primary?.kind === "diversity" || primary?.kind === "nearby") {
+            const count = primary.observedCount ?? primary.matchedBiomeIds.length;
+            metric.textContent = count + (count === 1 ? " biome" : " biomes");
+          } else {
+            const first = [...metrics.values()][1] ?? metrics.get("target_biome");
+            metric.textContent = first.format(first.value(report), report);
+          }
+          measured = true;
+        }
+      } catch { /* Keep the confirmed result when optional measurements fail. */ }
+      if (signal.aborted) continue;
+      try {
+        // Sample a 512-block square around the evaluated target (AFK for huts).
+        const { biomes } = await runner.sampleBiomes({
+          seed: result.seed, version: config.version, dimension: "overworld", y: 64, scale: 16,
+          x: Math.floor((result.afkX ?? result.targetX) / 16) - 16,
+          z: Math.floor((result.afkZ ?? result.targetZ) / 16) - 16,
+          width: 32, height: 32,
+        }, { signal });
+        const strata = biomeStrata(biomes);
+        bar.replaceChildren(...strata.map(({color, percent}) => {
+          const band = document.createElement("span");
+          band.style.background = color;
+          band.style.flex = percent;
+          return band;
+        }));
+        bar.ariaLabel = card.title = "Overworld Biome Strata · Y=64 · " + strata.map(({label, percent}) =>
+          label + " " + Math.round(percent) + "%").join(", ");
+        if (measured) cardObserver.unobserve(card);
+      } catch { /* Keep observing so a later visit can retry an unavailable preview. */ }
+    }
+  } finally {
+    sampling = false;
+  }
+}
+
+function syncSpecimens() {
+  let next = strip.firstElementChild;
+  for (const index of visibleMatches) {
+    const result = state.results[index];
+    let card = specimens.get(result);
+    if (!card) {
+      card = document.createElement("button");
+      card.className = "specimen-card";
+      card.ariaPressed = "false";
+      card.dataset.index = index;
+      card.innerHTML = '<code></code><small></small><span class="strata" role="img" aria-label="Biome Strata unavailable"></span>';
+      card.querySelector("code").textContent = result.seed;
+      card.querySelector("small").textContent = result.huts ?
+        result.huts.length + " huts · " + maxHutDistance(result).toFixed(1) + " blocks" : "Confirmed match";
+      card.onclick = () => inspectResult($("inspect-seed-" + index));
+      specimens.set(result, card);
+      cardObserver.observe(card);
+    }
+    if (next !== card) strip.insertBefore(card, next);
+    next = card.nextElementSibling;
+  }
+  while (next) {
+    const stale = next;
+    next = next.nextElementSibling;
+    // The cache can reinsert this card after a different seed is selected.
+    stale.ariaPressed = "false";
+    stale.remove();
+  }
+}
+
 function applyResultFilters() {
   const filterButton = $("filter-favorites");
   filterButton.setAttribute("aria-pressed", String(state.filterResultsFavorites));
@@ -1836,6 +1985,7 @@ function applyResultFilters() {
   $("result-count").textContent = query || state.filterResultsFavorites
     ? visible.length.toLocaleString() + " of " + total : total;
   visibleMatches = visible;
+  syncSpecimens();
   $("copy-visible-results").disabled = !visible.length;
   $("ledger-sort").disabled = !state.results.length;
   updateMatchTools();
@@ -2248,6 +2398,7 @@ async function inspectConditions(selection, preloadedReport = null) {
   const counts = $("inspection-counts");
   counts.hidden = true;
   counts.textContent = "";
+  $("qualifying").hidden = true;
   $("inspection-areas").hidden = true;
   $("inspection-areas").replaceChildren();
   panel.hidden = selection.example;
@@ -2264,6 +2415,12 @@ async function inspectConditions(selection, preloadedReport = null) {
     if (state.inspected !== selection) {
       if (selection.result === pinnedMatch) updateMatchTools();
       return;
+    }
+    const primary = report.conditions.find(item => item.kind === "count");
+    if (primary) {
+      $("qualifying").textContent = primary.qualifyingCount + " / " + primary.minimum + " " +
+        structureLabel(primary.structure, primary.minimum);
+      $("qualifying").hidden = false;
     }
     counts.textContent = centerSummary(report);
     counts.hidden = !counts.textContent;
@@ -2357,8 +2514,11 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("inspection-back").hidden = example || Boolean(checkedReport);
   $("favorite-selected").hidden = example || isMissedCheck;
   $("share-result").hidden = example || isMissedCheck;
+  $("seed-label").textContent = example ? "Example" : "Seed";
   $("inspection-seed").textContent = result.seed;
-  $("inspection-back").href = button?.id ? "#" + button.id : "#results";
+  const fromFavorites = button?.classList.contains("inspect-favorite");
+  $("inspection-back").href = fromFavorites ? "#favorites" : button?.id ? "#" + button.id : "#results";
+  $("inspection-back").textContent = fromFavorites ? "Back to favorites" : "Back to selected result";
   $("copy-seed-status").textContent = "";
   $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map starts at Y=64";
   const estimatedSpawn = config.targetKind === "spawn";
@@ -2378,7 +2538,6 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   const initialReport = checkedReport ?? measurements.get(result)?.report ?? null;
   const slimeOverlay = extractFarmOverlay(initialReport, config);
   const surroundOverlay = extractSurroundOverlay(initialReport, state.activeSurroundRowIndex);
-  inspectConditions(state.inspected, checkedReport);
   renderCoordinatePlot(
     $("coordinate-plot"),
     {
@@ -2389,17 +2548,20 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
       seed: result.seed,
       version: config.version,
       recipe: config,
+      legendMount: $("inspector-coordinates"),
       sampleBiomes: runner.sampleBiomes,
       sampleStructures: runner.sampleStructures,
       ...slimeOverlay,
       surroundOverlay,
     },
   );
+  inspectConditions(state.inspected, initialReport);
   syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
   updateMatchTools();
   if (focus) {
+    $("results").dispatchEvent(new Event("preview"));
     saveWorkspace();
     $("tab-inspector").click();
     $("result-inspection-heading").focus();
@@ -2416,6 +2578,10 @@ function inspectFavorite(button) {
   leaveVerification();
   const fav = state.favorites.find((item) => item.key === button.dataset.favoriteKey);
   if (!fav) return;
+  if (location.hash === "#favorites") {
+    location.hash = "finder";
+    window.addEventListener("hashchange", () => $("result-inspection-heading").focus(), {once: true});
+  }
   inspectEntry(fav, fav.recipe, button);
 }
 
@@ -2459,7 +2625,10 @@ function radiusField() {
     ($("mode").value === "general" ? null : $("spawn-radius"));
 }
 
-$("edit-radius").onclick = () => radiusField()?.focus();
+$("edit-radius").onclick = () => {
+  $("recipe-editor").open = true;
+  radiusField()?.focus();
+};
 $("edit-range").onclick = () => {
   $("advanced-settings").open = true;
   $("seed-count").focus();
@@ -2469,7 +2638,7 @@ $("reopen-session").onclick = () => {
   $("view-matches").focus();
 };
 $("view-matches").onclick = () => {
-  $("results").dispatchEvent(new Event("preview"));
+  $("results").dispatchEvent(new Event("expanded"));
   const first = $("results-body").querySelector("tr:not([hidden]) .inspect-result");
   const destination = first || $("match-query");
   destination.focus();
@@ -2502,12 +2671,17 @@ function clearResults(config) {
   cancelVerification();
   $("share-result").hidden = true;
   const focus = document.activeElement;
-  const focusWasInResults = $("results-body").contains(focus) || $("inspection-details").contains(focus);
+  const focusWasInResults = strip.contains(focus) || $("results-body").contains(focus) ||
+    $("inspection-details").contains(focus);
   state.results = [];
   state.resultConfig = config;
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   pinnedMatch = null;
+  specimens = new WeakMap();
+  cardObserver.disconnect();
+  pendingCards.clear();
+  strip.replaceChildren();
   $("results-body").replaceChildren();
   $("copy-visible-status").textContent = "";
   configureMetrics(config);
@@ -2526,6 +2700,8 @@ function clearResults(config) {
   state.filterResultsFavorites = false;
   disposeCoordinatePlot($("coordinate-plot"));
   $("coordinate-plot").replaceChildren();
+  $("inspection-seed").textContent = "—";
+  $("seed-label").textContent = "Seed";
   $("inspection-details").hidden = true;
   $("inspection-empty").hidden = false;
   syncInspectionFavoriteButton();
@@ -2827,6 +3003,11 @@ async function runSearch() {
       state.pauseController = null;
       state.cancelController = null;
       syncSearchButtons();
+      if (!state.inspected && state.results.length) {
+        inspectEntry(state.results[0], state.resultConfig, $("inspect-seed-0"), { focus: false });
+        saveWorkspace();
+      }
+      sampleCards();
     }
   }
 }
@@ -3097,6 +3278,7 @@ function chooseGoal(goal) {
   }
   selectTarget(huts ? "origin" : "spawn");
   setRows(villages ? [villageRule] : []);
+  if (goal === "custom") $("recipe-editor").open = true;
   syncModeLabel();
 
   if (state.lastRun || state.job || (state.inspected && !state.inspected.example)) return;
@@ -3226,16 +3408,15 @@ function saveWorkspace() {
 
 function restoreWorkspace(saved, draft) {
   const session = state.sessions.items.find(item => item.id === state.sessions.activeId);
-  if (session) restoreSession(session, { fromLoad: true });
+  if (session) restoreSession(session, {
+    fromLoad: true,
+    selectedSeed: draft && saved.sessionId === session.id ? saved.seed : undefined,
+  });
   else reset({ clearActivePointer: false });
 
   if (draft && saved.sessionId === state.currentSessionId) {
     lastValidDraft = draft;
     applyConfigToForm(draft);
-    const index = state.results.findIndex(result => result.seed === saved.seed);
-    if (index >= 0) {
-      inspectEntry(state.results[index], state.resultConfig, $("inspect-seed-" + index), { focus: false });
-    }
     return;
   }
   if (session) return;
@@ -3267,6 +3448,10 @@ if (hasUrlRecipeParams()) {
 }
 renderDiagnostics();
 
+$("version").addEventListener("change", () => {
+  syncConditionCount();
+  saveWorkspace();
+});
 $("search-form").addEventListener("input", saveWorkspace);
 $("search-form").addEventListener("change", saveWorkspace);
 $("search-form").addEventListener("click", event => {

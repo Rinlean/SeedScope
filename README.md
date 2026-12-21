@@ -22,19 +22,26 @@ cd SeedScope
 cargo run --release --locked -- serve
 ```
 
-Open [the local web app](http://127.0.0.1:7878/app/), select **Witch Hut ×2** under **Search mode**, and scan 10,000 seeds from 0. With the default radii, seed **2120** should appear.
+1. Open [the local web app](http://127.0.0.1:7878/app/). **Guide** walks through the Living World Scope in four steps. Choose **Light** or **Dark** in the header.
+2. Keep **Villages near spawn** in **World recipe**. The map initially shows example seed **2**. Open the recipe sentence to see the three-village requirement and 1,024-block radius.
+3. In **Advanced settings**, set **Start seed** to 0 and **Seeds to scan** to 8. Choose **Search seeds**. **Matched worlds** should show **2** and **3**.
+4. Select a card to inspect it. Hover, focus or tap a village under **Coordinates** to see its distance and bearing.
 
 For the CLI alone, run `cargo run --release --locked -- search 10000 --mode double --threads 2`.
 
 ## Compare two seeds
 
-Inspect a match, pin it, then step through the results with the arrows. In the default 10,000-seed search, seed **2142** has a farthest hut 8.6 blocks closer to its candidate AFK point than seed **2120** does.
+Select **Double witch huts** and scan 10,000 seeds from 0 with the default radii. Choose **2120**, select **Pin seed**, then press `]` or use the next-match arrow. Seed **2142** has a farthest hut 8.6 blocks closer to its candidate AFK point than seed **2120** does.
 
 ![Daylight map with seed 2142 and pinned comparison against seed 2120](docs/assets/comparison.png)
 
 ## Showcase
 
-Cartographer’s Workshop opens with seed **2120**. Use **Find seed** to filter matches, sort by farthest hut and pin one result for comparison. [Watch the 20-second walkthrough](docs/assets/walkthrough.mp4).
+The map fills the viewport. Collapse **World recipe** or the inspector to see more terrain. On phones, switch between **Recipe**, **Map** and **Inspector**. The **Specimen strip** shows each match’s seed, measurements and Biome Strata. Choose **Full table** to filter with **Find seed**, sort measurements, copy visible seeds or export the run.
+
+![Living World Scope showing a village bearing and 67 matched worlds](docs/assets/living-world-scope.png)
+
+The [20-second walkthrough](docs/assets/walkthrough.mp4) and earlier captures below show the previous interface.
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="A live million-seed search and the results of a separate 10,000-seed run" width="100%" />

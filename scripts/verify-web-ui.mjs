@@ -210,7 +210,7 @@ window.__snapshot = async (inspect = []) => {
       recipe: text("inspection-recipe"),
       targetHidden: $("inspection-target").hidden,
       target: text("inspection-target"),
-      plot: $("coordinate-plot").innerHTML,
+      plot: $("coordinate-plot").innerHTML + $("inspector-coordinates").innerHTML,
     };
     $("copy-seed").click();
     await sleep(50);
@@ -775,6 +775,139 @@ try {
     return result.value.out;
   }
 
+  await command("Emulation.setFocusEmulationEnabled", {enabled: true});
+  // Fresh profiles, followed by a reload that must honor explicit preferences.
+  for (const [width, height, scheme] of [[1366, 768, "light"], [390, 844, "dark"]]) {
+    await command("Emulation.setDeviceMetricsOverride", {width, height, mobile: width === 390, deviceScaleFactor: 1});
+    await command("Emulation.setEmulatedMedia", { features: [{name: "prefers-color-scheme", value: scheme}] });
+    await openTarget("wasm");
+    const other = scheme === "dark" ? "light" : "dark";
+    await evalExpr("first visit " + width, `(async () => {
+      const $ = id => document.getElementById(id);
+      const check = (ok, message) => { if (!ok) throw Error(message); };
+      const coach = $("tour-coachmark");
+      const next = () => $("tour-next").click();
+      const segment = name => $("theme").querySelector('[data-theme="' + name + '"]');
+      check(segment("${scheme}").ariaPressed === "true" && !coach.hidden, "System theme or tour");
+      for (const id of ["recipe-panel", "result-inspection", "results", "theme"]) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = coach.getBoundingClientRect();
+        check($(id).classList.contains("tour-target") && $(id).offsetHeight, "Missing anchor " + id);
+        check(rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight, "Tour bounds");
+        next();
+      }
+      check(coach.hidden && document.activeElement === $("open-guide"), "Done must restore focus");
+      segment("${other}").click();
+      check(segment("${other}").ariaPressed === "true" && segment("${scheme}").ariaPressed === "false", "Theme toggle");
+    })()`);
+    await openTarget("wasm", {clearStorage: false});
+    await evalExpr("return visit " + width, `(async () => {
+      const $ = id => document.getElementById(id);
+      const wait = async predicate => {
+        for (let i = 0; i < 250; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error("Timeout " + predicate);
+      };
+      const coach = $("tour-coachmark");
+      if (!coach.hidden || document.documentElement.dataset.theme !== "${other}") throw Error("Persistence");
+      const grid = document.querySelector(".plot-grid");
+      const bounds = grid.getBoundingClientRect();
+      if (bounds.width !== innerWidth || bounds.height !== innerHeight ||
+        document.documentElement.scrollWidth !== innerWidth || document.documentElement.scrollHeight !== innerHeight)
+        throw Error("Scope bounds " + JSON.stringify(bounds));
+      $("tab-inspector").click();
+      $("telemetry-toggle").click();
+      if ($("telemetry-body").offsetHeight) throw Error("Telemetry did not collapse");
+      $("telemetry-toggle").click();
+      const first = () => document.querySelector(".landmarks button");
+      await wait(first);
+      first().dispatchEvent(new MouseEvent("mouseenter"));
+      if (!document.querySelector(".bearing-vector") || !document.querySelector(".bearing-label").textContent.includes("SW"))
+        throw Error("Missing village bearing");
+      first().dispatchEvent(new MouseEvent("mouseleave"));
+      if (document.querySelector(".bearing-vector")) throw Error("Stale bearing");
+      first().focus();
+      if (!document.querySelector(".bearing-vector")) throw Error("Keyboard bearing");
+      const highlights = document.querySelector("[data-map-action=toggle-highlights]");
+      highlights.click();
+      if (!first() || first() !== document.activeElement) throw Error("Highlights removed focused landmark");
+      highlights.click();
+      const canvas = grid.querySelector("canvas");
+      if (Math.abs(canvas.width / canvas.height - bounds.width / bounds.height) > 0.005)
+        throw Error("Distorted biome canvas");
+      if (innerWidth === 390) {
+        const field = document.querySelector(".plot-field");
+        const landmarks = () => document.querySelectorAll(".landmarks button");
+        for (let i = 0; i < 3; i++) grid.dispatchEvent(new KeyboardEvent("keydown", {key: "+"}));
+        await wait(() => field.dataset.structureState === "ready" && landmarks().length === 2);
+        landmarks()[1].click();
+        await wait(() => field.dataset.structureState === "ready" && landmarks().length === 1);
+        if ($("finder").dataset.tab !== "map" || !document.querySelector(".bearing-vector"))
+          throw Error("Tapping a landmark must show its bearing on the map");
+        $("tab-inspector").click();
+        document.querySelector(".plot-coordinate-btn[data-point-index='0']").click();
+        if ($("finder").dataset.tab !== "map" || document.querySelector(".bearing-vector"))
+          throw Error("Tapping the target must return to the map without a stale bearing");
+      }
+      $("tab-recipe").click();
+      $("seed-count").value = "256";
+      $("start-search").click();
+      $("open-guide").click();
+      if (!__isRunning() || coach.hidden || $("seed-count").value !== "256") throw Error("Guide interrupted scan");
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+      if (!coach.hidden) throw Error("Escape");
+      location.hash = "favorites";
+      await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
+      if ($("favorites").hidden || !__isRunning()) throw Error("Favorites interrupted scan");
+      location.hash = "finder";
+      await wait(() => !$("finder").inert);
+      await __waitSettled();
+      if (!$("results-body").rows.length) throw Error("Missing results after Favorites");
+      if (JSON.parse(localStorage.getItem("seedscope.workspace.v1")).seed !== "2")
+        throw Error("Auto-inspection missing from workspace");
+      $("inspect-seed-0").click();
+      $("favorite-selected").click();
+      location.hash = "favorites";
+      await wait(() => !$("favorites").hidden);
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "]", bubbles: true}));
+      if ($("inspection-seed").textContent !== "2") throw Error("Favorites changed the hidden selection");
+      $("inspect-favorite-0").click();
+      await wait(() => !$("finder").inert);
+      $("inspection-back").click();
+      await wait(() => !$("favorites").hidden && document.activeElement === $("inspect-favorite-0"));
+      location.hash = "finder";
+      await wait(() => !$("finder").inert);
+      localStorage.removeItem("seedscope.guide.dismissed.v1");
+      $("open-guide").click();
+      $("skip-tour").click();
+    })()`);
+    await openTarget("wasm", {clearStorage: false});
+    assert.equal(await evalExpr("skip persistence", 'document.getElementById("tour-coachmark").hidden'), true);
+    console.log("ok Living World Scope, bearings, Guide, Favorites and " + scheme + " preference " + width);
+  }
+  for (const [width, height] of [[2560, 720], [683, 384]]) {
+    await command("Emulation.setDeviceMetricsOverride", {width, height, mobile: false, deviceScaleFactor: 1});
+    await openTarget("wasm");
+    await evalExpr("zoom bounds " + width, `(async () => {
+      document.getElementById("skip-tour").click();
+      document.getElementById("tab-map").click();
+      const grid = document.querySelector(".plot-grid");
+      const field = document.querySelector(".plot-field");
+      for (let i = 0; i < 12; i++) grid.dispatchEvent(new KeyboardEvent("keydown", {key: "-"}));
+      for (let i = 0; i < 400; i++) {
+        if (field.dataset.biomeState === "ready" && field.dataset.structureState === "ready") break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const ring = grid.querySelector(".plot-ring--structure").getBoundingClientRect();
+      if (grid.clientWidth !== innerWidth || grid.clientHeight !== innerHeight || Math.abs(ring.width - ring.height) > 1 ||
+        field.dataset.biomeState !== "ready" || field.dataset.structureState !== "ready" ||
+        document.documentElement.scrollWidth > innerWidth) throw Error("Map bounds " + JSON.stringify(field.dataset));
+    })()`);
+  }
+  await command("Emulation.setFocusEmulationEnabled", {enabled: false});
+  await command("Emulation.setEmulatedMedia", {features: []});
   await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   for (const width of [1366, 390]) {
     await command("Emulation.setDeviceMetricsOverride", { width, height: 844, mobile: width === 390, deviceScaleFactor: 2 });
@@ -785,7 +918,9 @@ try {
     await evalExpr("accessibility " + width, `(async () => {
       const $ = id => document.getElementById(id);
       const root = document.documentElement;
+      $("skip-tour").click();
       root.style.fontSize = "200%";
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const check = (ok, message) => { if (!ok) throw Error(message); };
       const luminance = color => color.match(/[0-9.]+/g).slice(0,3).reduce((sum, value, i) => {
         const c = value / 255;
@@ -821,8 +956,10 @@ try {
       new MutationObserver(() => { if (notice.textContent.startsWith("Search complete")) completions++; })
         .observe(notice,{childList:true});
       for (const theme of ["light","dark"]) {
-        if (root.dataset.theme !== theme) $("theme").click();
-        check(root.dataset.theme === theme && $("theme").textContent.includes(theme === "light" ? "Daylight" : "Candlelight"), "Theme");
+        const segment = $("theme").querySelector('[data-theme="' + theme + '"]');
+        segment.click();
+        reachable(segment);
+        check(root.dataset.theme === theme && segment.ariaPressed === "true" && segment.title.includes(theme === "light" ? "Daylight" : "Candlelight"), "Theme");
         if (${width} === 390) {
           for (const tab of ["tab-inspector","tab-map","tab-recipe"]) {
             reachable($(tab));
@@ -840,7 +977,7 @@ try {
         $("start-search").click();
         location.hash = "about";
         await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
-        check(!$("about").hidden && $("finder").hidden && __isRunning(), "About interrupted scan");
+        check(!$("about").hidden && $("finder").inert && __isRunning(), "About interrupted scan");
         await __waitSettled();
         check(notice.role === "status" && completions === (theme === "light" ? 1 : 2) &&
           $("inline-progress").role === "progressbar" && Number($("inline-progress").ariaValueNow) === 100,
@@ -929,8 +1066,13 @@ try {
         __copied.at(-1),localStorage.getItem(sessions)];`;
     for (const stored of [null, paused]) {
       if (stored) await run(`localStorage.setItem(sessions,${JSON.stringify(stored)});`);
+      if (!stored) await command("Emulation.setDeviceMetricsOverride", {width:390,height:844,mobile:true,deviceScaleFactor:1});
       await navigateUrl(world);
       const [seed,min,summary,reshared,after] = await run(verify);
+      if (!stored) {
+        assert.equal(await run('return $("tour-coachmark").hidden && $("finder").dataset.tab === "inspector";'), true);
+        await command("Emulation.clearDeviceMetricsOverride");
+      }
       assert.deepEqual([seed,min,reshared,after], ["2","3",world,stored]);
       assert.match(summary,/4 qualifying centers.*estimated spawn \(-24, 8\)/);
       await navigateUrl(draft);
@@ -986,7 +1128,7 @@ try {
       location.hash = "about";
       await wait(() => !$("about").hidden);
       location.hash = "finder";
-      await wait(() => !$("finder").hidden);
+      await wait(() => !$("finder").inert);
       window.__release();
       await new Promise(resolve => setTimeout(resolve,150));
       return [$("engine-notice").textContent.includes("canceled"), $("inspection-details").hidden,
@@ -1083,7 +1225,7 @@ try {
     });
     assert.ok(!responses.some(({ response }) => new URL(response.url).pathname.startsWith("/api/jobs/")));
     await evalExpr("select real match", `window.__driveSearch({
-      mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1", inspect: [0]
+      mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1"
     })`);
     await evalExpr("edit draft", `(() => {
       const start = document.getElementById("start-seed");
@@ -1134,6 +1276,20 @@ try {
       const result = { seeds: seeds(), announcements, live: $("engine-notice").role,
         progress: $("inline-progress").textContent };
       if (!visible("view-matches")) return result;
+      const cards = $("specimen-strip").children;
+      if (cards.length !== 2 || cards[1].querySelector("code").textContent !== "3") throw Error("Village strip");
+      cards[1].click();
+      if ($("inspection-seed").textContent !== "3" || $("inspect-seed-1").ariaPressed !== "true")
+        throw Error("Specimen selection");
+      $("expand-results").click();
+      edit($("match-query"), "2");
+      $("inspect-seed-0").click();
+      $("expand-results").click();
+      edit($("match-query"), "");
+      $("expand-results").click();
+      if (cards.length !== 2 || cards[0].ariaPressed !== "true" || cards[1].ariaPressed !== "false")
+        throw Error("Clearing a filter must restore only the current selection");
+      $("tab-recipe").click();
       result.distance = Math.abs($("view-matches").getBoundingClientRect().top -
         $("engine-notice").getBoundingClientRect().bottom);
       $("view-matches").click();
@@ -1156,6 +1312,8 @@ try {
       $("edit-range").click();
       result.range = document.activeElement.id;
       $("reopen-session").click();
+      if ($("inspection-seed").textContent !== "2" || !document.querySelector(".plot-grid"))
+        throw Error("Reopening a session must restore the first match on the map");
       result.reopened = [seeds(), field("minimum").value, $("sessions-count").textContent];
       return result;
     })()`);
@@ -1201,6 +1359,12 @@ try {
         edit("seed-count", "128");
         click("start-search");
         await window.__waitSettled();
+        await wait(() => one(".strata span"));
+        if ($("specimen-strip").children.length !== 67 || !one(".specimen-card").textContent.includes("453 blocks"))
+          throw Error("Missing strata or primary metric");
+        const lastCard = $("specimen-strip").lastElementChild;
+        lastCard.scrollIntoView({block:"nearest", inline:"nearest"});
+        await wait(() => lastCard.querySelector(".strata span"));
         click("view-matches");
         click("inspect-seed-0");
         const out = { total: $("results-body").rows.length, summary: $("inspection-counts")?.textContent };
@@ -1219,7 +1383,7 @@ try {
         const pinned = inspector();
         click("pin-seed");
         click("next-match");
-        await wait(() => $("comparison-detail").textContent.includes("886"));
+        await wait(() => $("comparison-detail").textContent.includes("886") && one(".breakdown-verdict"));
         out.comparison = $("comparison-detail").textContent;
         out.consistent = [pinned, inspector()].every((values, i) => values.length > 1 &&
           values.every(value => value && !value.includes("undefined") &&
@@ -1258,10 +1422,12 @@ try {
         action("layers");
         // Recreate the original square reference viewport from the dry run.
         const chip = one('.plot-structure-chip[data-structure-kind=village]');
-        grid.style.aspectRatio = "1";
+        grid.style.width = grid.clientHeight + "px";
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        action("reset");
         await wait(() => chip.textContent.includes("10 visible") && field.structureState === "ready");
         out.pins = chip.textContent;
-        grid.style.removeProperty("aspect-ratio");
+        grid.style.removeProperty("width");
         out.invariant = [];
         for (const name of ["toggle-structures", "toggle-biomes", "toggle-highlights"]) {
           action(name);
@@ -1342,12 +1508,15 @@ try {
         buttons[0].click();
         for (const [key,i] of [["]",1],["[",0],["ArrowRight",1],["ArrowLeft",0]]) {
           press(key, key.startsWith("Arrow"));
-          if ($("inspection-seed").textContent !== rows()[i].cells[0].textContent) throw Error("Step " + key);
+          if ($("inspection-seed").textContent !== rows()[i].cells[0].textContent ||
+            one(".specimen-card[aria-pressed=true] code").textContent !== $("inspection-seed").textContent)
+            throw Error("Step " + key);
         }
+        click("expand-results");
         $("match-query").focus();
         if (!press("]") || !press("ArrowRight", true) || $("inspection-seed").textContent !== rows()[0].cells[0].textContent)
           throw Error("Intercepted editable shortcut");
-        click("theme");
+        one("#theme button[aria-pressed=false]").click();
         out.overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
         return out;
       })()`);
@@ -1359,7 +1528,7 @@ try {
       assert.match(check.comparison, /453 blocks.*886 blocks/);
       if (phone) assert.deepEqual([check.open, check.step], ["Inspector", "Inspector"]);
       const [w, h, rx, rz] = check.shape;
-      assert.ok(w > h && rx > 0 && Math.abs(rx - rz) < 1, JSON.stringify(check.shape));
+      assert.ok(w === width && rx > 0 && Math.abs(rx - rz) < 1, JSON.stringify(check.shape));
       assert.notEqual(check.pan[0], check.fit[0]);
       assert.notEqual(check.pan[2], check.fit[2]);
       assert.equal(check.focus, "expand-map");
@@ -1407,6 +1576,7 @@ try {
       const $ = id => document.getElementById(id);
       const toggle = $("recipe-toggle");
       if (toggle.getAttribute("aria-expanded") === "false") toggle.click();
+      $("recipe-editor").open = true;
       if (!$("add-row").getClientRects().length) throw Error("Recipe did not open");
     })()`);
   }
@@ -1965,6 +2135,9 @@ try {
       const $ = id => document.getElementById(id);
       $("mode").value = "double";
       $("version").value = "1.21.1";
+      $("center-biome").value = "swamp";
+      $("center-biome").dispatchEvent(new Event("input", {bubbles:true}));
+      if (!$("recipe-summary").textContent.includes("AFK biome swamp")) throw Error("Missing AFK biome");
       $("center-biome").value = "pale_garden";
       $("share-recipe").click();
       return $("engine-notice").textContent;
@@ -2591,6 +2764,9 @@ try {
     await openTarget("wasm", { clearStorage: false });
     await command("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     assert.deepEqual(await evalExpr(error, `(async () => {
+      document.getElementById("open-guide").click();
+      document.getElementById("skip-tour").click();
+      if (!document.getElementById("tour-coachmark").hidden) throw Error("Blocked guide storage");
       const out = await __driveSearch(${JSON.stringify(extensionRecipe)});
       const report = JSON.parse(document.getElementById("diagnostics-preview").value);
       return [report.availability, report.storage.sessions.status, out.rows.length > 0, !!out.csv.text];
@@ -2709,7 +2885,7 @@ try {
       const initialCenterZ = Number(field.dataset.mapCenterZ);
       const initialRings = $("coordinate-plot").querySelectorAll(".plot-ring").length;
       const initialLinks = $("coordinate-plot").querySelectorAll(".plot-match-link").length;
-      const pointBiomes = [...$("coordinate-plot").querySelectorAll(".plot-point-biome")].map((el) => el.textContent);
+      const pointBiomes = [...$("inspector-coordinates").querySelectorAll(".plot-point-biome")].map((el) => el.textContent);
 
       // Highlight matched recipe biomes
       const select = $("coordinate-plot").querySelector(".plot-highlight-select");
@@ -2733,7 +2909,7 @@ try {
       const zoomedHalfSpan = Number(field.dataset.mapHalfSpan);
 
       // Click Hut 1 in exact coordinates list to highlight & center on it
-      const hut1Btn = $("coordinate-plot").querySelectorAll(".plot-coordinate-btn")[2];
+      const hut1Btn = $("inspector-coordinates").querySelectorAll(".plot-coordinate-btn")[2];
       hut1Btn.click();
       await new Promise((r) => setTimeout(r, 150));
       await waitBiomeReady();

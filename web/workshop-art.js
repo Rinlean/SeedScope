@@ -63,29 +63,11 @@
     icon.href = canvas.toDataURL();
     document.head.append(icon);
 
-    const glyphs = {
-      S: [31, 48, 48, 30, 3, 3, 62], e: [0, 0, 30, 51, 63, 48, 31],
-      d: [3, 3, 31, 51, 51, 51, 31], c: [0, 0, 31, 48, 48, 48, 31],
-      o: [0, 0, 30, 51, 51, 51, 30], p: [0, 0, 62, 51, 51, 51, 62, 48, 48],
-    };
-    const { box } = surface("wordmark", 65, 13);
-    for (const depth of [2, 1, 0]) {
-      [..."SeedScope"].forEach((letter, n) => {
-        glyphs[letter].forEach((bits, j) => {
-          for (let i = 0; i < 6; i++) {
-            if (!(bits & (32 >> i))) continue;
-            const color = n < 4 ? "#fff0bf" : "#ffbc53";
-            box(1 + n * 7 + i + Number(n >= 4), 1 + j + depth, 1, 1,
-              depth === 2 ? ink : depth ? "#894222" : color);
-          }
-        });
-      });
-    }
   }
 
-  function landscape(about, dark) {
-    const height = about ? 120 : 60;
-    const { box, sprite } = surface(about ? "workshop-scene" : "panorama", 360, height);
+  function landscape(dark) {
+    const height = 120;
+    const { box, sprite } = surface("workshop-scene", 360, height);
     let state = 2120;
     const random = (n) => {
       state = state * 16807 % 2147483647;
@@ -150,7 +132,7 @@
       box(x + 1, 0, 5, height, wood);
       box(x + 5, 0, 1, height, edge);
     }
-    const desk = about ? 68 : 52;
+    const desk = 68;
     for (let y = desk; y < height; y += 10) {
       box(0, y, 360, 10, ink);
       box(0, y, 360, 9, wood);
@@ -191,7 +173,6 @@
     box(311, base - 5, 24, 6, ink);
     box(312, base - 4, 22, 2, "#e88d34");
     box(313, base - 2, 20, 1, "#963e21");
-    if (!about) return;
     // Folded field map, with contours, river, and a surveyed route.
     for (let j = 0; j < 34; j++) {
       const left = 89 - Math.floor(j / 2);
@@ -232,8 +213,7 @@
 
   function paint() {
     const dark = document.documentElement.dataset.theme === "dark";
-    landscape(false, dark);
-    landscape(true, dark);
+    landscape(dark);
   }
   function init() {
     brand();

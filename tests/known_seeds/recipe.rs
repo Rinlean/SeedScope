@@ -130,18 +130,30 @@ fn center_biome_names_are_limited_to_the_java_profile() {
 
 #[test]
 fn fixed_footprint_afk() {
-    use mc_seed_finder::{find_general_with_conditions, parse_conditions_v1, GeneralRecipe};
+    use mc_seed_finder::{
+        afk_farm::{AfkFarmFilter, AfkRequirement, AfkStructure},
+        find_general_with_conditions, Condition, GeneralRecipe,
+    };
     for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
-        let monuments = r#"{"structure":"monument","count":2}"#;
-        let mixed =
-            r#"{"structure":"swamp_hut","count":1},{"structure":"pillager_outpost","count":1}"#;
+        let monuments = &[AfkRequirement {
+            structure: AfkStructure::Monument,
+            count: 2,
+        }][..];
+        let mixed = &[AfkStructure::SwampHut, AfkStructure::PillagerOutpost].map(|structure| {
+            AfkRequirement {
+                structure,
+                count: 1,
+            }
+        })[..];
         for (seed, requirements, afk_radius, expected) in [
             (162, monuments, 121, true),
             (162, monuments, 120, false),
             (242, mixed, 92, true),
             (242, mixed, 91, false),
         ] {
-            let rows=parse_conditions_v1(&format!(r#"[{{"kind":"afk_farm","requirements":[{requirements}],"radius":1024,"afk_radius":{afk_radius}}}]"#),version).unwrap();
+            let rows = [Condition::AfkFarm(
+                AfkFarmFilter::new(requirements.to_vec(), 1024, afk_radius).unwrap(),
+            )];
             let hits = find_general_with_conditions(
                 seed,
                 1,

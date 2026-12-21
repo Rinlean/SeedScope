@@ -24,3 +24,7 @@ The native app uses [Rayon](https://github.com/rayon-rs/rayon) for parallel work
 The [capture script](scripts/capture-workshop.mjs) records SeedScope’s interface. The [renderer](scripts/render-media.py) uses [Pillow](https://python-pillow.org/) and [FFmpeg](https://ffmpeg.org/) to create the README graphics and video. It draws text using locally installed Georgia, Calibri and Consolas and synthesizes the soundtrack. The repository does not bundle those font files. See [Rebuilding the showcase](docs/media.md) for the capture and rendering steps.
 
 SeedScope is an independent Minecraft utility. Mojang and Microsoft do not sponsor or endorse it.
+
+## Lucide icons
+
+The interface includes inline SVGs from [Lucide 0.468.0](https://github.com/lucide-icons/lucide/tree/0.468.0) by Lucide contributors and Cole Bemis (ISC and MIT). The full license notice is included in [the web page](web/index.html).
