@@ -63,24 +63,6 @@
     icon.href = canvas.toDataURL();
     document.head.append(icon);
 
-    const glyphs = {
-      S: [31, 48, 48, 30, 3, 3, 62], e: [0, 0, 30, 51, 63, 48, 31],
-      d: [3, 3, 31, 51, 51, 51, 31], c: [0, 0, 31, 48, 48, 48, 31],
-      o: [0, 0, 30, 51, 51, 51, 30], p: [0, 0, 62, 51, 51, 51, 62, 48, 48],
-    };
-    const { box } = surface("wordmark", 65, 13);
-    for (const depth of [2, 1, 0]) {
-      [..."SeedScope"].forEach((letter, n) => {
-        glyphs[letter].forEach((bits, j) => {
-          for (let i = 0; i < 6; i++) {
-            if (!(bits & (32 >> i))) continue;
-            const color = n < 4 ? "#fff0bf" : "#ffbc53";
-            box(1 + n * 7 + i + Number(n >= 4), 1 + j + depth, 1, 1,
-              depth === 2 ? ink : depth ? "#894222" : color);
-          }
-        });
-      });
-    }
   }
 
   function landscape(about, dark) {
@@ -232,7 +214,6 @@
 
   function paint() {
     const dark = document.documentElement.dataset.theme === "dark";
-    landscape(false, dark);
     landscape(true, dark);
   }
   function init() {
