@@ -147,6 +147,7 @@ pub enum JavaVersion {
     V1_21_1,
     #[default]
     V1_21_4,
+    V1_21_5,
 }
 
 impl JavaVersion {
@@ -154,6 +155,7 @@ impl JavaVersion {
         match self {
             Self::V1_21_1 => 1,
             Self::V1_21_4 => 4,
+            Self::V1_21_5 => 5,
         }
     }
 }
@@ -171,7 +173,8 @@ impl FromStr for JavaVersion {
         match version {
             "1.21.1" => Ok(Self::V1_21_1),
             "1.21.4" => Ok(Self::V1_21_4),
-            _ => Err("expected Java 1.21.1 or 1.21.4"),
+            "1.21.5" => Ok(Self::V1_21_5),
+            _ => Err("expected Java 1.21.1, 1.21.4, or 1.21.5"),
         }
     }
 }

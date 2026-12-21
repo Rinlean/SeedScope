@@ -61,7 +61,7 @@ fn native_placement_and_viability_match_both_vanilla_profiles() {
         (-9_007_199_254_754_573, (-1, -1), (-9, -29), true),
         (-9_007_199_254_754_573, (0, -1), (5, -27), true),
     ];
-    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4, JavaVersion::V1_21_5] {
         let mut oracle = BiomeOracle::for_java_version(version);
         for (seed, (rx, rz), chunk, present) in fixtures {
             assert_eq!(
@@ -100,7 +100,7 @@ fn native_village_placement_and_viability_match_both_vanilla_profiles() {
         (257, (7, 5), (260, 189), true),
         (-9_007_199_254_754_573, (-1, 0), (-11, 9), true),
     ];
-    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4, JavaVersion::V1_21_5] {
         let mut oracle = BiomeOracle::for_java_version(version);
         for (seed, (rx, rz), chunk, present) in fixtures {
             assert_eq!(
@@ -801,4 +801,58 @@ fn fortress_surround_match() {
             );
         }
     }
+}
+
+#[test]
+fn java_1_21_5_pale_garden_expansion_and_mansion_fixtures() {
+    use mc_seed_finder::{
+        biome::{BiomeMapRequest, StructureMapRequest},
+        find_general_with_conditions, Condition, GeneralRecipe,
+    };
+
+    // Verified against Mojang Java 1.21.4, 1.21.5, and 1.21.11 server jars (java-1.21.5.md).
+    let mut o1 = BiomeOracle::for_java_version(JavaVersion::V1_21_1);
+    let mut o4 = BiomeOracle::for_java_version(JavaVersion::V1_21_4);
+    let mut o5 = BiomeOracle::for_java_version(JavaVersion::V1_21_5);
+
+    let origin = BiomeMapRequest::new(1, 0, 0, 1, 1).unwrap();
+    const DARK_FOREST: u8 = 29;
+    const PALE_GARDEN: u8 = 186;
+
+    // Seed 428: pale_garden in 1.21.4 and 1.21.5+, dark_forest in 1.21.1.
+    assert_eq!(o1.sample_biome_grid(428, origin)[0], DARK_FOREST);
+    assert_eq!(o4.sample_biome_grid(428, origin)[0], PALE_GARDEN);
+    assert_eq!(o5.sample_biome_grid(428, origin)[0], PALE_GARDEN);
+
+    // Seeds 1155 and 1960: dark_forest in 1.21.1 and 1.21.4, pale_garden in 1.21.5+ (25w02a).
+    for seed in [1155, 1960] {
+        assert_eq!(o1.sample_biome_grid(seed, origin)[0], DARK_FOREST, "1.21.1 seed {seed}");
+        assert_eq!(o4.sample_biome_grid(seed, origin)[0], DARK_FOREST, "1.21.4 seed {seed}");
+        assert_eq!(o5.sample_biome_grid(seed, origin)[0], PALE_GARDEN, "1.21.5 seed {seed}");
+    }
+
+    // Seed 34: Woodland Mansion at region (0,2), chunk (38,186) -> (616, 2984) in pale_garden.
+    // Absent in 1.21.4; present in 1.21.5 & 1.21.11. Rejected candidate (0,0) -> (280, 920) absent in both.
+    let mansion_mask = 1_u32 << (OverworldStructure::Mansion as u8);
+    let req_present = StructureMapRequest::new(mansion_mask, 500, 700, 2900, 3100).unwrap();
+    let req_rejected = StructureMapRequest::new(mansion_mask, 200, 400, 800, 1000).unwrap();
+    assert!(o4.sample_structures(34, req_present).is_empty(), "1.21.4 must reject pale_garden mansion");
+    let pins5 = o5.sample_structures(34, req_present);
+    assert_eq!(pins5.len(), 1);
+    assert_eq!((pins5[0].x, pins5[0].z), (616, 2984));
+    assert!(o4.sample_structures(34, req_rejected).is_empty());
+    assert!(o5.sample_structures(34, req_rejected).is_empty());
+
+    // General search parity for mansion in pale_garden on seed 34.
+    let row = Condition::Count(
+        StructureCountFilter::new(OverworldStructure::Mansion, 1, 4096)
+            .unwrap()
+            .with_biomes([PALE_GARDEN]),
+    );
+    let recipe = GeneralRecipe {
+        target: Some((0.0, 0.0)),
+        target_biome: None,
+    };
+    assert!(find_general_with_conditions(34, 1, recipe, JavaVersion::V1_21_4, &[row.clone()], Some(1)).is_empty());
+    assert_eq!(find_general_with_conditions(34, 1, recipe, JavaVersion::V1_21_5, &[row], Some(1)).len(), 1);
 }
