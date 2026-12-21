@@ -31,6 +31,7 @@ $savedEnv = @{
     CC_wasm32_wasip1 = [Environment]::GetEnvironmentVariable('CC_wasm32_wasip1')
     AR_wasm32_wasip1 = [Environment]::GetEnvironmentVariable('AR_wasm32_wasip1')
     CFLAGS_wasm32_wasip1 = [Environment]::GetEnvironmentVariable('CFLAGS_wasm32_wasip1')
+    RUSTFLAGS = [Environment]::GetEnvironmentVariable('RUSTFLAGS')
     CARGO_TARGET_WASM32_WASIP1_RUNNER = [Environment]::GetEnvironmentVariable('CARGO_TARGET_WASM32_WASIP1_RUNNER')
 }
 
@@ -51,13 +52,10 @@ try {
 
         if ($Test) {
             $env:CARGO_TARGET_WASM32_WASIP1_RUNNER = 'node scripts/run-wasi.mjs'
-            $env:RUSTFLAGS = '-C target-feature=+simd128'
-            try {
-                cargo test --target-dir $simdTargetDir --target $target --no-default-features --release --locked
-                if ($LASTEXITCODE -ne 0) { throw "WASM SIMD test suite failed (exit $LASTEXITCODE)." }
-            } finally {
-                Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-            }
+            $existingRustflags = $savedEnv['RUSTFLAGS']
+            $env:RUSTFLAGS = if ($existingRustflags) { "$existingRustflags -C target-feature=+simd128" } else { '-C target-feature=+simd128' }
+            cargo test --target-dir $simdTargetDir --target $target --no-default-features --release --locked
+            if ($LASTEXITCODE -ne 0) { throw "WASM SIMD test suite failed (exit $LASTEXITCODE)." }
         }
 
         $simdBuilt = Join-Path $simdTargetDir "$target/release/mc_seed_finder.wasm"
