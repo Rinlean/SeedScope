@@ -8,11 +8,27 @@ const FIXED_CHUNK = 4_096n;
 const FIXED_SUBCHUNK = 2_048n;
 const SPAWN_CHUNK = 256n;
 const SPAWN_SUBCHUNK = 64n;
-const NEARBY_BIOME_CHUNK = 16n;
-const NEARBY_BIOME_SUBCHUNK = 4n;
+const NEARBY_BIOME_CHUNK = 8n;
+const NEARBY_BIOME_SUBCHUNK = 2n;
 const FORTRESS_SURROUND_CHUNK = 4n;
 const FORTRESS_SURROUND_SUBCHUNK = 1n;
 const REJECTED_MESSAGE = "Invalid search job parameters";
+
+// Minimal valid WASM module exercising v128.splat + i8x16.abs to detect SIMD support.
+const WASM_SIMD_PROBE = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0,
+  1, 5, 1, 96, 0, 1, 123,
+  3, 2, 1, 0,
+  10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11,
+]);
+
+export function supportsWasmSimd() {
+  try {
+    return typeof WebAssembly?.validate === "function" && WebAssembly.validate(WASM_SIMD_PROBE);
+  } catch {
+    return false;
+  }
+}
 
 function combineSignals(pauseSignal, cancelSignal) {
   const signals = [pauseSignal, cancelSignal].filter(Boolean);
@@ -298,18 +314,38 @@ function raceAbort(promise, signal) {
 
 export function createWasmRunner({
   workerUrl = new URL("./search-worker.mjs", import.meta.url),
-  wasmUrl = new URL("./mc_seed_finder.wasm", import.meta.url),
+  wasmUrl,
+  simdWasmUrl = new URL("./mc_seed_finder.simd.wasm", import.meta.url),
   maxThreads = globalThis.navigator?.hardwareConcurrency ?? 4,
 } = {}) {
+  const explicitWasmUrl = wasmUrl !== undefined;
+  const fallbackWasmUrl = wasmUrl ?? new URL("./mc_seed_finder.wasm", import.meta.url);
   let compiled = null;
   let pool = []; // Array<{ worker: Worker, ready: Promise<void> }>
   let mapSlot = null; // Dedicated worker for interactive biome map rendering
   let poolAbort = new AbortController();
   let nextRequest = 0;
 
+  async function compileFrom(url) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch WASM module (${response.status}): ${url}`);
+    }
+    return WebAssembly.compileStreaming(response);
+  }
+
   // Each worker owns its own instance and linear memory; the compiled module is shared to fetch it once.
   function compile() {
-    compiled ??= WebAssembly.compileStreaming(fetch(wasmUrl)).catch((error) => {
+    compiled ??= (async () => {
+      if (!explicitWasmUrl && simdWasmUrl && supportsWasmSimd()) {
+        try {
+          return await compileFrom(simdWasmUrl);
+        } catch {
+          // Fall back cleanly to the compatible scalar module when SIMD binary is absent or unsupported.
+        }
+      }
+      return compileFrom(fallbackWasmUrl);
+    })().catch((error) => {
       compiled = null;
       throw error;
     });

@@ -759,7 +759,8 @@ try {
     assert.equal(result.value.isolated, false, `${targetName}: page must not be crossOriginIsolated`);
     const paths = responses.map(({ response }) => new URL(response.url).pathname);
     const usedApi = paths.some((path) => path.startsWith("/api/jobs/"));
-    const wasmResponse = responses.find(({ response }) => new URL(response.url).pathname.endsWith(".wasm"));
+    const wasmResponses = responses.filter(({ response }) => new URL(response.url).pathname.endsWith(".wasm"));
+    const wasmResponse = wasmResponses.find(({ response }) => response.status === 200) ?? wasmResponses[0];
     if (label === "rejected-recipe") {
       assert.equal(usedApi, false);
       // The first-visit biome map may load WASM. Rejection must never scan.
@@ -770,7 +771,7 @@ try {
       assert.match(new Headers(wasmResponse.response.headers).get("content-type") ?? "", /^application\/wasm/);
     } else {
       assert.ok(usedApi, `${targetName}/${label}: expected /api/jobs/* calls`);
-      assert.equal(wasmResponse, undefined, `${targetName}/${label}: must not load WASM`);
+      assert.equal(wasmResponses.length, 0, `${targetName}/${label}: must not load WASM`);
     }
     return result.value.out;
   }

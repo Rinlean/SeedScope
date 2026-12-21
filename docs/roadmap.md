@@ -49,7 +49,7 @@ Planned targeted UI/UX polish pass capturing all **Noticeable** and **Minor** fi
 6. **Phone top-nav spacing (`web/styles.css`):** Even out horizontal spacing across `Scope`, `Favorites`, `About`, `Guide`, and `Light | Dark` in the narrow phone header so `Favorites`/`About` are not crowded next to a wider gap before `Guide`.
 7. **Pin hover feedback (`web/styles.css`):** Replace `transform: scale(1.15)` hover growth on `.plot-structure-pin:hover` (`hover-scale`) with crisp surface/ring emphasis that preserves exact spatial positioning.
 8. **Guide coachmark framing & metadata formatting (`web/styles.css`, `web/app.js`):** Revisit the 4px top accent stripe on `#tour-coachmark` (`edge-stripe`) in favor of a cohesive quiet border or header cue, and review middle-dot metadata joins (`template-punctuation` in recipe summaries and saved-session titles) where cleaner line/label separation improves scanability.
-9. **Standing waivers chart (`.unslop-anything/chart.md`):** Record intentional SeedScope instrument decisions so future scans do not re-flag them: `#spyglass`, Minecraft structure sprites, Pixelarticons, frosted floating pods, compact tracked-caps micro-labels (`PRESETS`, `SEED`), the text-paired live `In-browser engine` status dot, and the live-updated `0%` initial `#progress-label` markup.
+9. **Standing waivers:** Intentional SeedScope instrument decisions (`#spyglass`, Minecraft structure sprites, Pixelarticons, frosted floating pods, compact tracked-caps micro-labels, text-paired live `In-browser engine` status dot, and live-updated `0%` initial `#progress-label` markup) are kept via inline ignore comments where needed so future scans do not re-flag them.
 
 ### Phase 1.5 verification gate
 
@@ -57,15 +57,13 @@ Run `unslop-anything follow-up` inspecting previously unchecked views (desktop D
 
 ## Phase 2 — Engine Performance & Coverage Upgrades (Pre-v1.0)
 
-### 2A. Production estimated-spawn prefilter
+### 2A. Production estimated-spawn prefilter *(shipped)*
 
-Promote the [estimated-spawn prototype](../spikes/estimated-spawn/README.md) for eligible hut searches. Expand the origin radius by 2,576 blocks to cover the estimator’s 2,048-block first pass, 512-block refinement and chunk-center snap. Re-evaluate survivors against each seed’s estimated spawn. Fall back to the full scan wherever the bound is unproven.
+Promoted from the [estimated-spawn prototype](../spikes/estimated-spawn/README.md) into [src/spawn.rs](../src/spawn.rs) for eligible Double and Quad hut searches across native CLI, loopback HTTP jobs and browser WASM. Expands the origin radius by 2,576 blocks (`2,048 + 512 + chunk-center snap`), checks wide-cluster viability and re-evaluates survivors against each seed’s estimated spawn, returning bit-identical ordered results (`tests/estimated_spawn.rs`, `tests/wasm_abi.rs`).
 
-Require bit-identical ordered results, including coordinates, against an unfiltered scan. Repeat the Java 1.21.4 benchmark on seeds 0–9,999 with target radius 512 and hut radius 128. The single-worker prototype returned the same 14 matches with 279 estimates in 1.30 seconds versus 24.8 seconds. Treat these timings as a reference for local comparison.
+### 2B. WASM SIMD and worker throughput *(shipped)*
 
-### 2B. WASM SIMD and worker throughput
-
-Benchmark `+simd128` and `wasm-opt` separately against scalar WASM. Tune worker counts and batch sizes on desktop and phone. Record module size, startup time, seeds per second and pause latency for the same recipes and ranges. Ship only repeatable gains that preserve parity, result order and responsiveness. Retain a compatible fallback.
+Benchmarked `+simd128` and `wasm-opt -O3` separately against scalar WASM across desktop and emulated phone (`4×` CPU throttle) in [spikes/wasm-throughput/README.md](../spikes/wasm-throughput/README.md). Shipped `mc_seed_finder.simd.wasm` (`+simd128` Rust + C, +8.3% single-thread fixed double huts, +3.1% 4-thread estimated-spawn huts, full 483-case native parity) alongside the compatible `mc_seed_finder.wasm` scalar fallback selected via runtime `WebAssembly.validate` feature detection in `web/search-runner.mjs`. Rejected `wasm-opt -O3` after it regressed biome/Cubiomes throughput by 6–13%. Tuned `NEARBY_BIOME` worker batches from `16 / 4` to `8 / 2`, cutting pause-drain latency by 31–50% while preserving desktop and phone throughput.
 
 ### 2C. Newer Java versions and WASM ABI v16
 
@@ -84,7 +82,7 @@ Refresh the README, screenshots, [walkthrough](assets/walkthrough.mp4) and [comp
 - [ ] Repeat the original village search over seeds 0–127. Expect 67 matches. Select seed 2 and filter by `3`. Confirm 10 of 67 remain, seed 2 stays mapped and clearing the filter restores the list.
 - [ ] Reproduce both the village example and double huts on seed 2120 on the public build and in vanilla. For huts use origin, target radius 512 and hut radius 128. Verify the shared link independently. Record version, settings, coordinates, limitations and in-game captures.
 - [ ] Test the in-app feedback and mismatch route. Ask for version, seed, recipe, expected behavior and observed result.
-- [ ] Run a post-Phase-3 `unslop-anything follow-up` review against `.unslop-anything/chart.md` after the first-visit study, physical-phone touch-target check, NVDA/VoiceOver pass, and media refresh to verify the release candidate (targeting a clean `24/24` with any remaining phone touch-target or screen-reader findings resolved).
+- [ ] Run a post-Phase-3 `unslop-anything follow-up` review after the first-visit study, physical-phone touch-target check, NVDA/VoiceOver pass, and media refresh to verify the release candidate (targeting a clean `24/24` with any remaining phone touch-target or screen-reader findings resolved).
 - [ ] Check refreshed media and links against the release candidate. Optionally tag `v1.0.0` with release notes and tested downloads.
 
 ### First-visit study

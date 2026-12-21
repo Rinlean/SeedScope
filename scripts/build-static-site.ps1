@@ -3,9 +3,10 @@
 Builds a self-contained static SeedScope web bundle using relative asset paths.
 
 .DESCRIPTION
-Compiles mc_seed_finder.wasm via scripts/build-wasm.ps1 (unless -WasmPath is provided)
+Compiles mc_seed_finder.wasm (scalar fallback) and mc_seed_finder.simd.wasm (+simd128)
+via scripts/build-wasm.ps1 (unless -WasmPath and -SimdWasmPath are provided)
 and stages the runtime HTML, CSS, JavaScript, Web Worker modules, MPL and Cubiomes MIT licenses,
-and .wasm binary into a clean static output directory compatible with root domains
+and .wasm binaries into a clean static output directory compatible with root domains
 (Cloudflare Pages, Cloudflare Workers Static Assets) and subpath hosts (GitHub Pages).
 
 .PARAMETER OutDir
@@ -16,8 +17,12 @@ Path to the WASI SDK directory. Defaults to $env:WASI_SDK_PATH or auto-detection
 under target/wasi-sdk-*.
 
 .PARAMETER WasmPath
-Optional path to an already-built mc_seed_finder.wasm binary. When supplied,
-skips invoking scripts/build-wasm.ps1.
+Optional path to an already-built scalar mc_seed_finder.wasm binary. When supplied,
+skips invoking scripts/build-wasm.ps1 for the scalar build.
+
+.PARAMETER SimdWasmPath
+Optional path to an already-built SIMD mc_seed_finder.simd.wasm binary. When supplied,
+skips invoking scripts/build-wasm.ps1 -Simd for the SIMD build.
 
 .PARAMETER Verify
 Runs scripts/verify-static-site.mjs against the staged output before publishing.
@@ -29,6 +34,7 @@ param(
     [string]$OutDir,
     [string]$WasiSdk = $env:WASI_SDK_PATH,
     [string]$WasmPath,
+    [string]$SimdWasmPath,
     [switch]$Verify
 )
 
@@ -108,17 +114,37 @@ if ($WasmPath) {
     }
 }
 
+if ($SimdWasmPath) {
+    $simdWasmSource = Resolve-FullPath $SimdWasmPath
+    if (-not (Test-Path -LiteralPath $simdWasmSource -PathType Leaf)) {
+        throw "SIMD WASM binary not found at '$simdWasmSource'."
+    }
+} else {
+    $simdArgs = @{ Simd = $true }
+    if ($WasiSdk) { $simdArgs['WasiSdk'] = $WasiSdk }
+    $simdOutput = & (Join-Path $PSScriptRoot 'build-wasm.ps1') @simdArgs
+    $simdWasmSource = ($simdOutput | Select-Object -Last 1).Trim()
+    if (-not $simdWasmSource -or -not (Test-Path -LiteralPath $simdWasmSource -PathType Leaf)) {
+        throw "scripts/build-wasm.ps1 -Simd did not produce a valid SIMD WASM artifact."
+    }
+}
+
+function Assert-WasmMagic([string]$PathValue) {
+    $wasmHeader = [byte[]]::new(4)
+    $wasmStream = [System.IO.File]::OpenRead($PathValue)
+    try {
+        $bytesRead = $wasmStream.Read($wasmHeader, 0, 4)
+    } finally {
+        $wasmStream.Dispose()
+    }
+    if ($bytesRead -ne 4 -or $wasmHeader[0] -ne 0x00 -or $wasmHeader[1] -ne 0x61 -or $wasmHeader[2] -ne 0x73 -or $wasmHeader[3] -ne 0x6d) {
+        throw "File '$PathValue' is not a valid WebAssembly binary (missing \0asm header)."
+    }
+}
+
 # Validate WebAssembly binary magic header (\0asm) before staging or replacing any existing build.
-$wasmHeader = [byte[]]::new(4)
-$wasmStream = [System.IO.File]::OpenRead($wasmSource)
-try {
-    $bytesRead = $wasmStream.Read($wasmHeader, 0, 4)
-} finally {
-    $wasmStream.Dispose()
-}
-if ($bytesRead -ne 4 -or $wasmHeader[0] -ne 0x00 -or $wasmHeader[1] -ne 0x61 -or $wasmHeader[2] -ne 0x73 -or $wasmHeader[3] -ne 0x6d) {
-    throw "File '$wasmSource' is not a valid WebAssembly binary (missing \0asm header)."
-}
+Assert-WasmMagic $wasmSource
+Assert-WasmMagic $simdWasmSource
 
 $webAssets = @(
     'index.html',
@@ -165,6 +191,7 @@ try {
     [System.IO.File]::WriteAllText($index, $html)
     Copy-Item -LiteralPath $cubiomesLicense -Destination (Join-Path $stagingDir 'Cubiomes-LICENSE.txt')
     Copy-Item -LiteralPath $wasmSource -Destination (Join-Path $stagingDir 'mc_seed_finder.wasm')
+    Copy-Item -LiteralPath $simdWasmSource -Destination (Join-Path $stagingDir 'mc_seed_finder.simd.wasm')
 
     if ($Verify) {
         node (Join-Path $PSScriptRoot 'verify-static-site.mjs') $stagingDir
