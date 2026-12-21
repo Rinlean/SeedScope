@@ -534,7 +534,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   const rawHalfSpan = recipe?.mode === "general"
     ? Math.max(64, ...recipe.conditions.map(row => row.radius ?? 0))
     : Math.max(halfDistance(minX, maxX), halfDistance(minZ, maxZ), 4);
-  const initialHalfSpan = clamp(rawHalfSpan / 0.84, MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
+  const initialHalfSpan = clamp(rawHalfSpan / (recipe?.mode === "general" ? 0.84 : 0.48), MIN_VIEW_HALF_SPAN, MAX_VIEW_HALF_SPAN);
 
   const view = {
     centerX: initialCenterX,
@@ -613,8 +613,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     return btn;
   };
 
-  const zoomInBtn = makeToolButton("＋", "zoom-in", "Zoom in");
-  const zoomOutBtn = makeToolButton("−", "zoom-out", "Zoom out");
+  const zoomInBtn = makeToolButton("", "zoom-in", "Zoom in");
+  const zoomOutBtn = makeToolButton("", "zoom-out", "Zoom out");
+  zoomInBtn.innerHTML = '<svg class="lucide" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>';
+  zoomOutBtn.innerHTML = '<svg class="lucide" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>';
   const resetBtn = makeToolButton("Fit", "reset", "Reset map view to fit match");
   const biomesBtn = makeToolButton("Biomes", "toggle-biomes", "Toggle generated biome layer", mapState.showBiomes);
   if (!sampleBiomes || seed === null) biomesBtn.disabled = true;
@@ -874,7 +876,15 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     };
     button.addEventListener("mouseenter", show);
     button.addEventListener("focus", show);
-    button.addEventListener("click", show);
+    button.addEventListener("click", () => {
+      show();
+      if (shell?.dataset.tab === "inspector" && doc.getElementById("phone-tabs")?.offsetHeight) {
+        doc.getElementById("tab-map").click();
+        grid.focus({preventScroll: true});
+        show();
+        grid.addEventListener("pointerdown", clear, {once: true});
+      }
+    });
     button.addEventListener("mouseleave", () => { if (doc.activeElement !== button) clear(); });
     button.addEventListener("blur", clear);
   }

@@ -32,6 +32,9 @@
   const expand = $("expand-results");
   function drawer(mode) {
     results.dataset.drawer = mode;
+    if (mode === "preview") {
+      $("specimen-strip").querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest", inline:"nearest"});
+    }
     toggle.ariaExpanded = String(mode !== "collapsed");
     expand.ariaExpanded = String(mode === "expanded");
     expand.textContent = mode === "expanded" ? "Specimen strip" : "Full table";
@@ -43,16 +46,17 @@
 
   const finder = $("finder");
   const tabs = [...$("phone-tabs").children];
+  function selectTab(tab) {
+    finder.dataset.tab = tab.id.slice(4);
+    for (const item of tabs) {
+      item.ariaSelected = String(item === tab);
+      item.tabIndex = item === tab ? 0 : -1;
+    }
+    if (tab === $("tab-inspector")) $("telemetry-toggle").ariaExpanded = "true";
+    if (tab === $("tab-recipe")) $("recipe-toggle").ariaExpanded = "true";
+  }
   for (const [index, tab] of tabs.entries()) {
-    tab.onclick = () => {
-      finder.dataset.tab = tab.id.slice(4);
-      for (const item of tabs) {
-        item.ariaSelected = String(item === tab);
-        item.tabIndex = item === tab ? 0 : -1;
-      }
-      if (tab === $("tab-inspector")) $("telemetry-toggle").ariaExpanded = "true";
-      if (tab === $("tab-recipe")) $("recipe-toggle").ariaExpanded = "true";
-    };
+    tab.onclick = () => selectTab(tab);
     tab.onkeydown = event => {
       const next = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1}[event.key];
       if (next === undefined) return;
@@ -114,12 +118,14 @@
   let anchor;
   function positionTour() {
     if (coach.hidden || !anchor) return;
+    const sheet = compact.matches && step < 2 && innerHeight > 540;
+    finder.style.setProperty("--tour-space", sheet ? coach.offsetHeight + 8 + "px" : "0px");
     const rect = anchor.getBoundingClientRect();
     const width = coach.offsetWidth, height = coach.offsetHeight;
     const left = step === 0 ? rect.right + 12 : rect.left - width - 12;
     const side = left >= 8 && left + width <= innerWidth - 8;
     const x = side ? left : (innerWidth - width) / 2;
-    const y = side ? rect.top : step === 2 ? rect.top - height - 12 :
+    const y = sheet ? rect.bottom + 8 : side ? rect.top : step === 2 ? rect.top - height - 12 :
       step === 3 ? rect.bottom + 12 : rect.bottom - height;
     coach.style.left = Math.max(8, x) + "px";
     coach.style.top = Math.max(8, Math.min(innerHeight - height - 8, y)) + "px";
@@ -131,7 +137,7 @@
     anchor = $(id);
     if (step < 2) {
       if (finder.classList.contains("map-expanded")) $("expand-map")?.click();
-      if (compact.matches) $(step ? "tab-inspector" : "tab-recipe").click();
+      if (compact.matches) selectTab($(step ? "tab-inspector" : "tab-recipe"));
       $(step ? "telemetry-toggle" : "recipe-toggle").ariaExpanded = "true";
     }
     if (step === 2 || results.dataset.drawer === "expanded") drawer("preview");
@@ -147,6 +153,7 @@
   }
   function closeTour(restore = true) {
     coach.hidden = true;
+    finder.style.removeProperty("--tour-space");
     anchor?.classList.remove("tour-target");
     try { localStorage.setItem(guideKey, "1"); } catch {}
     if (restore) $("open-guide").focus({preventScroll:true});
@@ -170,6 +177,7 @@
       expand.focus();
     }
   });
+  new ResizeObserver(positionTour).observe(coach);
   window.addEventListener("resize", positionTour);
   navigate();
   if (!dismissed && !finder.inert && !location.hash) showStep(0, false);

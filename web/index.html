@@ -80,144 +80,147 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <div class="recipe-rail pod" id="recipe-panel">
         <h1><button id="recipe-toggle" aria-controls="recipe-body" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M17 18h5v2h-5v2h-2v-6h2v2Zm-4 2H2v-2h11v2Zm-4-5H7v-2H2v-2h5V9h2v6Zm13-2H11v-2h11v2Zm-7-9h7v2h-7v2h-2V2h2v2Zm-4 2H2V4h9v2Z"/></svg>World recipe<svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></svg></button></h1>
         <div id="recipe-body">
-        <form class="finder card" id="search-form" novalidate>
-          <strong>Presets</strong>
-          <div class="goals" role="group" aria-label="Search goal">
-            <button type="button" class="button secondary" id="goal-villages">Villages near spawn</button>
-            <button type="button" class="button secondary" id="goal-double">Double witch huts</button>
-            <button type="button" class="button secondary" id="goal-quad">Quad witch huts</button>
-            <button type="button" class="button secondary" id="goal-custom">Custom conditions</button>
-          </div>
-          <details id="recipe-editor">
-            <summary><span id="recipe-summary"></span></summary>
-          <div class="finder-top">
-            <label class="field"><span>Preset</span><select id="preset"><option value="custom">Custom</option><option value="villages">Villages near estimated spawn</option></select></label>
-          </div>
-          <div class="target-row" role="group" aria-labelledby="target-choice-label">
-            <span class="target-label" id="target-choice-label">Search around</span>
-            <button type="button" class="target" id="target-spawn" aria-pressed="false" aria-controls="target-spawn-hint" aria-describedby="target-spawn-hint">Estimated spawn</button>
-            <button type="button" class="target active" id="target-origin" aria-pressed="true">Origin (0, 0)</button>
-            <button type="button" class="target" id="target-custom" aria-pressed="false" aria-controls="target-coordinates">Custom</button>
-          </div>
-          <p class="condition-hint" id="target-spawn-hint" hidden></p>
-          <div class="target-coordinates" id="target-coordinates" hidden>
-            <label class="field target-input-dimension">Coordinate dimension <select id="target-dimension" aria-describedby="target-nether-hint" disabled><option value="overworld">Overworld</option><option value="nether">Nether</option></select></label>
-            <label class="field">Target X <input id="target-x" type="number" step="any" value="0" required disabled /></label>
-            <label class="field">Target Z <input id="target-z" type="number" step="any" value="0" required disabled /></label>
-            <p class="condition-hint" id="target-nether-hint" hidden>Nether X and Z are multiplied by 8 to find the equivalent Overworld coordinates. Each radius uses blocks in its condition dimension.</p>
-          </div>
-          <div class="condition-section">
-            <div class="condition-heading"><strong>Search conditions</strong><span id="overworld-count"></span></div>
-            <div id="nearby-conditions" class="condition-list">
-              <label class="field"><span>Search mode</span><select id="mode" aria-label="Search mode"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option><option value="general">General (no huts required)</option></select></label>
-              <div id="hut-fields">
-                <div class="radii">
-                  <label class="field">Target radius <span class="unit-input"><input id="spawn-radius" type="number" value="512" min="1" step="any" aria-label="Target radius in blocks" required /><span>blocks</span></span></label>
-                  <label class="field">Hut radius <span class="unit-input"><input id="hut-radius" type="number" value="128" min="1" step="any" aria-label="Flat radius in blocks" required /><span>blocks</span></span></label>
+          <div class="recipe-scroll">
+            <form id="search-form" novalidate>
+              <strong>Presets</strong>
+              <div class="goals" role="group" aria-label="Search goal">
+                <button type="button" class="button secondary" id="goal-villages">Villages near spawn</button>
+                <button type="button" class="button secondary" id="goal-double">Double witch huts</button>
+                <button type="button" class="button secondary" id="goal-quad">Quad witch huts</button>
+                <button type="button" class="button secondary" id="goal-custom">Custom conditions</button>
+              </div>
+              <details id="recipe-editor">
+                <summary><span id="recipe-summary"></span></summary>
+                <div class="finder-top">
+                  <label class="field"><span>Preset</span><select id="preset"><option value="custom">Custom</option><option value="villages">Villages near estimated spawn</option></select></label>
                 </div>
-                <p class="condition-hint">Target radius starts at <span id="search-target-label">Origin (0, 0)</span>. Hut radius starts at AFK.</p>
-                <label class="field biome-condition"><span>AFK biome <small>Optional</small></span><input id="center-biome" type="text" placeholder="Any biome" autocapitalize="none" spellcheck="false" aria-describedby="center-biome-hint" /></label>
-                <p class="condition-hint" id="center-biome-hint">Lowercase biome name at Y=64.</p>
-              </div>
-              <p class="condition-hint">Radii use blocks in each row's dimension. Nether targets use Overworld X and Z divided by 8. End generation is unsupported. Patches and islands require Overworld terrain. Desert and jungle pyramids lack verified terrain checks.</p>
-              <div id="condition-rows"></div>
-              <p id="condition-prompt" class="condition-hint" hidden>Add a condition to search in General mode.</p>
-              <div class="row-toolbar">
-                <label class="field"><span>Additional condition</span><select id="row-kind">
-                  <option value="nearby">Nearby biomes</option><option value="target">Target biome</option>
-                  <option value="height">Point height</option>
-                  <option value="elevation">Median elevation</option>
-                  <option value="flatness">Terrain flatness</option>
-                  <option value="patch">Biome patch</option><option value="island">Island size</option>
-                  <option value="diversity">Biome diversity</option><option value="count">Structure count</option>
-                  <option value="cluster">Structure cluster</option>
-                  <option value="afk_farm">Fixed-footprint AFK farm</option>
-                  <option value="slime_cluster">Slime chunk cluster</option>
-                </select></label>
-                <button class="button" id="add-row" type="button">Add condition</button>
-              </div>
-              <div class="row-toolbar recipe-tools">
-                <button class="button small" id="clear-conditions" type="button">Clear conditions</button>
-                <button class="button small" id="restore-run" type="button" disabled>Restore last run</button>
-                <button type="button" class="button secondary" id="reset-search">Reset</button>
-              </div>
-            </div>
-          </div>
-          </details>
-          <span class="condition-hint" id="draft-status" role="status"></span>
-          <p class="row-error" id="recipe-error" role="alert"></p>
-            <details class="limits" id="advanced-settings">
-              <summary>Advanced settings</summary>
-              <div class="limit-fields">
-                <label class="field">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
-                <label class="field">Seeds to scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
-                <label class="field thread-field"><span>Threads</span><select id="threads"><option value="1">1 thread</option><option value="2">2 threads</option><option value="4">4 threads</option><option value="8" selected>8 threads</option><option value="16">16 threads</option></select></label>
-                <label class="field">Max matches <input id="max-results" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="∞" /></label>
-                <label class="field">Max time (s) <input id="max-time" type="number" min="1" max="3600" step="1" inputmode="numeric" placeholder="∞" /></label>
-              </div>
+                <div class="target-row" role="group" aria-labelledby="target-choice-label">
+                  <span class="target-label" id="target-choice-label">Search around</span>
+                  <button type="button" class="target" id="target-spawn" aria-pressed="false" aria-controls="target-spawn-hint" aria-describedby="target-spawn-hint">Estimated spawn</button>
+                  <button type="button" class="target active" id="target-origin" aria-pressed="true">Origin (0, 0)</button>
+                  <button type="button" class="target" id="target-custom" aria-pressed="false" aria-controls="target-coordinates">Custom</button>
+                </div>
+                <p class="condition-hint" id="target-spawn-hint" hidden></p>
+                <div class="target-coordinates" id="target-coordinates" hidden>
+                  <label class="field target-input-dimension">Coordinate dimension <select id="target-dimension" aria-describedby="target-nether-hint" disabled><option value="overworld">Overworld</option><option value="nether">Nether</option></select></label>
+                  <label class="field">Target X <input id="target-x" type="number" step="any" value="0" required disabled /></label>
+                  <label class="field">Target Z <input id="target-z" type="number" step="any" value="0" required disabled /></label>
+                  <p class="condition-hint" id="target-nether-hint" hidden>Nether X and Z are multiplied by 8 to find the equivalent Overworld coordinates. Each radius uses blocks in its condition dimension.</p>
+                </div>
+                <div class="condition-section">
+                  <div class="condition-heading"><strong>Search conditions</strong><span id="overworld-count"></span></div>
+                  <div id="nearby-conditions" class="condition-list">
+                    <label class="field"><span>Search mode</span><select id="mode" aria-label="Search mode"><option value="quad">Witch Hut ×4</option><option value="double">Witch Hut ×2</option><option value="general">General (no huts required)</option></select></label>
+                    <div id="hut-fields">
+                      <div class="radii">
+                        <label class="field">Target radius <span class="unit-input"><input id="spawn-radius" type="number" value="512" min="1" step="any" aria-label="Target radius in blocks" required /><span>blocks</span></span></label>
+                        <label class="field">Hut radius <span class="unit-input"><input id="hut-radius" type="number" value="128" min="1" step="any" aria-label="Flat radius in blocks" required /><span>blocks</span></span></label>
+                      </div>
+                      <p class="condition-hint">Target radius starts at <span id="search-target-label">Origin (0, 0)</span>. Hut radius starts at AFK.</p>
+                      <label class="field biome-condition"><span>AFK biome <small>Optional</small></span><input id="center-biome" type="text" placeholder="Any biome" autocapitalize="none" spellcheck="false" aria-describedby="center-biome-hint" /></label>
+                      <p class="condition-hint" id="center-biome-hint">Lowercase biome name at Y=64.</p>
+                    </div>
+                    <p class="condition-hint">Radii use blocks in each row's dimension. Nether targets use Overworld X and Z divided by 8. End generation is unsupported. Patches and islands require Overworld terrain. Desert and jungle pyramids lack verified terrain checks.</p>
+                    <div id="condition-rows"></div>
+                    <p id="condition-prompt" class="condition-hint" hidden>Add a condition to search in General mode.</p>
+                    <div class="row-toolbar">
+                      <label class="field"><span>Additional condition</span><select id="row-kind">
+                          <option value="nearby">Nearby biomes</option><option value="target">Target biome</option>
+                          <option value="height">Point height</option>
+                          <option value="elevation">Median elevation</option>
+                          <option value="flatness">Terrain flatness</option>
+                          <option value="patch">Biome patch</option><option value="island">Island size</option>
+                          <option value="diversity">Biome diversity</option><option value="count">Structure count</option>
+                          <option value="cluster">Structure cluster</option>
+                          <option value="afk_farm">Fixed-footprint AFK farm</option>
+                          <option value="slime_cluster">Slime chunk cluster</option>
+                        </select></label>
+                      <button class="button" id="add-row" type="button">Add condition</button>
+                    </div>
+                    <div class="row-toolbar recipe-tools">
+                      <button class="button small" id="clear-conditions" type="button">Clear conditions</button>
+                      <button class="button small" id="restore-run" type="button" disabled>Restore last run</button>
+                      <button type="button" class="button secondary" id="reset-search">Reset</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <span class="condition-hint" id="draft-status" role="status"></span>
+              <p class="row-error" id="recipe-error" role="alert"></p>
+              <details class="limits" id="advanced-settings">
+                <summary>Advanced settings</summary>
+                <div class="limit-fields">
+                  <label class="field">Start seed <input id="start-seed" type="text" inputmode="text" value="0" required /></label>
+                  <label class="field">Seeds to scan <input id="seed-count" type="number" value="10000000" min="1" step="1" required /></label>
+                  <label class="field thread-field"><span>Threads</span><select id="threads"><option value="1">1 thread</option><option value="2">2 threads</option><option value="4">4 threads</option><option value="8" selected>8 threads</option><option value="16">16 threads</option></select></label>
+                  <label class="field">Max matches <input id="max-results" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="∞" /></label>
+                  <label class="field">Max time (s) <input id="max-time" type="number" min="1" max="3600" step="1" inputmode="numeric" placeholder="∞" /></label>
+                </div>
+              </details>
+              <details id="seed-check-panel">
+                <summary>Check a seed</summary>
+                <div class="seed-check">
+                  <label class="field seed-check-field"><span>Check a seed</span><input id="check-seed-input" type="text" inputmode="text" placeholder="Any signed seed (e.g. 2)" /></label>
+                  <button type="button" class="button secondary" id="check-seed-button">Check seed</button>
+                </div>
+                <p class="row-error" id="check-seed-error" role="alert"></p>
+              </details>
+            </form>
+            <details><summary>Search notes</summary>
+              <div class="tip"><p id="mode-tip">Use the target radius to limit how far the candidate AFK point can be from the target. The flat radius limits how far the huts can be from that point.</p></div>
             </details>
-          <details id="seed-check-panel">
-            <summary>Check a seed</summary>
-          <div class="seed-check">
-            <label class="field seed-check-field"><span>Check a seed</span><input id="check-seed-input" type="text" inputmode="text" placeholder="Any signed seed (e.g. 2)" /></label>
-            <button type="button" class="button secondary" id="check-seed-button">Check seed</button>
+            <details class="sessions-panel" id="saved-sessions-panel">
+              <summary>Saved sessions <span class="count-pill" id="sessions-count">0</span></summary>
+              <div class="sessions-header">
+                <button type="button" class="button small" id="clear-sessions" disabled>Clear</button>
+              </div>
+              <p class="sessions-empty" id="sessions-empty">Paused and completed searches are saved locally in this browser.</p>
+              <ul class="sessions-list" id="sessions-list" hidden></ul>
+            </details>
+            <details id="storage-diagnostics">
+              <summary>Storage &amp; diagnostics</summary>
+              <p id="storage-status"></p>
+              <div>Sessions <strong id="sessions-health"></strong><button type="button" class="button small" id="reset-sessions">Reset saved sessions</button></div>
+              <div>Favorites <strong id="favorites-health"></strong><button type="button" class="button small" id="reset-favorites">Reset favorites</button></div>
+              <div>Workspace <strong id="workspace-health"></strong><button type="button" class="button small" id="reset-workspace">Reset workspace</button></div>
+              <label for="diagnostics-preview">Review diagnostics</label>
+              <textarea id="diagnostics-preview" rows="12" readonly spellcheck="false"></textarea>
+              <button type="button" class="button small" id="copy-diagnostics">Copy diagnostics</button>
+              <button type="button" class="button small" id="export-diagnostics">Export diagnostics (.json)</button>
+              <p role="status" id="diagnostics-feedback"></p>
+            </details>
           </div>
-          <p class="row-error" id="check-seed-error" role="alert"></p>
-          </details>
-          <details><summary>Search notes</summary>
-          <div class="tip"><p id="mode-tip">Use the target radius to limit how far the candidate AFK point can be from the target. The flat radius limits how far the huts can be from that point.</p></div>
-          </details>
-          <details class="sessions-panel" id="saved-sessions-panel">
-            <summary>Saved sessions <span class="count-pill" id="sessions-count">0</span></summary>
-            <div class="sessions-header">
-              <button type="button" class="button small" id="clear-sessions" disabled>Clear</button>
+          <div class="search-footer">
+            <span class="engine-dot" id="engine-badge"><i></i> Local engine ready</span>
+            <div class="search-actions">
+              <button type="button" class="button" id="toggle-search" hidden>Stop</button>
+              <button form="search-form" type="submit" class="button primary search-button" id="start-search"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
+                </svg>Search seeds</button>
+              <button type="button" id="share-recipe"><svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" /> <circle cx="6" cy="12" r="3" /> <circle cx="18" cy="19" r="3" /> <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /> <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>Share search</button>
             </div>
-            <p class="sessions-empty" id="sessions-empty">Paused and completed searches are saved locally in this browser.</p>
-            <ul class="sessions-list" id="sessions-list" hidden></ul>
-          </details>
-          <details id="storage-diagnostics">
-            <summary>Storage &amp; diagnostics</summary>
-            <p id="storage-status"></p>
-            <div>Sessions <strong id="sessions-health"></strong><button type="button" class="button small" id="reset-sessions">Reset saved sessions</button></div>
-            <div>Favorites <strong id="favorites-health"></strong><button type="button" class="button small" id="reset-favorites">Reset favorites</button></div>
-            <div>Workspace <strong id="workspace-health"></strong><button type="button" class="button small" id="reset-workspace">Reset workspace</button></div>
-            <label for="diagnostics-preview">Review diagnostics</label>
-            <textarea id="diagnostics-preview" rows="12" readonly spellcheck="false"></textarea>
-            <button type="button" class="button small" id="copy-diagnostics">Copy diagnostics</button>
-            <button type="button" class="button small" id="export-diagnostics">Export diagnostics (.json)</button>
-            <p role="status" id="diagnostics-feedback"></p>
-          </details>
-        </form>
-        <div class="search-footer">
-      <span class="engine-dot" id="engine-badge"><i></i> Local engine ready</span>
-          <div class="search-actions">
-            <button type="button" class="button" id="toggle-search" hidden>Stop</button>
-            <button form="search-form" type="submit" class="button primary search-button" id="start-search"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
-  <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
-</svg>Search seeds</button>
-            <button type="button" id="share-recipe"><svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" /> <circle cx="6" cy="12" r="3" /> <circle cx="18" cy="19" r="3" /> <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /> <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>Share search</button>
+            <p class="row-error" id="storage-warning" role="alert"></p>
+            <div id="inline-progress" role="progressbar" aria-label="Seeds checked" aria-valuenow="0"></div>
+            <button type="button" class="button secondary" id="retry-verification" hidden>Retry verification</button>
+            <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
+            <button type="button" class="button secondary" id="view-matches" hidden>View matches</button>
+            <div id="search-recovery" hidden>
+              <button type="button" class="button secondary" id="edit-radius">Widen radius</button>
+              <button type="button" class="button secondary" id="edit-range">Search a wider range</button>
+              <button type="button" class="button secondary" id="reopen-session">Reopen previous matches</button>
+            </div>
           </div>
-          <p class="row-error" id="storage-warning" role="alert"></p>
-          <div id="inline-progress" role="progressbar" aria-label="Seeds checked" aria-valuenow="0"></div>
-          <button type="button" class="button secondary" id="retry-verification" hidden>Retry verification</button>
-          <p class="notice" id="engine-notice" role="status">Ready. Searches use the selected target and conditions.</p>
-          <button type="button" class="button secondary" id="view-matches" hidden>View matches</button>
-          <div id="search-recovery" hidden>
-            <button type="button" class="button secondary" id="edit-radius">Widen radius</button>
-            <button type="button" class="button secondary" id="edit-range">Search a wider range</button>
-            <button type="button" class="button secondary" id="reopen-session">Reopen previous matches</button>
-          </div>
-        </div>
         </div>
       </div>
-        <section class="inspection pod" id="result-inspection" aria-labelledby="result-inspection-heading">
-          <div class="card-heading">
-            <h2 id="result-inspection-heading" tabindex="-1">Selected result</h2>
-            <button id="telemetry-toggle" aria-label="Toggle telemetry" aria-expanded="true" aria-controls="telemetry-body"><svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg></button>
-          </div>
-          <div id="telemetry-body">
+      <section class="inspection pod" id="result-inspection" aria-labelledby="result-inspection-heading">
+        <div class="card-heading">
+          <h2 id="result-inspection-heading" tabindex="-1">Selected result</h2>
+          <button id="telemetry-toggle" aria-label="Toggle telemetry" title="Toggle telemetry" aria-expanded="true" aria-controls="telemetry-body"><svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg></button>
+        </div>
+        <div id="telemetry-body">
           <p class="inspection-empty" id="inspection-empty">Inspect a matching seed to explore its biome map, target and matching features.</p>
           <div id="inspection-details" hidden>
+            <strong id="qualifying" hidden></strong>
             <div class="inspection-seed-row">
               <button id="copy-seed"><svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>Copy seed</button>
               <button type="button" class="button small" id="share-result" hidden><svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" /> <circle cx="6" cy="12" r="3" /> <circle cx="18" cy="19" r="3" /> <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /> <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg>Share result</button>
@@ -236,21 +239,21 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               <button id="unpin" class="button small">Unpin</button>
             </div>
             <p id="inspection-counts" hidden></p>
-            <button class="button small" id="inspector" aria-controls="coordinates" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
-  <path d="M7 2h10v2H7zM5 4h2v2H5zm14 0h-2v2h2zM7 17h2v2H7zm2 2h2v2H9zm6-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zm-6-7h2v3H5zm12 0h2v3h-2zM3 6h2v8H3zm18 0h-2v8h2zM10 6h4v2h-4zM8 8h2v4H8zm2 4h4v2h-4zm4-4h2v4h-2z"/>
-</svg>Coordinates</button>
+            <button class="button small" id="inspector" aria-controls="inspector-coordinates" aria-expanded="true"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M7 2h10v2H7zM5 4h2v2H5zm14 0h-2v2h2zM7 17h2v2H7zm2 2h2v2H9zm6-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zm-6-7h2v3H5zm12 0h2v3h-2zM3 6h2v8H3zm18 0h-2v8h2zM10 6h4v2h-4zM8 8h2v4H8zm2 4h4v2h-4zm4-4h2v4h-2z"/>
+              </svg>Coordinates</button>
             <div id="inspector-coordinates"></div>
             <div id="inspection-breakdown" class="inspection-breakdown" hidden></div>
             <div id="inspection-areas" role="status" hidden></div>
             <details><summary>World details</summary>
-            <p id="minecraft-guide"></p>
-            <p id="inspection-recipe"></p>
-            <p id="inspection-target" hidden></p>
+              <p id="minecraft-guide"></p>
+              <p id="inspection-recipe"></p>
+              <p id="inspection-target" hidden></p>
             </details>
             <a class="inspection-back" id="inspection-back" href="#results">Back to selected result</a>
           </div>
-          </div>
-        </section>
+        </div>
+      </section>
 
       <section class="results pod" id="results">
         <div class="results-heading">
@@ -265,63 +268,63 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <div id="specimen-strip" aria-label="Matched worlds"></div>
         <div class="empty-state" id="empty-state"><p id="empty-title">No seeds found yet</p><small id="empty-detail">Matching seeds will appear as the local search engine reports them.</small></div>
         <div class="ledger-body">
-      <section class="stats-grid" aria-label="Search statistics">
-        <article class="stat-card"><span>Search progress</span><strong id="progress-label">0%</strong><div class="progress-track"><div id="progress-bar"></div></div></article>
-        <article class="stat-card"><span>Seeds scanned</span><strong id="scanned-label">0</strong><small id="rate-label">Waiting to start</small></article>
-        <article class="stat-card"><span>Search mode</span><strong id="mode-label">Quad hut</strong><small>Biome-confirmed results</small></article>
-      </section>
+          <section class="stats-grid" aria-label="Search statistics">
+            <article class="stat-card"><span>Search progress</span><strong id="progress-label">0%</strong><div class="progress-track"><div id="progress-bar"></div></div></article>
+            <article class="stat-card"><span>Seeds scanned</span><strong id="scanned-label">0</strong><small id="rate-label">Waiting to start</small></article>
+            <article class="stat-card"><span>Search mode</span><strong id="mode-label">Quad hut</strong><small>Biome-confirmed results</small></article>
+          </section>
           <div class="results-actions">
             <label class="match-filter"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 24 24">
-  <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
-</svg><input id="match-query" type="search" placeholder="Find seed…" aria-label="Find seed in this run" autocomplete="off" /></label>
+                <path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/>
+              </svg><input id="match-query" type="search" placeholder="Find seed…" aria-label="Find seed in this run" autocomplete="off" /></label>
             <button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button>
             <button type="button" class="button small" id="copy-visible-results" disabled>Copy visible</button>
             <button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button></div>
-        <div class="ledger-controls">
-          <label>Sort by <select id="ledger-sort" disabled><option>Scan order</option></select></label>
-          <button type="button" class="button small" id="sort-direction" disabled>Ascending</button>
-          <span role="status" id="measurement-status"></span>
-          <span role="status" id="copy-visible-status"></span>
-        </div>
-        <div id="outside-filter" tabindex="-1" hidden>
-          <span id="filter-note"></span> <button class="button small" id="clear-filter">Clear filter</button>
-        </div>
-        <div class="table-wrap" hidden id="results-table-wrap">
-          <table aria-label="Matching seeds">
-            <thead><tr>
-              <th scope="col"><button type="button" data-sort="seed">Seed</button></th>
-              <th scope="col">AFK X</th><th scope="col">AFK Z</th>
-              <th scope="col">Hut coordinates</th>
-              <th scope="col" id="distance-header"><button type="button" data-sort="distance">Farthest hut</button></th>
-              <th scope="col" id="metric-header" hidden></th>
-              <th scope="col">Actions</th>
-            </tr></thead>
-            <tbody id="results-body"></tbody>
-          </table>
-        </div>
+          <div class="ledger-controls">
+            <label>Sort by <select id="ledger-sort" disabled><option>Scan order</option></select></label>
+            <button type="button" class="button small" id="sort-direction" disabled>Ascending</button>
+            <span role="status" id="measurement-status"></span>
+            <span role="status" id="copy-visible-status"></span>
+          </div>
+          <div id="outside-filter" tabindex="-1" hidden>
+            <span id="filter-note"></span> <button class="button small" id="clear-filter">Clear filter</button>
+          </div>
+          <div class="table-wrap" hidden id="results-table-wrap">
+            <table aria-label="Matching seeds">
+              <thead><tr>
+                  <th scope="col"><button type="button" data-sort="seed">Seed</button></th>
+                  <th scope="col">AFK X</th><th scope="col">AFK Z</th>
+                  <th scope="col">Hut coordinates</th>
+                  <th scope="col" id="distance-header"><button type="button" data-sort="distance">Farthest hut</button></th>
+                  <th scope="col" id="metric-header" hidden></th>
+                  <th scope="col">Actions</th>
+                </tr></thead>
+              <tbody id="results-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
       <span id="matches-label" hidden></span>
     </main>
-      <section class="overlay pod" hidden id="favorites" aria-labelledby="favorites-heading">
-        <div class="results-heading">
-          <div class="card-heading">
-            <div class="heading-icon favorite-icon" aria-hidden="true">★</div>
-            <div><a href="#finder">Back to scope</a><h2 tabindex="-1" id="favorites-heading">Favorite seeds</h2><p id="favorites-status">Saved locally in this browser with exact 64-bit seeds and accepted recipes</p></div>
-          </div>
-          <div class="results-actions favorites-actions">
-            <span class="result-count"><strong id="favorites-count">0</strong> saved</span>
-            <input id="favorites-filter" class="favorites-filter" type="search" placeholder="Filter seed or recipe…" aria-label="Filter favorite seeds" />
-            <button type="button" class="button small" id="copy-favorites" disabled>Copy seeds</button>
-            <button type="button" class="button small" id="export-favorites" disabled>↓ Export CSV</button>
-            <button type="button" class="button small" id="clear-favorites" disabled>Clear</button>
-          </div>
+    <section class="overlay pod" hidden id="favorites" aria-labelledby="favorites-heading">
+      <div class="results-heading">
+        <div class="card-heading">
+          <div class="heading-icon favorite-icon" aria-hidden="true">★</div>
+          <div><a href="#finder">Back to scope</a><h2 tabindex="-1" id="favorites-heading">Favorite seeds</h2><p id="favorites-status">Saved locally in this browser with exact 64-bit seeds and accepted recipes</p></div>
         </div>
-        <div class="empty-state" id="favorites-empty"><span class="empty-icon">☆</span><p id="favorites-empty-title">No favorite seeds yet</p><small id="favorites-empty-detail">Star a confirmed match in the results table or inspection panel to keep it across reloads.</small></div>
-        <div class="table-wrap" hidden id="favorites-table-wrap">
-          <table><thead><tr><th>Seed</th><th>X</th><th>Z</th><th>Location</th><th>Recipe</th><th>Actions</th></tr></thead><tbody id="favorites-body"></tbody></table>
+        <div class="results-actions favorites-actions">
+          <span class="result-count"><strong id="favorites-count">0</strong> saved</span>
+          <input id="favorites-filter" class="favorites-filter" type="search" placeholder="Filter seed or recipe…" aria-label="Filter favorite seeds" />
+          <button type="button" class="button small" id="copy-favorites" disabled>Copy seeds</button>
+          <button type="button" class="button small" id="export-favorites" disabled>↓ Export CSV</button>
+          <button type="button" class="button small" id="clear-favorites" disabled>Clear</button>
         </div>
-      </section>
+      </div>
+      <div class="empty-state" id="favorites-empty"><span class="empty-icon">☆</span><p id="favorites-empty-title">No favorite seeds yet</p><small id="favorites-empty-detail">Star a confirmed match in the results table or inspection panel to keep it across reloads.</small></div>
+      <div class="table-wrap" hidden id="favorites-table-wrap">
+        <table><thead><tr><th>Seed</th><th>X</th><th>Z</th><th>Location</th><th>Recipe</th><th>Actions</th></tr></thead><tbody id="favorites-body"></tbody></table>
+      </div>
+    </section>
     <aside class="pod" id="tour-coachmark" aria-labelledby="tour-title" hidden>
       <span id="tour-step"></span>
       <h2 id="tour-title" tabindex="-1"></h2>

@@ -65,9 +65,9 @@
 
   }
 
-  function landscape(about, dark) {
-    const height = about ? 120 : 60;
-    const { box, sprite } = surface(about ? "workshop-scene" : "panorama", 360, height);
+  function landscape(dark) {
+    const height = 120;
+    const { box, sprite } = surface("workshop-scene", 360, height);
     let state = 2120;
     const random = (n) => {
       state = state * 16807 % 2147483647;
@@ -132,7 +132,7 @@
       box(x + 1, 0, 5, height, wood);
       box(x + 5, 0, 1, height, edge);
     }
-    const desk = about ? 68 : 52;
+    const desk = 68;
     for (let y = desk; y < height; y += 10) {
       box(0, y, 360, 10, ink);
       box(0, y, 360, 9, wood);
@@ -173,7 +173,6 @@
     box(311, base - 5, 24, 6, ink);
     box(312, base - 4, 22, 2, "#e88d34");
     box(313, base - 2, 20, 1, "#963e21");
-    if (!about) return;
     // Folded field map, with contours, river, and a surveyed route.
     for (let j = 0; j < 34; j++) {
       const left = 89 - Math.floor(j / 2);
@@ -214,7 +213,7 @@
 
   function paint() {
     const dark = document.documentElement.dataset.theme === "dark";
-    landscape(true, dark);
+    landscape(dark);
   }
   function init() {
     brand();

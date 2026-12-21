@@ -1573,13 +1573,13 @@ function maxHutDistance(result) {
 function updateMatchTools() {
   const selected = state.selectedButton;
   const active = selected?.classList.contains("inspect-result");
-  const current = active && specimens.get(state.inspected.result);
+  const activeCard = active && specimens.get(state.inspected.result);
   const previous = strip.querySelector('[aria-pressed="true"]');
-  if (previous !== current) {
+  if (previous !== activeCard) {
     previous?.setAttribute("aria-pressed", "false");
-    if (current?.isConnected) {
-      current.ariaPressed = "true";
-      current.scrollIntoView({block: "nearest", inline: "nearest"});
+    if (activeCard?.isConnected) {
+      activeCard.ariaPressed = "true";
+      activeCard.scrollIntoView({block: "nearest", inline: "nearest"});
     }
   }
   $("match-tools").hidden = !active;
@@ -1851,7 +1851,7 @@ $("clear-filter").onclick = () => {
 // Only sample cards in view. A result object belongs to one run and never enters
 // storage with presentation data attached. Keep preview work serial and abortable.
 const strip = $("specimen-strip");
-const specimens = new WeakMap();
+let specimens = new WeakMap();
 const pendingCards = new Set();
 let sampling = false;
 const cardObserver = new IntersectionObserver(entries => {
@@ -1923,6 +1923,7 @@ function syncSpecimens() {
     if (!card) {
       card = document.createElement("button");
       card.className = "specimen-card";
+      card.ariaPressed = "false";
       card.dataset.index = index;
       card.innerHTML = '<code></code><small></small><span class="strata" role="img" aria-label="Biome Strata unavailable"></span>';
       card.querySelector("code").textContent = result.seed;
@@ -2374,6 +2375,7 @@ async function inspectConditions(selection, preloadedReport = null) {
   const counts = $("inspection-counts");
   counts.hidden = true;
   counts.textContent = "";
+  $("qualifying").hidden = true;
   $("inspection-areas").hidden = true;
   $("inspection-areas").replaceChildren();
   panel.hidden = selection.example;
@@ -2390,6 +2392,12 @@ async function inspectConditions(selection, preloadedReport = null) {
     if (state.inspected !== selection) {
       if (selection.result === pinnedMatch) updateMatchTools();
       return;
+    }
+    const primary = report.conditions.find(item => item.kind === "count");
+    if (primary) {
+      $("qualifying").textContent = primary.qualifyingCount + " / " + primary.minimum + " " +
+        structureLabel(primary.structure, primary.minimum);
+      $("qualifying").hidden = false;
     }
     counts.textContent = centerSummary(report);
     counts.hidden = !counts.textContent;
@@ -2505,7 +2513,6 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   const initialReport = checkedReport ?? measurements.get(result)?.report ?? null;
   const slimeOverlay = extractFarmOverlay(initialReport, config);
   const surroundOverlay = extractSurroundOverlay(initialReport, state.activeSurroundRowIndex);
-  inspectConditions(state.inspected, checkedReport);
   renderCoordinatePlot(
     $("coordinate-plot"),
     {
@@ -2523,6 +2530,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
       surroundOverlay,
     },
   );
+  inspectConditions(state.inspected, initialReport);
   syncInspectionFavoriteButton();
   $("inspection-empty").hidden = true;
   $("inspection-details").hidden = false;
@@ -2644,6 +2652,7 @@ function clearResults(config) {
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   pinnedMatch = null;
+  specimens = new WeakMap();
   cardObserver.disconnect();
   pendingCards.clear();
   strip.replaceChildren();
@@ -3242,7 +3251,7 @@ function chooseGoal(goal) {
   }
   selectTarget(huts ? "origin" : "spawn");
   setRows(villages ? [villageRule] : []);
-  $("recipe-editor").open = goal === "custom";
+  if (goal === "custom") $("recipe-editor").open = true;
   syncModeLabel();
 
   if (state.lastRun || state.job || (state.inspected && !state.inspected.example)) return;
