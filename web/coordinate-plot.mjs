@@ -164,10 +164,9 @@ function halfDistance(minimum, value) {
 }
 
 function computeScaleBar(viewHalfSpan) {
-  const scaleLimit = Math.max(viewHalfSpan * 0.42, 1);
-  const scaleUnit = 10 ** Math.floor(Math.log10(scaleLimit));
-  const ratio = scaleLimit / scaleUnit;
-  const scaleBlocks = (ratio >= 5 ? 5 : ratio >= 2 ? 2 : 1) * scaleUnit;
+  // Align grid intervals and rulers with 16-block Minecraft chunk boundaries (16, 32, 64, ...).
+  const scaleLimit = Math.max(viewHalfSpan * 0.42, 16);
+  const scaleBlocks = 16 * 2 ** Math.floor(Math.log2(scaleLimit / 16));
   const scalePercent = 50 * (scaleBlocks / viewHalfSpan);
   return { scaleBlocks, scalePercent };
 }
