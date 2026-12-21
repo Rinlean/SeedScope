@@ -141,6 +141,7 @@ pub fn validate_conditions(
     }
     let area_supported =
         || target.is_none_or(|t| circle(areas::RADIUS as u16, 64).supports_target(t));
+    let mut surround_work = 0u64;
     for (i, row) in rows.iter().enumerate() {
         let dim = row.dimension();
         let target = target.map(|t| dim.target(t));
@@ -154,6 +155,30 @@ pub fn validate_conditions(
                 dim.name(),
                 i + 1
             ));
+        }
+        if let Condition::Count(f) = row {
+            if let Some(surround) = &f.surround {
+                if f.structure() != crate::structures::OverworldStructure::Fortress
+                    || !(1..=FortressSurround::MAX_RADIUS).contains(&surround.radius)
+                    || !(1..=FortressSurround::MAX_PERCENT).contains(&surround.minimum_percent)
+                    || surround.biomes.is_empty()
+                    || surround.biomes.iter().copied().any(|id| {
+                        CenterBiome::in_dimension(id, version, Dimension::Nether).is_none()
+                    })
+                {
+                    return Err(format!(
+                        "invalid fortress surround configuration for Java {version} at row {}",
+                        i + 1
+                    ));
+                }
+                let row_cost = FortressSurround::row_work_cost(f.radius(), surround.radius)
+                    .ok_or_else(|| {
+                        "fortress surround work budget exceeded; reduce outer search radius, reduce surround radius, or remove surround rows".to_string()
+                    })?;
+                surround_work = surround_work.checked_add(row_cost).ok_or_else(|| {
+                    "fortress surround work budget exceeded; reduce outer search radius, reduce surround radius, or remove surround rows".to_string()
+                })?;
+            }
         }
         let valid_biomes = |biomes: &[CenterBiome]| {
             !biomes.is_empty()
@@ -221,6 +246,12 @@ pub fn validate_conditions(
                 i + 1
             ));
         }
+    }
+    if surround_work > FortressSurround::MAX_WORK_BUDGET {
+        return Err(format!(
+            "fortress surround work budget exceeded ({surround_work} > {} positions/seed); reduce outer search radius, reduce surround radius, or remove surround rows",
+            FortressSurround::MAX_WORK_BUDGET
+        ));
     }
     Ok(())
 }
@@ -334,15 +365,47 @@ fn push_u8_array(out: &mut String, values: &[u8]) {
     out.push(']');
 }
 
-fn push_structure_distance(out: &mut String, dist: Option<StructureDistance>) {
+fn nether_biome_name(id: u8) -> &'static str {
+    match id {
+        8 => "nether_wastes",
+        170 => "soul_sand_valley",
+        171 => "crimson_forest",
+        172 => "warped_forest",
+        173 => "basalt_deltas",
+        _ => "unknown",
+    }
+}
+
+fn push_structure_distance(
+    out: &mut String,
+    dist: Option<StructureDistance>,
+    surround: Option<&FortressSurround>,
+) {
     use std::fmt::Write;
     match dist {
-        Some(d) => write!(
-            out,
-            r#"{{"x":{},"z":{},"distance":{:.2}}}"#,
-            d.x, d.z, d.distance
-        )
-        .unwrap(),
+        Some(d) => {
+            write!(out, r#"{{"x":{},"z":{},"distance":{:.2}"#, d.x, d.z, d.distance).unwrap();
+            if let (Some(cov), Some(s)) = (d.coverage, surround) {
+                write!(
+                    out,
+                    r#","coverage":{{"hits":{},"total":{},"radius":{},"y":{},"minimumPercent":{},"biomes":["#,
+                    cov.hits,
+                    cov.total,
+                    s.radius,
+                    FortressSurround::SAMPLE_Y,
+                    s.minimum_percent
+                )
+                .unwrap();
+                for (i, &id) in s.biomes.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write!(out, r#""{}""#, nether_biome_name(id)).unwrap();
+                }
+                out.push_str("]}");
+            }
+            out.push('}');
+        }
         None => out.push_str("null"),
     }
 }
@@ -620,9 +683,21 @@ pub(crate) fn inspect_seed(
                     filter.radius()
                 )
                 .unwrap();
-                push_structure_distance(&mut conds_json, report.nearest_qualifying);
+                push_structure_distance(
+                    &mut conds_json,
+                    report.nearest_qualifying,
+                    filter.surround.as_ref(),
+                );
+                if let Some(miss) = report.nearest_coverage_miss {
+                    conds_json.push_str(r#","nearestCoverageMiss":"#);
+                    push_structure_distance(
+                        &mut conds_json,
+                        Some(miss),
+                        filter.surround.as_ref(),
+                    );
+                }
                 conds_json.push_str(r#","nearestExcluded":"#);
-                push_structure_distance(&mut conds_json, report.nearest_excluded);
+                push_structure_distance(&mut conds_json, report.nearest_excluded, None);
 
                 ok
             }
@@ -1379,5 +1454,122 @@ fn slime_cluster_candidates_matches_and_inspect_json() {
         let est_val: serde_json::Value = serde_json::from_str(&est_json).unwrap();
         assert_eq!(est_val["target"]["estimatedSpawn"], true);
         assert_eq!(est_val["conditions"][0]["kind"], "slime_cluster");
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+#[test]
+fn fortress_surround_inspection() {
+    use crate::jobs::{JobMode, JobRecipe};
+
+    let run = |seed: i64, target: (f64, f64), json: &str, version: JavaVersion| {
+        let rows = crate::parse_conditions_v1(json, version).unwrap();
+        let recipe = crate::GeneralRecipe {
+            target: Some(target),
+            target_biome: None,
+        };
+        let out = inspect_seed(seed, version, JobMode::General, JobRecipe::General(recipe), &rows)
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()
+    };
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // 1. Passing row: nearestQualifying has coverage; nearestCoverageMiss is omitted.
+        let pass = run(
+            11,
+            (0.0, 0.0),
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"biomes":["soul_sand_valley"],"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            version,
+        );
+        assert_eq!(pass["matched"], true);
+        let c = &pass["conditions"][0];
+        assert_eq!(c["passed"], true);
+        assert_eq!(c["qualifyingCount"], 1);
+        assert_eq!(c["nearestQualifying"]["x"], -328);
+        assert_eq!(c["nearestQualifying"]["z"], 136);
+        assert_eq!(c["nearestQualifying"]["coverage"]["hits"], 51_433);
+        assert_eq!(c["nearestQualifying"]["coverage"]["total"], 51_433);
+        assert_eq!(c["nearestQualifying"]["coverage"]["radius"], 128);
+        assert_eq!(c["nearestQualifying"]["coverage"]["y"], 64);
+        assert_eq!(c["nearestQualifying"]["coverage"]["minimumPercent"], 95);
+        assert_eq!(
+            c["nearestQualifying"]["coverage"]["biomes"],
+            serde_json::json!(["soul_sand_valley"])
+        );
+        assert!(c.get("nearestCoverageMiss").is_none());
+
+        // 2. Failed row with 1 pass + 1 miss (minimum 2): both nearestQualifying and nearestCoverageMiss present.
+        let fail_min2 = run(
+            11,
+            (0.0, 0.0),
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":2,"radius":512,"biomes":["soul_sand_valley"],"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            version,
+        );
+        assert_eq!(fail_min2["matched"], false);
+        let c2 = &fail_min2["conditions"][0];
+        assert_eq!(c2["passed"], false);
+        assert_eq!(c2["qualifyingCount"], 1);
+        assert_eq!(c2["nearestQualifying"]["x"], -328);
+        assert_eq!(c2["nearestQualifying"]["z"], 136);
+        assert_eq!(c2["nearestQualifying"]["coverage"]["hits"], 51_433);
+        assert_eq!(c2["nearestCoverageMiss"]["x"], -328);
+        assert_eq!(c2["nearestCoverageMiss"]["z"], -376);
+        assert_eq!(c2["nearestCoverageMiss"]["coverage"]["hits"], 18_849);
+        assert_eq!(c2["nearestCoverageMiss"]["coverage"]["total"], 51_433);
+
+        // 3. Outside-only start: nearestQualifying is null, nearestCoverageMiss omitted, nearestExcluded unmeasured.
+        let outside_only = run(
+            0,
+            (0.0, 0.0),
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":200,"surround":{"radius":128,"minimum_percent":95,"biomes":["nether_wastes"]}}]"#,
+            version,
+        );
+        let c3 = &outside_only["conditions"][0];
+        assert_eq!(c3["passed"], false);
+        assert_eq!(c3["qualifyingCount"], 0);
+        assert!(c3["nearestQualifying"].is_null());
+        assert!(c3.get("nearestCoverageMiss").is_none());
+        assert_eq!(c3["nearestExcluded"]["x"], 248);
+        assert_eq!(c3["nearestExcluded"]["z"], 40);
+        assert!(c3["nearestExcluded"].get("coverage").is_none());
+
+        // 4. Exact distance tie on Seed 11 at Nether (-328, -120) -> Overworld (-2624, -960):
+        // Both (-328, -376) and (-328, 136) are at exact distance 256.0; region order picks (-328, -376).
+        let tie_pass = run(
+            11,
+            (-2624.0, -960.0),
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":260,"biomes":["soul_sand_valley"],"surround":{"radius":128,"minimum_percent":30,"biomes":["soul_sand_valley"]}}]"#,
+            version,
+        );
+        let ct = &tie_pass["conditions"][0];
+        assert_eq!(ct["qualifyingCount"], 2);
+        assert_eq!(ct["nearestQualifying"]["x"], -328);
+        assert_eq!(ct["nearestQualifying"]["z"], -376);
+        assert_eq!(ct["nearestQualifying"]["coverage"]["hits"], 18_849);
+
+        let tie_miss = run(
+            11,
+            (-2624.0, -960.0),
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":260,"biomes":["soul_sand_valley"],"surround":{"radius":128,"minimum_percent":10,"biomes":["warped_forest"]}}]"#,
+            version,
+        );
+        let ctm = &tie_miss["conditions"][0];
+        assert_eq!(ctm["qualifyingCount"], 0);
+        assert!(ctm["nearestQualifying"].is_null());
+        assert_eq!(ctm["nearestCoverageMiss"]["x"], -328);
+        assert_eq!(ctm["nearestCoverageMiss"]["z"], -376);
+        assert_eq!(ctm["nearestCoverageMiss"]["coverage"]["hits"], 0);
+
+        // 5. Legacy row (no surround): JSON unchanged (no coverage, no nearestCoverageMiss).
+        let legacy = run(
+            0,
+            (0.0, 0.0),
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":252}]"#,
+            version,
+        );
+        let cl = &legacy["conditions"][0];
+        assert_eq!(cl["passed"], true);
+        assert!(cl["nearestQualifying"].get("coverage").is_none());
+        assert!(cl.get("nearestCoverageMiss").is_none());
     }
 }

@@ -4,7 +4,8 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 13;
+export const ABI_VERSION = 14;
+export const FORTRESS_SURROUND_MAX_WORK_BUDGET = 4_166_073n;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
 export const BIOME_REQUEST_BYTES = 32;
@@ -131,6 +132,25 @@ export function supportsBiome(name, version, dimension = "overworld") {
   return dimension === "overworld" && biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
 }
 
+export function fortressSurroundDiskPositions(radius) {
+  const r = BigInt(radius);
+  const rSq = r * r;
+  let count = 0n;
+  for (let dz = -r; dz <= r; dz += 1n) {
+    const rem = rSq - dz * dz;
+    let dx = BigInt(Math.floor(Math.sqrt(Number(rem))));
+    while ((dx + 1n) * (dx + 1n) <= rem) dx += 1n;
+    while (dx * dx > rem) dx -= 1n;
+    count += 2n * dx + 1n;
+  }
+  return count;
+}
+
+export function fortressSurroundRowCost(outerRadius, innerRadius) {
+  const n = (2n * BigInt(outerRadius) + 352n) / 432n + 1n;
+  return n * n * fortressSurroundDiskPositions(innerRadius);
+}
+
 export function parseConditionsV1(json, version = "1.21.4") {
   if (typeof json !== "string" || json.length > 4096 || encodeURIComponent(json).length > 4096) {
     throw new RangeError("conditions_v1 must fit in 4096 encoded bytes.");
@@ -207,6 +227,33 @@ export function parseConditionsV1(json, version = "1.21.4") {
       if (kind === "cluster") {
         check("cluster_radius", cluster_radius, 1, 4096);
         out.cluster_radius = cluster_radius;
+      } else if (Object.hasOwn(row, "surround")) {
+        if (!nether || structure !== "fortress") {
+          fail("Surround biome coverage is only supported on Nether fortress count rows.");
+        }
+        const s = row.surround;
+        if (!s || typeof s !== "object" || Array.isArray(s)) {
+          fail("surround must be an object with radius, minimum_percent and biomes.");
+        }
+        const allowedKeys = new Set(["radius", "minimum_percent", "biomes"]);
+        for (const k of Object.keys(s)) {
+          if (!allowedKeys.has(k)) fail(`Unknown surround field ${k}.`);
+        }
+        check("surround.radius", s.radius, 1, 128);
+        check("surround.minimum_percent", s.minimum_percent, 1, 100);
+        if (!Array.isArray(s.biomes) || !s.biomes.length) {
+          fail("Select at least one Nether biome for surround coverage.");
+        }
+        for (const name of s.biomes) {
+          if (!supportsBiome(name, version, "nether")) {
+            fail(`Unsupported Nether surround biome for Java ${version}.`);
+          }
+        }
+        out.surround = {
+          radius: s.radius,
+          minimum_percent: s.minimum_percent,
+          biomes: [...new Set(s.biomes)].sort(),
+        };
       }
     } else {
       check("Y", y, nether ? 0 : -64, nether ? 127 : 319);
@@ -230,8 +277,23 @@ export function parseConditionsV1(json, version = "1.21.4") {
     }
     return out;
   });
-  if (keys.length !== rows.reduce((n, row) => n + Object.keys(row).length, 0)) {
+  const expectedKeys = rows.reduce(
+    (n, row) => n + Object.keys(row).length + (row.surround && typeof row.surround === "object" && !Array.isArray(row.surround) ? Object.keys(row.surround).length : 0),
+    0,
+  );
+  if (keys.length !== expectedKeys) {
     throw new TypeError("Duplicate conditions_v1 field.");
+  }
+  let surroundWork = 0n;
+  for (const row of normalized) {
+    if (row.kind === "count" && row.surround) {
+      surroundWork += fortressSurroundRowCost(row.radius, row.surround.radius);
+    }
+  }
+  if (surroundWork > FORTRESS_SURROUND_MAX_WORK_BUDGET) {
+    throw new RangeError(
+      `Fortress surround work budget exceeded (${surroundWork} > ${FORTRESS_SURROUND_MAX_WORK_BUDGET} positions/seed); reduce outer search radius, reduce surround radius, or remove surround rows.`,
+    );
   }
   return normalized;
 }
@@ -246,36 +308,48 @@ function encodeConditions(json, version) {
     word(0);
     const nether = row.dimension === "nether";
     const ids = nether ? netherIds : biomeIds;
-    bytes.push(kinds.indexOf(row.kind) | (nether ? 128 : 0));
-    if (row.kind === "height" || row.kind === "elevation") {
-      if (row.kind === "elevation") word(row.radius);
-      word(row.min_y);
-      word(row.max_y);
-    } else if (row.kind === "flatness") {
-      word(row.radius);
-      word(row.max_spread);
-    } else if (row.kind === "patch") {
-      bytes.push(row.scope === "target" ? 0 : 1, row.radius ?? 0);
-      word(row.minimum);
-      bytes.push(row.biomes.length, ...row.biomes.map(n => ids.get(n)));
-    } else if (row.kind === "island") {
-      word(row.minimum);
-      word(row.maximum);
-    } else if (row.kind === "slime_cluster") {
-      word(row.minimum);
-      word(row.radius);
-      word(row.cluster_radius);
-    } else if (row.structure) {
+    if (row.kind === "count" && row.surround) {
+      bytes.push(11 | 128);
       bytes.push(STRUCTURE_CODES[row.structure]);
       word(row.minimum);
       word(row.radius);
-      if (row.kind === "cluster") word(row.cluster_radius);
-      if (row.biomes) bytes.push(...row.biomes.map(n => ids.get(n)));
+      const center = (row.biomes ?? []).map(n => ids.get(n)).sort((a, b) => a - b);
+      bytes.push(center.length, ...center);
+      word(row.surround.radius);
+      const surroundBiomes = row.surround.biomes.map(n => ids.get(n)).sort((a, b) => a - b);
+      bytes.push(row.surround.minimum_percent, surroundBiomes.length, ...surroundBiomes);
     } else {
-      word(row.y);
-      if (row.kind !== "target") bytes.push(row.radius, row.step, shapes.indexOf(row.shape));
-      if (row.kind === "diversity") bytes.push(row.minimum);
-      else bytes.push(rules.indexOf(row.rule), row.biomes.length, ...row.biomes.map(n => ids.get(n)));
+      bytes.push(kinds.indexOf(row.kind) | (nether ? 128 : 0));
+      if (row.kind === "height" || row.kind === "elevation") {
+        if (row.kind === "elevation") word(row.radius);
+        word(row.min_y);
+        word(row.max_y);
+      } else if (row.kind === "flatness") {
+        word(row.radius);
+        word(row.max_spread);
+      } else if (row.kind === "patch") {
+        bytes.push(row.scope === "target" ? 0 : 1, row.radius ?? 0);
+        word(row.minimum);
+        bytes.push(row.biomes.length, ...row.biomes.map(n => ids.get(n)));
+      } else if (row.kind === "island") {
+        word(row.minimum);
+        word(row.maximum);
+      } else if (row.kind === "slime_cluster") {
+        word(row.minimum);
+        word(row.radius);
+        word(row.cluster_radius);
+      } else if (row.structure) {
+        bytes.push(STRUCTURE_CODES[row.structure]);
+        word(row.minimum);
+        word(row.radius);
+        if (row.kind === "cluster") word(row.cluster_radius);
+        if (row.biomes) bytes.push(...row.biomes.map(n => ids.get(n)));
+      } else {
+        word(row.y);
+        if (row.kind !== "target") bytes.push(row.radius, row.step, shapes.indexOf(row.shape));
+        if (row.kind === "diversity") bytes.push(row.minimum);
+        else bytes.push(rules.indexOf(row.rule), row.biomes.length, ...row.biomes.map(n => ids.get(n)));
+      }
     }
     // At most 256 distinct byte IDs, with the supported profiles using fewer than 64.
     const length = bytes.length - offset - 2;

@@ -10,6 +10,8 @@ const SPAWN_CHUNK = 256n;
 const SPAWN_SUBCHUNK = 64n;
 const NEARBY_BIOME_CHUNK = 16n;
 const NEARBY_BIOME_SUBCHUNK = 4n;
+const FORTRESS_SURROUND_CHUNK = 4n;
+const FORTRESS_SURROUND_SUBCHUNK = 1n;
 const REJECTED_MESSAGE = "Invalid search job parameters";
 
 function combineSignals(pauseSignal, cancelSignal) {
@@ -256,6 +258,9 @@ function wasmParams(config) {
 }
 
 function chunkLimits(config) {
+  if (config.conditions.some((row) => row.kind === "count" && row.surround)) {
+    return { chunk: FORTRESS_SURROUND_CHUNK, subChunk: FORTRESS_SURROUND_SUBCHUNK };
+  }
   if (
     config.mode === "general" ||
     config.conditions.some(

@@ -332,8 +332,78 @@ fn candidate(
         .then_some((x / 16, z / 16))
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FortressSurround {
+    pub radius: u16,
+    pub minimum_percent: u8,
+    pub biomes: Vec<u8>,
+}
+
+impl FortressSurround {
+    pub const MAX_RADIUS: u16 = 128;
+    pub const MAX_PERCENT: u8 = 100;
+    pub const SAMPLE_Y: i32 = 64;
+    pub const MAX_WORK_BUDGET: u64 = 4_166_073;
+
+    pub fn new(
+        radius: u16,
+        minimum_percent: u8,
+        biomes: impl IntoIterator<Item = u8>,
+    ) -> Option<Self> {
+        if !(1..=Self::MAX_RADIUS).contains(&radius)
+            || !(1..=Self::MAX_PERCENT).contains(&minimum_percent)
+        {
+            return None;
+        }
+        let mut biomes: Vec<u8> = biomes.into_iter().collect();
+        biomes.sort_unstable();
+        biomes.dedup();
+        if biomes.is_empty() {
+            return None;
+        }
+        Some(Self {
+            radius,
+            minimum_percent,
+            biomes,
+        })
+    }
+
+    /// Exact number of integer `(dx, dz)` positions with `dx^2 + dz^2 <= radius^2`.
+    pub fn disk_positions(radius: u16) -> u32 {
+        let r = i64::from(radius);
+        let r_sq = r * r;
+        let mut count = 0u32;
+        for dz in -r..=r {
+            let rem = r_sq - dz * dz;
+            let mut dx = (rem as f64).sqrt() as i64;
+            while (dx + 1) * (dx + 1) <= rem {
+                dx += 1;
+            }
+            while dx * dx > rem {
+                dx -= 1;
+            }
+            count += (2 * dx + 1) as u32;
+        }
+        count
+    }
+
+    /// Worst-case fortress regions per axis for an outer search radius.
+    /// Fortress spacing is 27 chunks (432 blocks) with 23 chunk offsets (352-block span).
+    pub fn max_candidates_per_axis(outer_radius: u16) -> u64 {
+        (2 * u64::from(outer_radius) + 352) / 432 + 1
+    }
+
+    /// Worst-case biome sample positions per seed for one enabled surround row.
+    pub fn row_work_cost(outer_radius: u16, inner_radius: u16) -> Option<u64> {
+        let n = Self::max_candidates_per_axis(outer_radius);
+        let d = u64::from(Self::disk_positions(inner_radius));
+        n.checked_mul(n)?.checked_mul(d)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructureCountFilter {
     pub biomes: Vec<u8>,
+    pub surround: Option<FortressSurround>,
     structure: OverworldStructure,
     min_count: u16,
     radius: u16,
@@ -346,6 +416,13 @@ impl StructureCountFilter {
         self.biomes.dedup();
         self
     }
+    pub fn with_surround(mut self, surround: FortressSurround) -> Option<Self> {
+        if self.structure != OverworldStructure::Fortress {
+            return None;
+        }
+        self.surround = Some(surround);
+        Some(self)
+    }
     pub const MAX_MIN_COUNT: u16 = 256;
     pub const MAX_RADIUS: u16 = 4096;
 
@@ -354,6 +431,7 @@ impl StructureCountFilter {
             .then_some(Self {
                 structure,
                 biomes: Vec::new(),
+                surround: None,
                 min_count,
                 radius,
             })
@@ -371,10 +449,17 @@ impl StructureCountFilter {
         self.radius
     }
 
+    fn surround_margin(&self) -> i32 {
+        self.surround
+            .as_ref()
+            .map_or(0, |s| i32::from(s.radius) + 2)
+    }
+
     pub fn supports_target(&self, (x, z): (f64, f64)) -> bool {
         let radius = f64::from(self.radius);
-        Self::region_bounds(self.structure, x, radius).is_some()
-            && Self::region_bounds(self.structure, z, radius).is_some()
+        let extra = self.surround_margin();
+        Self::region_bounds_with_margin(self.structure, x, radius, extra).is_some()
+            && Self::region_bounds_with_margin(self.structure, z, radius, extra).is_some()
     }
 
     fn safe_block_margin(structure: OverworldStructure) -> i32 {
@@ -390,10 +475,24 @@ impl StructureCountFilter {
         center: f64,
         radius: f64,
     ) -> Option<RangeInclusive<i32>> {
+        Self::region_bounds_with_margin(structure, center, radius, 0)
+    }
+
+    fn region_bounds_with_margin(
+        structure: OverworldStructure,
+        center: f64,
+        radius: f64,
+        extra_margin: i32,
+    ) -> Option<RangeInclusive<i32>> {
         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
             return None;
         }
-        Self::region_bounds_range(structure, center - radius, center + radius)
+        Self::region_bounds_range_with_margin(
+            structure,
+            center - radius,
+            center + radius,
+            extra_margin,
+        )
     }
 
     fn region_bounds_range(
@@ -401,12 +500,23 @@ impl StructureCountFilter {
         min_block: f64,
         max_block: f64,
     ) -> Option<RangeInclusive<i32>> {
+        Self::region_bounds_range_with_margin(structure, min_block, max_block, 0)
+    }
+
+    fn region_bounds_range_with_margin(
+        structure: OverworldStructure,
+        min_block: f64,
+        max_block: f64,
+        extra_margin: i32,
+    ) -> Option<RangeInclusive<i32>> {
         if !min_block.is_finite() || !max_block.is_finite() || min_block > max_block {
             return None;
         }
         let config: &StructureConfig = structure.config();
-        let margin = Self::safe_block_margin(structure);
-        let block_domain = f64::from(i32::MIN + margin)..=f64::from(i32::MAX - margin);
+        let margin = Self::safe_block_margin(structure).checked_add(extra_margin)?;
+        let min_allowed = i32::MIN.checked_add(margin)?;
+        let max_allowed = i32::MAX.checked_sub(margin)?;
+        let block_domain = f64::from(min_allowed)..=f64::from(max_allowed);
         if !block_domain.contains(&min_block) || !block_domain.contains(&max_block) {
             return None;
         }
@@ -415,13 +525,15 @@ impl StructureCountFilter {
         let max_offset = f64::from(config.chunk_range - 1) * 16.0 + 8.0;
         let min_region = ((min_block - max_offset) / region_width).ceil() as i32;
         let max_region = ((max_block - min_offset) / region_width).floor() as i32;
-        // Guard chunk_x * 16, chunk_x * 16 + 8, and outpost exclusion scans against i32 overflow.
+        // Guard chunk_x * 16, chunk_x * 16 + 8, outpost exclusion, and surround sampling against i32 overflow.
         if min_region <= max_region {
             let width_i64 = i64::from(config.spacing) * 16;
             let max_chunk_center = i64::from(config.chunk_range - 1) * 16 + 8;
-            let low = i64::from(min_region) * width_i64;
-            let high = i64::from(max_region) * width_i64 + max_chunk_center;
-            if low < i64::from(i32::MIN + margin) || high > i64::from(i32::MAX - margin) {
+            let low = i64::from(min_region).checked_mul(width_i64)?;
+            let high = i64::from(max_region)
+                .checked_mul(width_i64)?
+                .checked_add(max_chunk_center)?;
+            if low < i64::from(min_allowed) || high > i64::from(max_allowed) {
                 return None;
             }
         }
@@ -438,9 +550,10 @@ impl StructureCountFilter {
     ) -> bool {
         let radius = f64::from(self.radius);
         let radius_sq = radius * radius;
+        let extra = self.surround_margin();
         let (Some(rx_range), Some(rz_range)) = (
-            Self::region_bounds(self.structure, target.0, radius),
-            Self::region_bounds(self.structure, target.1, radius),
+            Self::region_bounds_with_margin(self.structure, target.0, radius, extra),
+            Self::region_bounds_with_margin(self.structure, target.1, radius, extra),
         ) else {
             return false;
         };
@@ -476,9 +589,10 @@ impl StructureCountFilter {
         out.clear();
         let radius = f64::from(self.radius);
         let radius_sq = radius * radius;
-        let rx_range = Self::region_bounds(self.structure, target.0, radius)
+        let extra = self.surround_margin();
+        let rx_range = Self::region_bounds_with_margin(self.structure, target.0, radius, extra)
             .expect("validated structure X area");
-        let rz_range = Self::region_bounds(self.structure, target.1, radius)
+        let rz_range = Self::region_bounds_with_margin(self.structure, target.1, radius, extra)
             .expect("validated structure Z area");
 
         for rx in rx_range {
@@ -497,17 +611,31 @@ impl StructureCountFilter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub hits: u32,
+    pub total: u32,
+}
+
+impl Coverage {
+    pub fn passes(self, minimum_percent: u8) -> bool {
+        u64::from(self.hits) * 100 >= u64::from(minimum_percent) * u64::from(self.total)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StructureDistance {
     pub x: i32,
     pub z: i32,
     pub distance: f64,
+    pub coverage: Option<Coverage>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StructureCountInspection {
     pub qualifying_count: usize,
     pub nearest_qualifying: Option<StructureDistance>,
+    pub nearest_coverage_miss: Option<StructureDistance>,
     pub nearest_excluded: Option<StructureDistance>,
 }
 
@@ -1011,6 +1139,9 @@ pub struct BiomeOracle {
     pub(crate) area_samples: usize,
     structure_candidates: Vec<(i32, i32)>,
     cluster_candidates: Vec<(i32, i32)>,
+    surround_radius: u16,
+    surround_spans: Vec<i32>,
+    surround_total: u32,
 }
 
 impl BiomeOracle {
@@ -1036,6 +1167,9 @@ impl BiomeOracle {
             area_samples: 0,
             structure_candidates: Vec::new(),
             cluster_candidates: Vec::new(),
+            surround_radius: 0,
+            surround_spans: Vec::new(),
+            surround_total: 0,
         }
     }
 
@@ -1244,6 +1378,131 @@ impl BiomeOracle {
         )
     }
 
+    fn ensure_surround_spans(&mut self, radius: u16) {
+        if self.surround_radius == radius && !self.surround_spans.is_empty() {
+            return;
+        }
+        let r = i64::from(radius);
+        let r_sq = r * r;
+        self.surround_spans.clear();
+        self.surround_spans.reserve((2 * r + 1) as usize);
+        let mut total = 0u32;
+        for dz in -r..=r {
+            let rem = r_sq - dz * dz;
+            let mut dx = (rem as f64).sqrt() as i64;
+            while (dx + 1) * (dx + 1) <= rem {
+                dx += 1;
+            }
+            while dx * dx > rem {
+                dx -= 1;
+            }
+            self.surround_spans.push(dx as i32);
+            total += (2 * dx + 1) as u32;
+        }
+        self.surround_radius = radius;
+        self.surround_total = total;
+    }
+
+    /// Evaluates exact Y=64 biome coverage inside the inclusive horizontal disk of
+    /// `surround.radius` around `(center_x, center_z)` on the already-seeded Nether generator.
+    /// When `EARLY_EXIT` is true, returns as soon as pass or fail is mathematically guaranteed.
+    fn evaluate_surround<const EARLY_EXIT: bool>(
+        &mut self,
+        center_x: i32,
+        center_z: i32,
+        surround: &FortressSurround,
+    ) -> Coverage {
+        self.ensure_surround_spans(surround.radius);
+        let mut allowed = [false; 256];
+        for &id in &surround.biomes {
+            allowed[usize::from(id)] = true;
+        }
+        let r = i32::from(surround.radius);
+        let total = self.surround_total;
+        let required_hits =
+            (u64::from(surround.minimum_percent) * u64::from(total)).div_ceil(100) as u32;
+        let max_misses = total - required_hits;
+
+        let mut hits = 0u32;
+        let mut misses = 0u32;
+
+        // Partition dz in -r..=r into horizontal strips of up to 16 rows.
+        // For EARLY_EXIT, visit strips starting from the center outward so non-qualifying
+        // fortresses reject on the very first strip.
+        const STRIP_H: i32 = 16;
+        let span = 2 * r + 1;
+        let strip_count = (span + STRIP_H - 1) / STRIP_H;
+        let center_strip = strip_count / 2;
+
+        for step in 0..strip_count {
+            let strip_idx = if EARLY_EXIT {
+                if step == 0 {
+                    center_strip
+                } else if step % 2 == 1 {
+                    let offset = (step + 1) / 2;
+                    if center_strip + offset < strip_count {
+                        center_strip + offset
+                    } else {
+                        center_strip - offset
+                    }
+                } else {
+                    let offset = step / 2;
+                    if center_strip >= offset {
+                        center_strip - offset
+                    } else {
+                        center_strip + offset
+                    }
+                }
+            } else {
+                step
+            };
+            let z_start = -r + strip_idx * STRIP_H;
+            let z_end = (z_start + STRIP_H - 1).min(r);
+            let mut strip_dx_max = 0i32;
+            for dz in z_start..=z_end {
+                strip_dx_max = strip_dx_max.max(self.surround_spans[(dz + r) as usize]);
+            }
+            let width = 2 * strip_dx_max + 1;
+            let height = z_end - z_start + 1;
+            let size = unsafe { oracle_biome_grid_size(self.handle, 1, width, height) };
+            let cells = (width * height) as usize;
+            assert!(size >= cells, "invalid surround grid cache size");
+            if self.nearby_cache.len() < size {
+                self.nearby_cache.resize(size, 0);
+            }
+            let status = unsafe {
+                oracle_biome_grid(
+                    self.handle,
+                    self.nearby_cache.as_mut_ptr(),
+                    1,
+                    center_x - strip_dx_max,
+                    FortressSurround::SAMPLE_Y,
+                    center_z + z_start,
+                    width,
+                    height,
+                )
+            };
+            assert_eq!(status, 0, "failed to generate surround biome strip");
+
+            for dz in z_start..=z_end {
+                let dx_max = self.surround_spans[(dz + r) as usize];
+                let row_offset = ((dz - z_start) * width + (strip_dx_max - dx_max)) as usize;
+                let row_len = (2 * dx_max + 1) as usize;
+                for &id in &self.nearby_cache[row_offset..row_offset + row_len] {
+                    if u8::try_from(id).is_ok_and(|b| allowed[usize::from(b)]) {
+                        hits += 1;
+                    } else {
+                        misses += 1;
+                    }
+                }
+                if EARLY_EXIT && (hits >= required_hits || misses > max_misses) {
+                    return Coverage { hits, total };
+                }
+            }
+        }
+        Coverage { hits, total }
+    }
+
     /// Checks whether the already-seeded generator has at least `filter.min_count()`
     /// verified starts of `filter.structure()` within `filter.radius()` blocks of `target`.
     pub(crate) fn matches_structure_count(
@@ -1260,10 +1519,17 @@ impl BiomeOracle {
         }
         let kind = filter.structure.abi_code() as c_int;
         let mut confirmed = 0usize;
-        for (index, &(block_x, block_z)) in self.structure_candidates.iter().enumerate() {
+        for index in 0..total {
+            let (block_x, block_z) = self.structure_candidates[index];
             let viable = unsafe { oracle_is_structure_viable(self.handle, kind, block_x, block_z) };
+            let center_x = block_x + 8;
+            let center_z = block_z + 8;
             if viable != 0
-                && self.allowed(filter.structure, &filter.biomes, block_x + 8, block_z + 8)
+                && self.allowed(filter.structure, &filter.biomes, center_x, center_z)
+                && filter.surround.as_ref().is_none_or(|surround| {
+                    self.evaluate_surround::<true>(center_x, center_z, surround)
+                        .passes(surround.minimum_percent)
+                })
             {
                 confirmed += 1;
                 if confirmed >= min_needed {
@@ -1364,28 +1630,47 @@ impl BiomeOracle {
     ) -> StructureCountInspection {
         let radius = f64::from(filter.radius);
         let radius_sq = radius * radius;
+        let extra = filter.surround_margin();
         let outer_radius = (radius + 512.0).min(4608.0);
-        let search_radius =
-            if StructureCountFilter::region_bounds(filter.structure, target.0, outer_radius)
-                .is_some()
-                && StructureCountFilter::region_bounds(filter.structure, target.1, outer_radius)
-                    .is_some()
-            {
-                outer_radius
-            } else {
-                radius
-            };
+        let search_radius = if StructureCountFilter::region_bounds_with_margin(
+            filter.structure,
+            target.0,
+            outer_radius,
+            extra,
+        )
+        .is_some()
+            && StructureCountFilter::region_bounds_with_margin(
+                filter.structure,
+                target.1,
+                outer_radius,
+                extra,
+            )
+            .is_some()
+        {
+            outer_radius
+        } else {
+            radius
+        };
         let outer_sq = search_radius * search_radius;
-        let rx_range =
-            StructureCountFilter::region_bounds(filter.structure, target.0, search_radius)
-                .expect("validated structure X area");
-        let rz_range =
-            StructureCountFilter::region_bounds(filter.structure, target.1, search_radius)
-                .expect("validated structure Z area");
+        let rx_range = StructureCountFilter::region_bounds_with_margin(
+            filter.structure,
+            target.0,
+            search_radius,
+            extra,
+        )
+        .expect("validated structure X area");
+        let rz_range = StructureCountFilter::region_bounds_with_margin(
+            filter.structure,
+            target.1,
+            search_radius,
+            extra,
+        )
+        .expect("validated structure Z area");
 
         let kind = filter.structure.abi_code() as c_int;
         let mut qualifying_count = 0usize;
         let mut nearest_qualifying: Option<StructureDistance> = None;
+        let mut nearest_coverage_miss: Option<StructureDistance> = None;
         let mut nearest_excluded: Option<StructureDistance> = None;
 
         for rx in rx_range {
@@ -1402,35 +1687,79 @@ impl BiomeOracle {
                 }
                 let viable =
                     unsafe { oracle_is_structure_viable(self.handle, kind, cx * 16, cz * 16) };
+                let center_x = bx as i32;
+                let center_z = bz as i32;
                 if viable == 0
-                    || !self.allowed(filter.structure, &filter.biomes, bx as i32, bz as i32)
+                    || !self.allowed(filter.structure, &filter.biomes, center_x, center_z)
                 {
                     continue;
                 }
-                let entry = StructureDistance {
-                    x: bx as i32,
-                    z: bz as i32,
-                    distance: dist_sq.sqrt(),
-                };
+                let distance = dist_sq.sqrt();
                 if dist_sq <= radius_sq {
-                    qualifying_count += 1;
-                    if nearest_qualifying
-                        .as_ref()
-                        .is_none_or(|best| entry.distance < best.distance)
-                    {
-                        nearest_qualifying = Some(entry);
+                    if let Some(surround) = &filter.surround {
+                        let closer_qual = nearest_qualifying
+                            .as_ref()
+                            .is_none_or(|best| distance < best.distance);
+                        let closer_miss = nearest_coverage_miss
+                            .as_ref()
+                            .is_none_or(|best| distance < best.distance);
+                        let cov = if closer_qual || closer_miss {
+                            self.evaluate_surround::<false>(center_x, center_z, surround)
+                        } else {
+                            self.evaluate_surround::<true>(center_x, center_z, surround)
+                        };
+                        if cov.passes(surround.minimum_percent) {
+                            qualifying_count += 1;
+                            if closer_qual {
+                                nearest_qualifying = Some(StructureDistance {
+                                    x: center_x,
+                                    z: center_z,
+                                    distance,
+                                    coverage: Some(cov),
+                                });
+                            }
+                        } else if closer_miss {
+                            nearest_coverage_miss = Some(StructureDistance {
+                                x: center_x,
+                                z: center_z,
+                                distance,
+                                coverage: Some(cov),
+                            });
+                        }
+                    } else {
+                        qualifying_count += 1;
+                        if nearest_qualifying
+                            .as_ref()
+                            .is_none_or(|best| distance < best.distance)
+                        {
+                            nearest_qualifying = Some(StructureDistance {
+                                x: center_x,
+                                z: center_z,
+                                distance,
+                                coverage: None,
+                            });
+                        }
                     }
                 } else if nearest_excluded
                     .as_ref()
-                    .is_none_or(|best| entry.distance < best.distance)
+                    .is_none_or(|best| distance < best.distance)
                 {
-                    nearest_excluded = Some(entry);
+                    nearest_excluded = Some(StructureDistance {
+                        x: center_x,
+                        z: center_z,
+                        distance,
+                        coverage: None,
+                    });
                 }
             }
+        }
+        if qualifying_count >= usize::from(filter.min_count) {
+            nearest_coverage_miss = None;
         }
         StructureCountInspection {
             qualifying_count,
             nearest_qualifying,
+            nearest_coverage_miss,
             nearest_excluded,
         }
     }

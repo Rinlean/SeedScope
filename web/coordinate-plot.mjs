@@ -215,7 +215,7 @@ function structureRequestForView(view) {
 function isRecipeStructureMatch(pin, targetPt, recipe, clusters) {
   if (!recipe || !targetPt) return false;
   const distSq = (pin.x - targetPt.x) ** 2 + (pin.z - targetPt.z) ** 2;
-  return recipe.conditions.some(row => row.structure === pin.kind && !row.biomes?.length &&
+  return recipe.conditions.some(row => row.structure === pin.kind && !row.biomes?.length && !row.surround &&
     (row.kind === "count" ? distSq <= row.radius ** 2 : clusters.get(row)?.pinKeys.has(pinKey(pin))));
 }
 
@@ -475,7 +475,10 @@ export function disposeCoordinatePlot(mount) {
     mount.__plotDispose();
     mount.__plotDispose = null;
   }
-  if (mount) mount.__plotUpdateSlimeOverlay = null;
+  if (mount) {
+    mount.__plotUpdateSlimeOverlay = null;
+    mount.__plotUpdateSurroundOverlay = null;
+  }
 }
 
 export function renderCoordinatePlot(mount, coordinates, options = {}) {
@@ -493,7 +496,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     slimeChunks = null,
     hasSlimeCondition = false,
     showSlimeChunks = undefined,
+    surroundOverlay = null,
   } = options;
+  const surroundState = { overlay: surroundOverlay };
   const nether = dimension === "nether";
   const kinds = structureKinds(dimension);
   const recipeHasSlime = Boolean(
@@ -662,6 +667,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       farmAfk: slimeState.farmAfk,
       slimeChunks: slimeState.slimeChunks,
       hasSlimeCondition: recipeHasSlime,
+      surroundOverlay: surroundState.overlay,
     });
     mount.querySelector("#map-dimension").focus({ preventScroll: true });
   };
@@ -1142,6 +1148,35 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
           const cluster = mapState.clusters.get(row);
           if (cluster) addCircle(toPercentX(cluster.centerX), toPercentZ(cluster.centerZ),
             row.cluster_radius, "plot-ring plot-ring--cluster");
+        }
+      }
+
+      // Fortress surrounding biome coverage ring (Nether coordinates, fixed Y=64 independent of map slice).
+      if (nether && surroundState.overlay) {
+        const s = surroundState.overlay;
+        const sx = toPercentX(s.x);
+        const sz = toPercentZ(s.z);
+        const cls = s.qualified ? "plot-ring plot-ring--surround-pass" : "plot-ring plot-ring--surround-miss";
+        const rPct = radiusToPercent(s.radius);
+        if (rPct <= 500) {
+          const drawR = Math.max(rPct, 0.75);
+          const circle = doc.createElementNS(SVG_NS, "ellipse");
+          circle.setAttribute("class", cls);
+          circle.setAttribute("cx", sx.toFixed(3));
+          circle.setAttribute("cy", sz.toFixed(3));
+          circle.setAttribute("rx", (drawR / view.aspect).toFixed(3));
+          circle.setAttribute("ry", drawR.toFixed(3));
+          fragment.append(circle);
+
+          const label = doc.createElementNS(SVG_NS, "text");
+          label.setAttribute("class", "plot-ring-label");
+          label.setAttribute("x", sx.toFixed(3));
+          label.setAttribute("y", Math.max(3.5, sz - drawR - 1.2).toFixed(3));
+          const pct = s.total > 0
+            ? `${Math.floor((s.hits * 10000) / s.total / 100)}.${String(Math.floor((s.hits * 10000) / s.total) % 100).padStart(2, "0")}%`
+            : "0.00%";
+          label.textContent = `${s.qualified ? "Surround" : "Coverage miss"} Y=${s.y} · ${pct} (${s.radius}b)`;
+          fragment.append(label);
         }
       }
 
@@ -1803,6 +1838,12 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     slimeState.slimeChunks = nextSlimeChunks;
     slimeState.matchedChunkKeys = new Set((nextSlimeChunks ?? []).map(([cx, cz]) => `${cx},${cz}`));
     syncFarmAfkUi();
+    syncView();
+  };
+
+  mount.__plotUpdateSurroundOverlay = (nextOverlay = null) => {
+    if (mapState.disposed) return;
+    surroundState.overlay = nextOverlay;
     syncView();
   };
 
