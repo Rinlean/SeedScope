@@ -1563,7 +1563,7 @@ function updateMatchTools() {
   $("next-match").disabled = idx + 1 >= visibleMatches.length;
   const same = pinnedMatch === result;
   $("pin-seed").setAttribute("aria-pressed", String(same));
-  $("pin-seed").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
+  $("pin-seed").querySelector("span").textContent = same ? "Pinned" : pinnedMatch ? "Replace pin" : "Pin seed";
   if (!pinnedMatch) return;
   $("pinned-label").textContent = "Pinned seed " + pinnedMatch.seed;
   const detail = $("comparison-detail");
@@ -2357,6 +2357,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("inspection-back").hidden = example || Boolean(checkedReport);
   $("favorite-selected").hidden = example || isMissedCheck;
   $("share-result").hidden = example || isMissedCheck;
+  $("seed-label").textContent = example ? "Example" : "Seed";
   $("inspection-seed").textContent = result.seed;
   $("inspection-back").href = button?.id ? "#" + button.id : "#results";
   $("copy-seed-status").textContent = "";
@@ -2389,6 +2390,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
       seed: result.seed,
       version: config.version,
       recipe: config,
+      legendMount: $("inspector-coordinates"),
       sampleBiomes: runner.sampleBiomes,
       sampleStructures: runner.sampleStructures,
       ...slimeOverlay,
@@ -2400,6 +2402,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("inspection-details").hidden = false;
   updateMatchTools();
   if (focus) {
+    $("results").dispatchEvent(new Event("preview"));
     saveWorkspace();
     $("tab-inspector").click();
     $("result-inspection-heading").focus();
@@ -2416,6 +2419,10 @@ function inspectFavorite(button) {
   leaveVerification();
   const fav = state.favorites.find((item) => item.key === button.dataset.favoriteKey);
   if (!fav) return;
+  if (location.hash === "#favorites") {
+    location.hash = "finder";
+    window.addEventListener("hashchange", () => $("result-inspection-heading").focus(), {once: true});
+  }
   inspectEntry(fav, fav.recipe, button);
 }
 
@@ -2459,7 +2466,10 @@ function radiusField() {
     ($("mode").value === "general" ? null : $("spawn-radius"));
 }
 
-$("edit-radius").onclick = () => radiusField()?.focus();
+$("edit-radius").onclick = () => {
+  $("recipe-editor").open = true;
+  radiusField()?.focus();
+};
 $("edit-range").onclick = () => {
   $("advanced-settings").open = true;
   $("seed-count").focus();
@@ -2469,7 +2479,7 @@ $("reopen-session").onclick = () => {
   $("view-matches").focus();
 };
 $("view-matches").onclick = () => {
-  $("results").dispatchEvent(new Event("preview"));
+  $("results").dispatchEvent(new Event("expanded"));
   const first = $("results-body").querySelector("tr:not([hidden]) .inspect-result");
   const destination = first || $("match-query");
   destination.focus();
@@ -2526,6 +2536,8 @@ function clearResults(config) {
   state.filterResultsFavorites = false;
   disposeCoordinatePlot($("coordinate-plot"));
   $("coordinate-plot").replaceChildren();
+  $("inspection-seed").textContent = "—";
+  $("seed-label").textContent = "Seed";
   $("inspection-details").hidden = true;
   $("inspection-empty").hidden = false;
   syncInspectionFavoriteButton();
@@ -3267,6 +3279,10 @@ if (hasUrlRecipeParams()) {
 }
 renderDiagnostics();
 
+$("version").addEventListener("change", () => {
+  syncConditionCount();
+  saveWorkspace();
+});
 $("search-form").addEventListener("input", saveWorkspace);
 $("search-form").addEventListener("change", saveWorkspace);
 $("search-form").addEventListener("click", event => {
