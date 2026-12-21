@@ -88,20 +88,32 @@ jobs:
         if: steps.publish.outputs.published == 'true'
         run: |
           $site = 'https://seedscope-ahc.pages.dev/'
-          foreach ($wasmFile in @('mc_seed_finder.wasm', 'mc_seed_finder.simd.wasm')) {
-            $expected = (Get-FileHash "target/static-site/$wasmFile").Hash
-            $download = Join-Path $env:RUNNER_TEMP "published-$wasmFile"
-            foreach ($attempt in 1..12) {
+          $checks = @(
+            @{ Url = $site; Local = 'target/static-site/index.html'; Name = 'index.html' },
+            @{ Url = "${site}search-runner.mjs"; Local = 'target/static-site/search-runner.mjs'; Name = 'search-runner.mjs' },
+            @{ Url = "${site}app.js"; Local = 'target/static-site/app.js'; Name = 'app.js' },
+            @{ Url = "${site}mc_seed_finder.wasm"; Local = 'target/static-site/mc_seed_finder.wasm'; Name = 'mc_seed_finder.wasm' },
+            @{ Url = "${site}mc_seed_finder.simd.wasm"; Local = 'target/static-site/mc_seed_finder.simd.wasm'; Name = 'mc_seed_finder.simd.wasm' }
+          )
+          foreach ($item in $checks) {
+            $expected = (Get-FileHash $item.Local).Hash
+            $download = Join-Path $env:RUNNER_TEMP ("published-" + $item.Name)
+            foreach ($attempt in 1..18) {
               try {
-                Invoke-WebRequest "${site}${wasmFile}?rev=$env:GITHUB_SHA" -OutFile $download
+                Invoke-WebRequest $item.Url -Headers @{ 'Cache-Control' = 'no-cache' } -OutFile $download
                 if ((Get-FileHash $download).Hash -eq $expected) { break }
               } catch {
-                if ($attempt -eq 12) { throw }
+                if ($attempt -eq 18) { throw }
               }
-              if ($attempt -eq 12) { throw "Production $wasmFile differs from the verified build" }
+              if ($attempt -eq 18) { throw "Production $($item.Name) differs from the verified build" }
               Start-Sleep -Seconds 5
             }
           }
-          node scripts/verify-static-deployment.mjs $site desktop
-          if ($LASTEXITCODE) { throw 'Desktop verification failed' }
-          node scripts/verify-static-deployment.mjs $site mobile
+          foreach ($mode in @('desktop', 'mobile')) {
+            foreach ($attempt in 1..3) {
+              node scripts/verify-static-deployment.mjs $site $mode
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($attempt -eq 3) { throw "$mode verification failed" }
+              Start-Sleep -Seconds 10
+            }
+          }
