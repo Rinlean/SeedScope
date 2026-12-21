@@ -84,6 +84,7 @@ Refresh the README, screenshots, [walkthrough](assets/walkthrough.mp4) and [comp
 - [ ] Repeat the original village search over seeds 0–127. Expect 67 matches. Select seed 2 and filter by `3`. Confirm 10 of 67 remain, seed 2 stays mapped and clearing the filter restores the list.
 - [ ] Reproduce both the village example and double huts on seed 2120 on the public build and in vanilla. For huts use origin, target radius 512 and hut radius 128. Verify the shared link independently. Record version, settings, coordinates, limitations and in-game captures.
 - [ ] Test the in-app feedback and mismatch route. Ask for version, seed, recipe, expected behavior and observed result.
+- [ ] Run a post-Phase-3 `unslop-anything follow-up` review against `.unslop-anything/chart.md` after the first-visit study, physical-phone touch-target check, NVDA/VoiceOver pass, and media refresh to verify the release candidate (targeting a clean `24/24` with any remaining phone touch-target or screen-reader findings resolved).
 - [ ] Check refreshed media and links against the release candidate. Optionally tag `v1.0.0` with release notes and tested downloads.
 
 ### First-visit study
