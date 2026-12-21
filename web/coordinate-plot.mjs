@@ -1329,21 +1329,23 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     }
   }
 
-  // Keep buttons stable while terrain loads so keyboard focus survives a repaint.
+  // Recentring changes the nearby pins. Keep surviving buttons attached so
+  // their keyboard focus and touch bearings survive the asynchronous refresh.
   function renderLandmarks(entries) {
-    const nearby = entries.filter(({ el }) => el.classList.contains("is-recipe-match"))
-      .sort((a, b) => distance(a.pin) - distance(b.pin)).slice(0, 12);
+    const nearby = entries.filter(entry => entry.matched)
+      .sort((a, b) => distance(a.pin) - distance(b.pin) || a.key.localeCompare(b.key)).slice(0, 12);
     function distance(pin) { return Math.hypot(pin.x - points[0].x, pin.z - points[0].z); }
-    const keys = nearby.map(entry => entry.key).join("|");
-    if (landmarks.dataset.keys === keys) return;
-    landmarks.dataset.keys = keys;
-    if (bearing && landmarks.contains(bearing.button)) {
-      bearing = null;
-      drawBearing();
+    const keys = new Set(nearby.map(entry => entry.key));
+    for (const button of [...landmarks.children]) {
+      if (keys.has(button.dataset.pinKey)) continue;
+      if (bearing?.button === button) clearBearing();
+      button.remove();
     }
-    landmarks.replaceChildren();
-    for (const { pin } of nearby) {
+    for (const [index, { pin, key }] of nearby.entries()) {
+      const next = landmarks.children[index];
+      if (next?.dataset.pinKey === key) continue;
       const button = doc.createElement("button");
+      button.dataset.pinKey = key;
       button.className = "plot-coordinate-btn";
       const symbol = doc.createElement("span");
       symbol.className = "plot-structure-swatch plot-structure-swatch--" + pin.kind;
@@ -1361,7 +1363,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         mapState.selectedPointIndex = null;
         setView(pin.x, pin.z, view.halfSpan, { immediate: true });
       };
-      landmarks.append(button);
+      landmarks.insertBefore(button, next ?? null);
     }
   }
 
@@ -1408,8 +1410,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       if (!meta) continue;
       const el = doc.createElement("span");
       el.className = `plot-structure-pin plot-structure-pin--${pin.kind}`;
-      const matched = mapState.showHighlights && isRecipeStructureMatch(pin, targetPt, recipe, mapState.clusters);
-      if (matched) el.classList.add("is-recipe-match");
+      const matched = isRecipeStructureMatch(pin, targetPt, recipe, mapState.clusters);
+      if (matched && mapState.showHighlights) el.classList.add("is-recipe-match");
       const key = pinKey(pin);
       if (mapState.selectedPinKey === key) el.classList.add("is-highlighted");
       el.dataset.structureKind = pin.kind;
@@ -1421,7 +1423,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       const biomeSuffix = biomeId !== null && biomeId !== undefined ? ` · ${biomeNameById(biomeId)}` : "";
       el.title = `${meta.fullLabel ?? meta.label} (X ${pin.x}, Z ${pin.z})${biomeSuffix}`;
       fragment.append(el);
-      nextEls.push({ el, pin, key });
+      nextEls.push({ el, pin, key, matched });
       if (pin.x >= viewMinX && pin.x <= viewMaxX && pin.z >= viewMinZ && pin.z <= viewMaxZ) {
         visibleCount += 1;
       }
@@ -1970,6 +1972,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     view.aspect = aspect;
     view.halfSpan = fitted ? view.fit : Math.min(view.halfSpan, view.limit);
     canvas.width = Math.round(CANVAS_SIZE * Math.max(1, aspect));
+    canvas.height = Math.round(CANVAS_SIZE * Math.max(1, 1 / aspect));
     syncView();
     scheduleBiomeFetch();
     scheduleStructureFetch();

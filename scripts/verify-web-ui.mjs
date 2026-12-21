@@ -830,8 +830,20 @@ try {
       if (document.querySelector(".bearing-vector")) throw Error("Stale bearing");
       first().focus();
       if (!document.querySelector(".bearing-vector")) throw Error("Keyboard bearing");
+      const highlights = document.querySelector("[data-map-action=toggle-highlights]");
+      highlights.click();
+      if (!first() || first() !== document.activeElement) throw Error("Highlights removed focused landmark");
+      highlights.click();
+      const canvas = grid.querySelector("canvas");
+      if (Math.abs(canvas.width / canvas.height - bounds.width / bounds.height) > 0.005)
+        throw Error("Distorted biome canvas");
       if (innerWidth === 390) {
-        first().click();
+        const field = document.querySelector(".plot-field");
+        const landmarks = () => document.querySelectorAll(".landmarks button");
+        for (let i = 0; i < 3; i++) grid.dispatchEvent(new KeyboardEvent("keydown", {key: "+"}));
+        await wait(() => field.dataset.structureState === "ready" && landmarks().length === 2);
+        landmarks()[1].click();
+        await wait(() => field.dataset.structureState === "ready" && landmarks().length === 1);
         if ($("finder").dataset.tab !== "map" || !document.querySelector(".bearing-vector"))
           throw Error("Tapping a landmark must show its bearing on the map");
         $("tab-inspector").click();
@@ -853,6 +865,8 @@ try {
       await wait(() => !$("finder").inert);
       await __waitSettled();
       if (!$("results-body").rows.length) throw Error("Missing results after Favorites");
+      if (JSON.parse(localStorage.getItem("seedscope.workspace.v1")).seed !== "2")
+        throw Error("Auto-inspection missing from workspace");
       $("inspect-seed-0").click();
       $("favorite-selected").click();
       location.hash = "favorites";
@@ -1052,8 +1066,13 @@ try {
         __copied.at(-1),localStorage.getItem(sessions)];`;
     for (const stored of [null, paused]) {
       if (stored) await run(`localStorage.setItem(sessions,${JSON.stringify(stored)});`);
+      if (!stored) await command("Emulation.setDeviceMetricsOverride", {width:390,height:844,mobile:true,deviceScaleFactor:1});
       await navigateUrl(world);
       const [seed,min,summary,reshared,after] = await run(verify);
+      if (!stored) {
+        assert.equal(await run('return $("tour-coachmark").hidden && $("finder").dataset.tab === "inspector";'), true);
+        await command("Emulation.clearDeviceMetricsOverride");
+      }
       assert.deepEqual([seed,min,reshared,after], ["2","3",world,stored]);
       assert.match(summary,/4 qualifying centers.*estimated spawn \(-24, 8\)/);
       await navigateUrl(draft);
@@ -1206,7 +1225,7 @@ try {
     });
     assert.ok(!responses.some(({ response }) => new URL(response.url).pathname.startsWith("/api/jobs/")));
     await evalExpr("select real match", `window.__driveSearch({
-      mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1", inspect: [0]
+      mode: "quad", target: "spawn", hutRadius: 256, startSeed: "54382", count: "1"
     })`);
     await evalExpr("edit draft", `(() => {
       const start = document.getElementById("start-seed");
@@ -1293,6 +1312,8 @@ try {
       $("edit-range").click();
       result.range = document.activeElement.id;
       $("reopen-session").click();
+      if ($("inspection-seed").textContent !== "2" || !document.querySelector(".plot-grid"))
+        throw Error("Reopening a session must restore the first match on the map");
       result.reopened = [seeds(), field("minimum").value, $("sessions-count").textContent];
       return result;
     })()`);
@@ -1341,6 +1362,9 @@ try {
         await wait(() => one(".strata span"));
         if ($("specimen-strip").children.length !== 67 || !one(".specimen-card").textContent.includes("453 blocks"))
           throw Error("Missing strata or primary metric");
+        const lastCard = $("specimen-strip").lastElementChild;
+        lastCard.scrollIntoView({block:"nearest", inline:"nearest"});
+        await wait(() => lastCard.querySelector(".strata span"));
         click("view-matches");
         click("inspect-seed-0");
         const out = { total: $("results-body").rows.length, summary: $("inspection-counts")?.textContent };
@@ -2111,6 +2135,9 @@ try {
       const $ = id => document.getElementById(id);
       $("mode").value = "double";
       $("version").value = "1.21.1";
+      $("center-biome").value = "swamp";
+      $("center-biome").dispatchEvent(new Event("input", {bubbles:true}));
+      if (!$("recipe-summary").textContent.includes("AFK biome swamp")) throw Error("Missing AFK biome");
       $("center-biome").value = "pale_garden";
       $("share-recipe").click();
       return $("engine-notice").textContent;

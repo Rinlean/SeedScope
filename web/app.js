@@ -776,6 +776,7 @@ function recipeSentence(config) {
   if (huts) {
     const count = config.mode === "double" ? "Two" : "Four";
     sentence = `${count} witch huts within ${config.hutRadius} blocks of an AFK point up to ${config.spawnRadius} blocks from ${target}`;
+    if (config.centerBiome) sentence += " with AFK biome " + config.centerBiome.replaceAll("_", " ") + " at Y=64";
   } else if (!first) {
     return "Add a condition around " + target + ".";
   } else if (first.kind === "count" && !first.biomes?.length && !first.surround && first.dimension !== "nether") {
@@ -1295,7 +1296,7 @@ function renderSavedSessions() {
   $("sessions-empty").hidden = items.length !== 0;
 }
 
-function restoreSession(session, { fromLoad = false } = {}) {
+function restoreSession(session, { fromLoad = false, selectedSeed } = {}) {
   if (!session || state.running) return;
   applyConfigToForm(session.config);
   clearResults(structuredClone(session.config));
@@ -1356,6 +1357,11 @@ function restoreSession(session, { fromLoad = false } = {}) {
   }
   syncSearchButtons();
   renderSavedSessions();
+  if (state.results.length) {
+    // Older workspaces and manually loaded sessions may have no saved selection.
+    const index = Math.max(0, state.results.findIndex(result => result.seed === selectedSeed));
+    inspectEntry(state.results[index], state.resultConfig, $("inspect-seed-" + index), { focus: false });
+  }
   if (!fromLoad) saveWorkspace();
 }
 
@@ -1870,24 +1876,38 @@ async function sampleCards() {
       const [card] = pendingCards;
       pendingCards.delete(card);
       if (!card.isConnected) continue;
-      cardObserver.unobserve(card);
       const result = state.results[card.dataset.index];
       const config = state.resultConfig;
       const { signal } = runController;
       const metric = card.querySelector("small");
       const bar = card.querySelector(".strata");
+      let measured = Boolean(result.huts);
       try {
         if (!result.huts) {
-          const report = await measure(result, config, signal);
+          // A shared ledger sort can be cancelled while this card is visible.
+          const report = await measure(result, config, signal).catch(error => {
+            if (error.name === "AbortError" && !signal.aborted) return measure(result, config, signal);
+            throw error;
+          });
+          if (signal.aborted) continue;
           const primary = report.conditions[0];
           if (primary?.kind === "count") {
             const distance = primary.nearestQualifying?.distance;
             metric.textContent = primary.qualifyingCount + " " + structureLabel(primary.structure, primary.qualifyingCount) +
               (distance == null ? "" : " · " + Math.round(distance) + " blocks");
+          } else if (primary?.kind === "cluster") {
+            metric.textContent = primary.confirmedInSearch + " " +
+              structureLabel(primary.structure, primary.confirmedInSearch);
+          } else if (primary?.kind === "slime_cluster") {
+            metric.textContent = primary.qualifyingCount + " slime chunks";
+          } else if (primary?.kind === "diversity" || primary?.kind === "nearby") {
+            const count = primary.observedCount ?? primary.matchedBiomeIds.length;
+            metric.textContent = count + (count === 1 ? " biome" : " biomes");
           } else {
             const first = [...metrics.values()][1] ?? metrics.get("target_biome");
             metric.textContent = first.format(first.value(report), report);
           }
+          measured = true;
         }
       } catch { /* Keep the confirmed result when optional measurements fail. */ }
       if (signal.aborted) continue;
@@ -1906,9 +1926,10 @@ async function sampleCards() {
           band.style.flex = percent;
           return band;
         }));
-        bar.ariaLabel = card.title = "Biome Strata · " + strata.map(({label, percent}) =>
+        bar.ariaLabel = card.title = "Overworld Biome Strata · Y=64 · " + strata.map(({label, percent}) =>
           label + " " + Math.round(percent) + "%").join(", ");
-      } catch { /* Leave unmeasured strata neutral. */ }
+        if (measured) cardObserver.unobserve(card);
+      } catch { /* Keep observing so a later visit can retry an unavailable preview. */ }
     }
   } finally {
     sampling = false;
@@ -2650,7 +2671,8 @@ function clearResults(config) {
   cancelVerification();
   $("share-result").hidden = true;
   const focus = document.activeElement;
-  const focusWasInResults = $("results-body").contains(focus) || $("inspection-details").contains(focus);
+  const focusWasInResults = strip.contains(focus) || $("results-body").contains(focus) ||
+    $("inspection-details").contains(focus);
   state.results = [];
   state.resultConfig = config;
   if (config) state.lastRun = structuredClone(config);
@@ -2983,6 +3005,7 @@ async function runSearch() {
       syncSearchButtons();
       if (!state.inspected && state.results.length) {
         inspectEntry(state.results[0], state.resultConfig, $("inspect-seed-0"), { focus: false });
+        saveWorkspace();
       }
       sampleCards();
     }
@@ -3385,16 +3408,15 @@ function saveWorkspace() {
 
 function restoreWorkspace(saved, draft) {
   const session = state.sessions.items.find(item => item.id === state.sessions.activeId);
-  if (session) restoreSession(session, { fromLoad: true });
+  if (session) restoreSession(session, {
+    fromLoad: true,
+    selectedSeed: draft && saved.sessionId === session.id ? saved.seed : undefined,
+  });
   else reset({ clearActivePointer: false });
 
   if (draft && saved.sessionId === state.currentSessionId) {
     lastValidDraft = draft;
     applyConfigToForm(draft);
-    const index = state.results.findIndex(result => result.seed === saved.seed);
-    if (index >= 0) {
-      inspectEntry(state.results[index], state.resultConfig, $("inspect-seed-" + index), { focus: false });
-    }
     return;
   }
   if (session) return;

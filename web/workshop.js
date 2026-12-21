@@ -186,5 +186,8 @@
   new ResizeObserver(positionTour).observe(coach);
   window.addEventListener("resize", positionTour);
   navigate();
-  if (!dismissed && !finder.inert && !location.hash) showStep(0, false);
+  // A verified result opens Inspector on phones, hiding the first step's anchor.
+  // Leave the tour available for the next ordinary visit.
+  const linkedResult = new URLSearchParams(location.search).has("result_v1");
+  if (!dismissed && !finder.inert && !location.hash && !linkedResult) showStep(0, false);
 })();
