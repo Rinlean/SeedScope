@@ -92,8 +92,12 @@ jobs:
             $expected = (Get-FileHash "target/static-site/$wasmFile").Hash
             $download = Join-Path $env:RUNNER_TEMP "published-$wasmFile"
             foreach ($attempt in 1..12) {
-              Invoke-WebRequest "${site}${wasmFile}?rev=$env:GITHUB_SHA" -OutFile $download
-              if ((Get-FileHash $download).Hash -eq $expected) { break }
+              try {
+                Invoke-WebRequest "${site}${wasmFile}?rev=$env:GITHUB_SHA" -OutFile $download
+                if ((Get-FileHash $download).Hash -eq $expected) { break }
+              } catch {
+                if ($attempt -eq 12) { throw }
+              }
               if ($attempt -eq 12) { throw "Production $wasmFile differs from the verified build" }
               Start-Sleep -Seconds 5
             }

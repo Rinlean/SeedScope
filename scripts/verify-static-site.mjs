@@ -273,22 +273,22 @@ try {
       });
       assert.deepEqual(realFailures, [], `${name}: failed network requests: ${JSON.stringify(realFailures)}`);
 
-      // CDP-observed WASM MIME delivery from the expected mount prefix (SIMD on modern Chrome, scalar fallback)
+      // CDP-observed WASM MIME delivery from the expected mount prefix: modern Chrome must compile SIMD without falling back.
       const simdWasmUrl = new URL("./mc_seed_finder.simd.wasm", expectedFinalUrl).href;
       const scalarWasmUrl = new URL("./mc_seed_finder.wasm", expectedFinalUrl).href;
-      const wasmResponse =
-        responses.find(({ response }) => response.url === simdWasmUrl)?.response ??
-        responses.find(({ response }) => response.url === scalarWasmUrl)?.response;
-      assert.ok(wasmResponse, `${name}: Chrome did not record ${simdWasmUrl} or ${scalarWasmUrl}`);
-      assert.equal(wasmResponse.status, 200, `${name}: expected 200 for ${wasmResponse.url}`);
+      const wasmResponse = responses.find(({ response }) => response.url === simdWasmUrl)?.response;
+      assert.ok(wasmResponse, `${name}: Chrome did not record ${simdWasmUrl}`);
+      assert.equal(wasmResponse.status, 200, `${name}: expected 200 for ${simdWasmUrl}`);
       assert.match(
         new Headers(wasmResponse.headers).get("content-type") ?? "",
         /^application\/wasm(?:\s*;|$)/i,
         `${name}: Chrome did not receive application/wasm MIME type`,
       );
-      const loadedWasmAsset = new URL(wasmResponse.url).pathname.endsWith("mc_seed_finder.simd.wasm")
-        ? "mc_seed_finder.simd.wasm"
-        : "mc_seed_finder.wasm";
+      assert.equal(
+        responses.some(({ response }) => response.url === scalarWasmUrl),
+        false,
+        `${name}: SIMD-capable Chrome unexpectedly fell back to ${scalarWasmUrl}`,
+      );
 
       // Verify the scalar fallback endpoint is also served cleanly with application/wasm MIME type.
       const fallbackCheck = await fetch(scalarWasmUrl);
@@ -316,7 +316,7 @@ try {
         "search-runner.mjs",
         "search-worker.mjs",
         "wasm-abi.mjs",
-        loadedWasmAsset,
+        "mc_seed_finder.simd.wasm",
       ]) {
         const expectedPath = `${mountPrefix}${asset}`;
         const match = appRequests.find((r) => r.pathname === expectedPath && r.status === 200);

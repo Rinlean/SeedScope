@@ -19,12 +19,14 @@ function trackCompilation() {
   WebAssembly.compileStreaming = function (source) {
     const started = performance.now();
     const ready = compile.call(this, source);
-    ready.then(() => {
+    ready.then(async () => {
       const finished = performance.now();
       const navigation = performance.getEntriesByType("navigation")[0];
+      const resolved = await Promise.resolve(source).catch(() => null);
       window.__wasmCompile = {
         coldLoadMs: Math.max(navigation.loadEventEnd, finished),
         wasmCompileMs: finished - started,
+        compiledUrl: resolved?.url ?? null,
       };
     }, (error) => {
       window.__wasmCompile = { error: error.message };
@@ -110,11 +112,9 @@ try {
 
   const simdWasmUrl = new URL("./mc_seed_finder.simd.wasm", pageUrl).href;
   const scalarWasmUrl = new URL("./mc_seed_finder.wasm", pageUrl).href;
-  const wasm =
-    responses.find(({ response }) => response.url === simdWasmUrl) ??
-    responses.find(({ response }) => response.url === scalarWasmUrl);
-  assert.ok(wasm, `Chrome did not record a response for ${simdWasmUrl} or ${scalarWasmUrl}`);
-  assert.equal(wasm.response.status, 200, `Expected HTTP 200 for ${wasm.response.url}`);
+  const wasm = responses.find(({ response }) => response.url === simdWasmUrl);
+  assert.ok(wasm, `Chrome did not record a response for ${simdWasmUrl}`);
+  assert.equal(wasm.response.status, 200, `Expected HTTP 200 for ${simdWasmUrl}`);
   assert.ok(
     !cached.has(wasm.requestId) && !wasm.response.fromDiskCache && !wasm.response.fromServiceWorker &&
       !wasm.response.fromPrefetchCache,
@@ -122,10 +122,16 @@ try {
   );
   const wasmMime = new Headers(wasm.response.headers).get("content-type");
   assert.match(wasmMime ?? "", /^application\/wasm(?:\s*;|$)/i, "Chrome did not receive application/wasm MIME type");
-  const wasmVariant = wasm.response.url === simdWasmUrl ? "simd" : "scalar";
+  assert.equal(
+    responses.some(({ response }) => response.url === scalarWasmUrl),
+    false,
+    `SIMD-capable Chrome unexpectedly fell back to ${scalarWasmUrl}`,
+  );
+  const wasmVariant = "simd";
 
   const out = result.value;
   assert.ok(out.compilation && !out.compilation.error, `WASM compilation failed: ${out.compilation?.error ?? "no streaming compilation observed"}`);
+  assert.equal(out.compilation.compiledUrl, simdWasmUrl, `Expected streaming compile of ${simdWasmUrl}, got ${out.compilation.compiledUrl}`);
   assertKnownSearches(out, pageUrl.href);
   assert.ok(workerSessions.length >= 2, "Expected to monitor at least two dedicated workers");
   const summarize = ({ rows, workersCompleted, clickToResultsMs }) =>

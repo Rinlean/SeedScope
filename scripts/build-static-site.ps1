@@ -3,9 +3,10 @@
 Builds a self-contained static SeedScope web bundle using relative asset paths.
 
 .DESCRIPTION
-Compiles mc_seed_finder.wasm via scripts/build-wasm.ps1 (unless -WasmPath is provided)
+Compiles mc_seed_finder.wasm (scalar fallback) and mc_seed_finder.simd.wasm (+simd128)
+via scripts/build-wasm.ps1 (unless -WasmPath and -SimdWasmPath are provided)
 and stages the runtime HTML, CSS, JavaScript, Web Worker modules, MPL and Cubiomes MIT licenses,
-and .wasm binary into a clean static output directory compatible with root domains
+and .wasm binaries into a clean static output directory compatible with root domains
 (Cloudflare Pages, Cloudflare Workers Static Assets) and subpath hosts (GitHub Pages).
 
 .PARAMETER OutDir
@@ -16,8 +17,12 @@ Path to the WASI SDK directory. Defaults to $env:WASI_SDK_PATH or auto-detection
 under target/wasi-sdk-*.
 
 .PARAMETER WasmPath
-Optional path to an already-built mc_seed_finder.wasm binary. When supplied,
-skips invoking scripts/build-wasm.ps1.
+Optional path to an already-built scalar mc_seed_finder.wasm binary. When supplied,
+skips invoking scripts/build-wasm.ps1 for the scalar build.
+
+.PARAMETER SimdWasmPath
+Optional path to an already-built SIMD mc_seed_finder.simd.wasm binary. When supplied,
+skips invoking scripts/build-wasm.ps1 -Simd for the SIMD build.
 
 .PARAMETER Verify
 Runs scripts/verify-static-site.mjs against the staged output before publishing.
