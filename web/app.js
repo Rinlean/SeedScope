@@ -791,15 +791,20 @@ function formatRecipeSummary(config) {
   const {mode, version, spawnRadius, hutRadius, centerBiome, maxResults, maxTimeSeconds} = config;
   const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
   const centerBiomeLabel = centerBiome ? `Center biome ${centerBiome} at Y=64` : "Any center biome";
-  const limitLabel = maxResults ? ` · Limit ${maxResults} match${maxResults === 1 ? "" : "es"}` : "";
-  const timeLimitLabel = maxTimeSeconds ? ` · Time limit ${maxTimeSeconds}s` : "";
   const targetLabel = config.targetKind === "custom"
     ? `${config.target.dimension} input (${config.target.x}, ${config.target.z})`
     : config.targetKind === "spawn" ? "Estimated spawn" : "Origin";
-  const modeLabel = mode === "general"
-    ? `General · ${targetLabel}`
-    : `${cluster} · ${targetLabel} · Target radius ${spawnRadius} blocks · Hut radius ${hutRadius} blocks · ${centerBiomeLabel}`;
-  return [`Java Edition ${version} ${config.conditions.some(row => row.dimension === "nether") ? "Overworld + Nether" : "Overworld"} · ${modeLabel}`, ...config.conditions.map(describeRow)].join(" · ") + limitLabel + timeLimitLabel;
+  const scope = config.conditions.some(row => row.dimension === "nether") ? "Overworld + Nether" : "Overworld";
+  const parts = [
+    `Java Edition ${version} (${scope})`,
+    ...(mode === "general"
+      ? [`General around ${targetLabel}`]
+      : [`${cluster} around ${targetLabel}`, `Target radius ${spawnRadius} blocks`, `Hut radius ${hutRadius} blocks`, centerBiomeLabel]),
+    ...config.conditions.map(describeRow),
+  ];
+  if (maxResults) parts.push(`Limit ${maxResults} match${maxResults === 1 ? "" : "es"}`);
+  if (maxTimeSeconds) parts.push(`Time limit ${maxTimeSeconds}s`);
+  return parts.join(" — ");
 }
 
 function surroundIdentity(config) {
@@ -1238,10 +1243,10 @@ function formatSessionTitle(config) {
     head = `${hutLabel} (${config.spawnRadius}/${config.hutRadius})` + (rows.length ? ` +${rows.length}` : "");
   }
   if (rows.some(row => row.dimension === "nether" || (row.structure && row.biomes?.length))) {
-    const prefix = config.mode === "general" ? "" : head + " · ";
-    head = prefix + rows.map(describeRow).join(" · ");
+    const prefix = config.mode === "general" ? "" : head + "; ";
+    head = prefix + rows.map(describeRow).join("; ");
   }
-  return `${head} · ${target} · Java ${config.version}`;
+  return `${head} — ${target} (Java ${config.version})`;
 }
 
 function renderSavedSessions() {
@@ -1268,7 +1273,7 @@ function renderSavedSessions() {
 
     const meta = document.createElement("div");
     meta.className = "session-item-meta";
-    meta.textContent = `Start ${session.config.startSeed} · ${session.scanned.toLocaleString()}/${session.config.count.toLocaleString()} seeds · ${session.results.length.toLocaleString()} match${session.results.length === 1 ? "" : "es"}`;
+    meta.textContent = `Start ${session.config.startSeed}, ${session.scanned.toLocaleString()}/${session.config.count.toLocaleString()} seeds, ${session.results.length.toLocaleString()} match${session.results.length === 1 ? "" : "es"}`;
 
     const actions = document.createElement("div");
     actions.className = "session-item-actions";
@@ -2520,7 +2525,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("inspection-back").href = fromFavorites ? "#favorites" : button?.id ? "#" + button.id : "#results";
   $("inspection-back").textContent = fromFavorites ? "Back to favorites" : "Back to selected result";
   $("copy-seed-status").textContent = "";
-  $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map starts at Y=64";
+  $("inspection-recipe").textContent = formatRecipeSummary(config) + " — Map starts at Y=64";
   const estimatedSpawn = config.targetKind === "spawn";
   const nether = config.target?.dimension === "nether";
   const targetDetail = $("inspection-target");
@@ -2635,7 +2640,8 @@ $("edit-range").onclick = () => {
 };
 $("reopen-session").onclick = () => {
   restoreSession(previousMatches());
-  $("view-matches").focus();
+  const target = $("view-matches").getClientRects().length ? $("view-matches") : $("expand-results");
+  target.focus();
 };
 $("view-matches").onclick = () => {
   $("results").dispatchEvent(new Event("expanded"));

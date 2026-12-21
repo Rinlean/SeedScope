@@ -58,10 +58,12 @@
       "XghXtffftpffXbhX", "XgbXffftpaffXbhX", " XgXfffappffXbX",
       " XgbXXXXXXXXbhX", "  XghhhhhhhbgX", "   XXghhhhgXX", "     XXXXXX",
     ]);
-    const icon = document.createElement("link");
+    const existing = document.getElementById("favicon") || document.querySelector('link[rel~="icon"]');
+    const icon = existing || document.createElement("link");
     icon.rel = "icon";
+    icon.type = "image/png";
     icon.href = canvas.toDataURL();
-    document.head.append(icon);
+    if (!existing) document.head.append(icon);
 
   }
 
