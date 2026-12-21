@@ -1,177 +1,117 @@
-# Roadmap
+# SeedScope Master Development Plan (v1.0 & Beyond)
 
-[Verification guide](verification.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md) · [Launch plan](launch-plan.md)
+[Verification guide](verification.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md)
 
-## Status
+## Shipped Baseline (Milestones 1–9 · WASM ABI v15)
 
-As of 17 December 2026, the [public app](https://seedscope-ahc.pages.dev/) searches Java 1.21.1 and 1.21.4 Overworld seeds in browser workers. The Rust CLI and loopback server provide the native reference. The static release was checked on desktop Chrome, mobile emulation and a Poco F5 running Fennec.
+SeedScope searches Minecraft Java 1.21.1 and 1.21.4. The Rust CLI and loopback HTTP API provide the native reference for the browser’s [WASM workers](../web/). The [verification guide](verification.md) distinguishes local parity and UI checks from checks on the [public build](https://seedscope-ahc.pages.dev/).
 
-On 18 December 2026 the [public browser check](verification.md#public-browser-checks) confirmed that [General mode](usage.md#general-searches) runs without huts. The Java 1.21.4 village preset returned seeds 2 and 3 in the range 0–7. The check also covered double-hut inspection on seed 2120.
+- **Search and inspect.** Run General searches without huts, find Double or Quad Witch Huts, or inspect a single seed. Choose origin, custom coordinates or estimated spawn. Inspection distinguishes qualifying starts from other map pins.
+- **Combine conditions.** Count or cluster seven Overworld structures (village, igloo, pillager outpost, ocean monument, woodland mansion, ancient city and trial chambers) and three Nether structures (fortress, bastion and ruined portal). Combine Overworld and Nether rules, filter by Nether biomes and measure biome coverage around a fortress.
+- **Measure the landscape.** Search for nearby biomes, diversity, connected Overworld biome areas and islands. Spline-based `height`, `elevation` and `flatness` measure estimated terrain. Consult the [accuracy limits](architecture.md#accuracy-and-coverage) before planning a build.
+- **Plan farms.** Inspect slime-chunk clusters and shared 24/128-block AFK rings. The Overworld multi-structure planner fits supported fixed footprints around a common AFK point. Check vertical distances, spawning conditions and any core-only footprints in game.
+- **Keep and compare finds.** Pause, resume or extend a scan, restore saved sessions, keep persistent favorites, pin a comparison and export CSV. **Share result** preserves the inspected seed and evaluated recipe. **Share search** sends the current draft. Storage diagnostics help explain local persistence problems.
 
-### Cartographer’s Workshop
+Use the [vanilla fixtures](../tests/known_seeds/) to check generation claims and the [nearby-biome probe](../spikes/nearby-biome/README.md) to reproduce sampling and radius boundaries.
 
-The [Workshop](usage.md#cartographers-workshop) includes a first-visit example, Daylight and Candlelight themes, two map styles, rulers, seed filtering and sorting, previous/next inspection and temporary comparison pins. [Workshop checks](verification.md#workshop-checks) cover the distinction between a displayed example and actual matches.
+## Product Vision & UX Principle
 
-### Composable conditions verified locally
+A casual seed hunter should be able to choose a preset, run it and explain why a world qualifies. A technical farm planner should be able to edit that same recipe in detail. Start with Presets and an editable Natural-Language Recipe Summary. Keep technical and farm sections collapsible, with active conditions visible in the summary even when collapsed.
 
-The CLI, loopback server and browser workers accept ordered [condition rows](architecture.md#ordered-conditions). The editor includes a villages-near-spawn preset and restores the last accepted settings. Local Chrome checks covered 22 browser scenarios, repeated rows through sharing and storage, and keyboard editing at desktop and mobile widths. The Rust tests compared all biome rules, shapes and spacings with scalar samples on both profiles. See [local verification](verification.md#local-verification).
+Preserve the `#spyglass` mark, Minecraft structure sprites and [Pixelarticons 2.4.2 (MIT)](design-references/pixelarticons/LICENSE) for Minecraft goals and landmarks. Use 16px Lucide inline SVGs for quiet UI chrome. Keep `web/` free of a frontend build step, retain license notices and preserve existing URLs and `localStorage` data across upgrades.
 
-The production biome radius stays at 128 blocks. One full 2,048-block square took 8.2 seconds [natively](../spikes/nearby-biome/README.md) and 10.6 seconds [in WASM](../spikes/nearby-biome/wasm.md). Both measurements used step 1 and include all 16,785,409 samples.
+## Phase 1 — Living World Scope UI/UX Redesign + Issue #21
 
-## Next work in order
+Follow the [interactive reference](design-references/living-world-scope.html) and local OpenSpec change `redesign-workshop-v2-2-layout`. Keep the live world canvas full-bleed behind frosted floating instrument pods. Preserve equal block scale on both axes as panels resize.
 
-Keep search, inspection and comparison in one workspace. A player should be able to describe a site, see why a seed qualifies and compare it with another candidate without rebuilding the recipe. Add a new filter or map layer when it helps answer a concrete player question.
+1. Offer **Overworld Noon Light** and **Midnight Scope Dark** through a clearly labeled segmented **Light / Dark** toggle. Show the selected state in both themes.
+2. Anchor a four-step first-visit walkthrough to the recipe, telemetry, specimen strip and theme controls. Allow skipping and reopening through **Guide**. Distinguish example worlds from completed searches.
+3. Reveal detailed rules on demand. Hovering a landmark draws a bearing vector and shows distance and direction. Make the same information available by focus and touch.
+4. Give every result a **Biome Strata** preview in the specimen strip. Expand to the full ledger for filtering, pinning and comparison. Preserve selection, scroll position and focus when returning from inspection.
+5. At widths ≤ 900px, keep all baseline actions reachable and the map usable. Check phone layouts, laptop layouts, keyboard navigation and both themes with real searches, saved sessions and existing links.
 
-For each rule, define what counts as a match and show the measurement in the inspector. Provide a reproducible example, verify generation against [versioned Minecraft worlds](verification.md#verify-a-search-rule) and replay the same recipe in native and browser builds. Record [where the expected values came from](verification.md#sources-of-evidence).
+Run the [cross-phase gates](#cross-phase-verification-gates) and verify the walkthrough and toggle on desktop and mobile. After acceptance, close [Issue #21](https://github.com/Rinlean/SeedScope/issues/21) and archive `openspec/changes/redesign-workshop-v2-2-layout`.
 
-### UI/UX research before implementation
+## Phase 2 — Engine Performance & Coverage Upgrades (Pre-v1.0)
 
-**Proposed baseline — [Workshop V2.2](design-references/workshop-first-v2-2.html).** The [reference review and mockup comparisons](design-references/first-search.md) favor keeping the Workshop, with guidance inside the recipe panel, a rectangular map, a compact inspector and a results drawer. No independent players have tested the design yet. Reopen the layout decision only if testing reveals a problem that smaller changes cannot solve.
+### 2A. Production estimated-spawn prefilter
 
-**20 December 2026 · Study deferred.** Participants are unavailable. Milestone 1 was implemented from [Workshop V2.2](design-references/workshop-first-v2-2.html) and the [production inventory](design-references/production-feature-inventory.md) and verified locally ([local verification](verification.md#local-verification)).
+Promote the [estimated-spawn prototype](../spikes/estimated-spawn/README.md) for eligible hut searches. Expand the origin radius by 2,576 blocks to cover the estimator’s 2,048-block first pass, 512-block refinement and chunk-center snap. Re-evaluate survivors against each seed’s estimated spawn. Fall back to the full scan wherever the bound is unproven.
 
-The V2.2 dry run at 1366×768 and 390×844 returned seeds 2 and 3, kept the three-village result separate from the five-village draft and restored the phone list position. Sharing was simulated. Verify real links in clean tabs and check physical phones separately. When participants are available, use the [private study](launch-plan.md#private-comparison) to check whether players can explain a match, compare worlds and predict what each link opens.
+Require bit-identical ordered results, including coordinates, against an unfiltered scan. Repeat the Java 1.21.4 benchmark on seeds 0–9,999 with target radius 512 and hut radius 128. The single-worker prototype returned the same 14 matches with 279 estimates in 1.30 seconds versus 24.8 seconds. Treat these timings as a reference for local comparison.
 
-#### Production capabilities to preserve
+### 2B. WASM SIMD and worker throughput
 
-| Area | Check in the redesigned Workshop |
+Benchmark `+simd128` and `wasm-opt` separately against scalar WASM. Tune worker counts and batch sizes on desktop and phone. Record module size, startup time, seeds per second and pause latency for the same recipes and ranges. Ship only repeatable gains that preserve parity, result order and responsiveness. Retain a compatible fallback.
+
+### 2C. Newer Java versions and WASM ABI v16
+
+Evaluate Java 1.21.5+ against the latest upstream Cubiomes. Pin the tested revision and update the Rust and browser sides of ABI v16 together. Require vanilla-verified positive and rejected [known seeds](../tests/known_seeds/) for each added version, rerun existing profiles and enable only verified combinations.
+
+## Phase 3 — v1.0 Launch Readiness, Media Refresh & Public Pilot
+
+Refresh the README, screenshots, [walkthrough](assets/walkthrough.mp4) and [comparison image](assets/comparison.png) in `docs/assets/` using the working Living World Scope build. Follow the [media guide](media.md). Keep public promotion on hold until the release candidate passes the checks below.
+
+### Pre-launch readiness
+
+- [ ] Run the [first-visit study](#first-visit-study). Resolve and retest incorrect explanations, recovery failures and misdirected links.
+- [ ] Check both themes on a laptop and physical phone. Test touch, zoomed text, keyboard focus and screen-reader announcements for completion and filtering with NVDA or VoiceOver.
+- [ ] On Java 1.21.4, search seeds 0–7 for three villages within 1,024 blocks of estimated spawn. Expect seeds 2 and 3. Confirm seed 2 has four qualifying centers and compare it with seed 3.
+- [ ] With seed 2 selected, change the minimum to five without rerunning. Open each link in a clean session. **Share result** must restore seed 2 with the three-village rule. **Share search** must load five. Rerunning the edited range should return no matches.
+- [ ] Repeat the original village search over seeds 0–127. Expect 67 matches. Select seed 2 and filter by `3`. Confirm 10 of 67 remain, seed 2 stays mapped and clearing the filter restores the list.
+- [ ] Reproduce both the village example and double huts on seed 2120 on the public build and in vanilla. For huts use origin, target radius 512 and hut radius 128. Verify the shared link independently. Record version, settings, coordinates, limitations and in-game captures.
+- [ ] Test the in-app feedback and mismatch route. Ask for version, seed, recipe, expected behavior and observed result.
+- [ ] Check refreshed media and links against the release candidate. Optionally tag `v1.0.0` with release notes and tested downloads.
+
+### First-visit study
+
+Invite five to eight first-time users across desktop and physical phones, including casual and technical players. Start fresh with the guide closed. Give one prompt at a time without coaching. Retest recurring problems with fresh participants where possible.
+
+| Player prompt | What to observe |
 | --- | --- |
-| Search | Both supported Java profiles, General mode, double and quad huts, origin, estimated spawn, custom X/Z, ordered and repeated conditions, ranges, workers and limits. |
-| Map | Accurate coordinates and rulers, pan and zoom, interactive pins, individual structure layers, biome highlighting, map styles, pixel artwork and both lighting themes. |
-| Results and recovery | Local browser execution, pause and restore, saved sessions, persistent favorites, comparison pins, filtering, sorting, keyboard navigation, CSV export and existing recipe links. |
-| Accessibility | Visible focus, labeled controls, keyboard return to the selected row, status announcements and meaningful selected and expanded states. |
+| “What are you looking at? What has happened so far?” | Distinguishes the example from a completed personal search. |
+| “Find a world with villages near spawn.” | Identifies the Java version, starts the appropriate search within 60 seconds and notices completion without help. |
+| “Pick a world. Why does it qualify?” | Explains the qualifying count, minimum and radius, and recognizes that spawn is estimated. |
+| “Look at another world and decide which you prefer.” | Gives a concrete reason and returns to the same place in the list on a phone. |
+| “How would you play in this world?” | Finds the seed, identifies the matching Java version and explains how to use the coordinates. |
+| “Try another search, then send a friend the first world.” | Recovers the first search without rebuilding it. Predicts which seed and settings a recipient would receive. Verify delivery on the working build. |
 
-### 1. Find and explain a first village world
+Record device, build, first wrong turn, time to start, help given, completion and the player's own explanation. The 60-second target is provisional. Report outcomes by device with participant counts. Investigate recurring failures before widening promotion, especially a mistaken match count or a link to the wrong search.
 
-**Verified locally & deployed (participant study deferred).** Start with one complete journey through the Workshop. The [first-visit review](launch-plan.md#what-the-review-found) found that the map can show more villages than qualify and that a changed draft can be shared alongside an older result. Address those risks before adding more choices to the editor.
+### Four-week public pilot
 
-- **Start.** Preview seed 2 for villages and 2120 for double huts. Label each as an example before the first scan. Keep the evaluated world visible when editing a completed search. Make “Villages near spawn” and the supported Java versions visible without opening a menu. Keep witch hut farms and custom conditions easy to reach. Put seed ranges, worker settings and limits under advanced controls.
-- **Find.** Keep progress and completion visible beside the search action. On a phone, take players from the match count to the results, open the selected world at its summary and return to the same list position. For zero matches, offer to widen the radius or change the range without guessing why the search failed.
-- **Explain.** Show how many village centers qualified, the minimum required, the radius and the nearest qualifying village's distance and coordinates. Identify estimated spawn and explain that terrain can change actual spawn. Highlight qualifying pins and keep unrelated layers optional. Label any map-wide totals separately.
-- **Compare.** Offer collapsed, preview and expanded results. Show the nearest village distance and qualifying count. Keep the selected world visible when filtered out, show the visible and total counts and offer to clear the filter. Preserve the active phone tab when stepping between seeds.
-- **Inspect.** Fit the map to its rectangular panel without distorting distances. Group layers in the map toolbar, place comparison beside the selected seed and keep additional coordinates expandable. Preserve the seed, target and view when panels reopen.
-- **Share.** Offer **Share result** for the selected seed, Java version, evaluated settings and coordinates, and **Share search** for the current draft. Make the difference visible when settings change. Include brief instructions for using the seed in Minecraft Java.
+| Week | Action | What to learn |
+| --- | --- | --- |
+| 1 | Prepare three reproducible finds. Lead with an in-game image, then show how to repeat the search. Record baseline traffic if available. | Can another player reproduce each find from the post? |
+| 2 | Try one seed showcase in r/minecraftseeds. Address early problems before a separate farm-focused post in r/technicalminecraft. | Which players try a search, and where do they get stuck? |
+| 3 | Turn the clearest example into a short video. Invite dream-world requests and reproduce a few within supported versions. | Which requests are hard to express with today's controls? |
+| 4 | Group reports by frequency and impact. Publish a short follow-up with fixes and remaining limits where allowed. | Expand outreach, revise the examples or pause to fix the main obstacle? |
 
-**Design checks** — Refine spacing, pixel headings, field labels and touch targets in both themes. Explain estimated spawn, radius and AFK where players encounter them. Test keyboard and tap alternatives to dragging, focus restoration, enlarged text and screen-reader announcements of completion and filtered counts.
+Check each community's current rules on self-promotion, links and flair. Ask moderators when unclear. Disclose that you maintain SeedScope. Share only where invited or permitted. Consider Minecraft Discord channels for follow-up and Rust or open-source communities for a separate engineering write-up about browser workers and verification.
 
-**Acceptance** — Run the Java 1.21.4 village preset over seeds 0–7. Expect seeds 2 and 3. For seed 2, the four centers within 1,024 blocks of estimated spawn (−24, 8) are now verified against Java 1.21.4 and 1.21.1 in [tests/known_seeds/java-1.21.4.md](../tests/known_seeds/java-1.21.4.md#seed-2-villages-near-estimated-spawn) (with saved-world spawn (−32, 66, 0) and nearest excluded village at 1,027.12 blocks). Change the minimum from three to five. Before rerunning, verify that sharing the result still reproduces seed 2 under the original rule. Run the edited search and expect no matches. Repeat the [first-visit tasks](launch-plan.md#first-visit-study) and confirm that the double-hut search still finds seed 2120.
+Record weekly reproductions, confusing steps, accuracy reports, requests and changes by channel. Count visits and completed searches separately if available. Keep seeds and recipes out of analytics.
 
-### 2. Explore and explain any single seed
+## Phase 4 — Post-v1.0 Exploratory Roadmap
 
-**Verified locally.** Why did this seed miss my village requirement? Players can enter any signed 64-bit seed via **Check a seed** or select a match, then inspect every condition in the evaluated recipe without short-circuiting. Both the loopback API (`GET /api/inspect`) and browser WASM (`wasm_inspect`) return the resolved target (distinguishing estimated spawn from fixed Origin/Overworld/Nether coordinates), hut-cluster gate status, per-condition pass/miss outcomes, eligible and nearest-excluded structure distances, thresholds, and sampling limits. Editing the draft leaves the evaluated seed and breakdown intact with **Restore last run**, and saved sessions are named after their conditions, target, and Java version so identically ranged searches stay distinguishable and independently recoverable.
+### 4A. End dimension support
 
-**Acceptance** — Test a village center exactly on the radius, then shrink the radius by one block. Explain both outcomes. Changing a draft must leave the previous result and its explanation intact. Restore two similarly configured searches and check that each recovers its own settings and results.
+Investigate End biome and structure generation, dimension-specific coordinates and map inspection. Establish vanilla fixtures and native/browser parity before exposing search controls.
 
-### 3. Measure connected biomes and islands
+### 4B. Bedrock Edition feasibility and support
 
-**Verified locally.** Can I start in a large forest, or reach one within walking distance? Let players choose whether a patch must contain the target or intersect a nearby circle. The local editor, engine and workers support both scopes and island size filters with ABI v10. [Vanilla samples and saved-world checks](../tests/known_seeds/connected-areas.md) agree with the tested decisions on both Java profiles despite minor Cubiomes differences at biome boundaries. Selecting a result or favorite measures each area at Y=64. The inspector labels lower bounds and shows the sampling limit.
+Assess available generation libraries, licensing and version coverage. Validate candidate features against Bedrock worlds independently of Java fixtures. Decide which features can be supported reliably before committing to an edition selector.
 
-At Y=64, count side-connected blocks across the selected biomes. One chunk of area equals 256 blocks. Follow a patch outside the search circle within a 257 × 257 sample. Oceans bound island estimates and rivers connect land. Show a proven minimum as a lower bound. If the sample ends before the rule can be decided, report an incomplete measurement.
+## Cross-Phase Verification Gates
 
-**Acceptance** — Check one-block intersections, mixed paths, diagonal contact and incomplete islands. Verify a passing and rejected case in each supported Java version. Show the estimate and sampling limits in the inspector. Measure search time and cancellation latency with each filter, both and neither.
+Run from the repository root. Check the public deployment after publishing the candidate.
 
-### 4. Continue a search and compare results
-
-**Verified locally.** Players can extend `max_results`-capped and `max_time`-capped searches with a fresh budget (both live and after restoring a saved session) from the exact next unchecked 64-bit seed boundary with zero gaps, zero duplicates, and preserved favorites across both browser WASM Workers and the local loopback runner. Single-seed inspection (`crate::recipe::inspect_seed`, `/api/inspect`, `wasm_inspect`) exposes the resolved target/spawn biome at `Y=64` and measured enclosing cluster radius, feeding a shared cached measurement pipeline across the Inspector, pinned comparison, and asynchronous cancellable ledger sorting (67-row biome sort measured at 248–292 ms across WASM and loopback). Keyboard navigation (`ArrowUp`/`ArrowDown`/`Home`/`End`, `[` / `]`, `Alt+Arrow*`) and **Copy visible** follow the filtered, sorted visible order with exact signed 64-bit digits while **Export CSV** retains full scan order. A collapsible **Storage & diagnostics** panel handles unavailable storage and malformed data, lets players review non-sensitive JSON diagnostics before copying or exporting, and resets only the affected storage slice (`sessions`, `favorites`, or `workspace`).
-
-**Acceptance** — Compare a restored, extended scan with one uninterrupted scan. Check for gaps and duplicates. Compare the displayed measurements with the inspector and measure the cost on a large result set. Verify that keys and copy follow the visible order while CSV retains the full scan order. Test recovery with unavailable storage and malformed data. Let players review diagnostics before exporting and reset only the affected data.
-
-### 5. Expand feature and generation coverage
-
-**Verified locally.** Structure count and cluster conditions support optional biome restrictions validated against each structure's dimension and Java profile. Verified structure coverage spans 7 Overworld structures (`village`, `igloo`, `pillager_outpost`, `monument`, `mansion`, `ancient_city`, `trial_chambers`) and 3 Nether structures (`fortress`, `bastion`, `ruined_portal_n`), documented in the [capability table](architecture.md#capability-table) and [dimension-and-features fixtures](../tests/known_seeds/dimension-and-features.md) (`desert_pyramid` and `jungle_pyramid` remain excluded). Recipes support Nether biome generation and joint Overworld + Nether conditions with distances in each dimension's own blocks (`overworld / 8` for Nether), while the Workshop map inspector provides **Overworld** / **Nether** dimension and `Y` height controls over WASM ABI v11 and loopback HTTP. Unsupported options (End dimension, Nether connected areas, `pale_garden` on Java 1.21.1, and excluded pyramids) stay unavailable with clear explanations.
-
-**Acceptance** — For every enabled combination, publish positive and rejected fixtures. Exercise a cross-dimension recipe where only one dimension passes. Keep unsupported controls unavailable and explain why.
-
-### 6. Verify terrain measurements
-
-**Verified locally (Cubiomes spline surface provider).** SeedScope exposes Overworld approximate surface heights via Cubiomes `mapApproxHeight` (`np[NP_DEPTH] / 76.0` at 1:4 quart-block coordinates, sea level ≈ `Y=63`) for Java 1.21.1 and 1.21.4 across native Rust, loopback HTTP, and browser WASM (`ABI v12`). Players can add **Point height** (`height`), **Median elevation** (`elevation`, radius 4–128 blocks), and **Terrain flatness** (`flatness`, spread `max - min` over the inclusive quart-block circle) conditions in Overworld recipes (unavailable in the Nether with explanation), inspect measured values and sample counts in the Inspector, and compare or sort results by height, median elevation, or spread. The height convention, 1:4 quart-block sampling grid, flatness formula, and coast/mountain/plains boundary fixtures are published in [docs/architecture.md](architecture.md#capability-table) and [tests/known_seeds/terrain-measurements.md](../tests/known_seeds/terrain-measurements.md) (noting that `mapApproxHeight` is a spline estimate and live in-game world error logs remain tracked separately).
-
-**Acceptance** — Compare coast, mountain and plain samples with generated worlds. Record errors and check thresholds on both sides of the boundary.
-
-## Exploratory work
-
-Bedrock support depends on finding a suitable generation provider and independently checking biomes, features, spawn and terrain.
-
-### Farm planning beyond witch huts (sequenced)
-
-Farm planning beyond witch huts shares one unifying concept — verifiable spawning geometry paired with horizontal 24-block no-spawn / 128-block despawn AFK rings — sequenced by verification risk:
-
-- **7. Slime-chunk clusters & shared AFK rings (Phase A — deployed & verified).** Implements exact Java 1.21.1/1.21.4 `WorldgenRandom.seedSlimeChunk` cluster search (`slime_cluster`, Overworld-only, `minimum` `1..=64`, `radius` `16..=512`, `cluster_radius` `16..=128`) across native Rust, loopback HTTP, and browser WASM (`ABI v13` tag 10), an Overworld **Slime chunks** map overlay (disabled in the Nether), Inspector breakdown, pinned comparison, ledger sorting by measured radius, and shared 24-block no-spawn / 128-block despawn horizontal AFK reference rings for both witch-hut and slime-cluster inspection. Documented in [docs/architecture.md](architecture.md#capability-table) and [tests/known_seeds/slime-chunks.md](../tests/known_seeds/slime-chunks.md).
-- **8. Structure-surround biome filtering (Phase B — deployed & verified).** Extends Nether `fortress` `count` rows with an optional `surround` coverage predicate (`radius` `1..=128`, `minimum_percent` `1..=100`, nonempty Nether `biomes`, exact integer `100 × hits ≥ minimum_percent × total` at `Y=64`, WASM `ABI v14` tag `11 | 128`, shared `4,166,073` positions/seed preflight ceiling) across native Rust, loopback HTTP, and browser WASM, with Inspector `nearestQualifying` / `nearestCoverageMiss` evidence, Nether `Y=64` map ring, and explicit single-slice / no-crossroad limitations. Documented in [docs/architecture.md](architecture.md#capability-table) and [tests/known_seeds/dimension-and-features.md](../tests/known_seeds/dimension-and-features.md#fortress-surround-biome-coverage-fixtures-y--64).
-- **9. Fixed-footprint multi-structure AFK planner (Phase C — deployed & verified).** Java 1.21.1 and 1.21.4 support 2–4 Overworld structures around one AFK point. Exact horizontal footprints cover rotated 7 × 9 or 9 × 7 Swamp Huts and 58 × 58 Ocean Monuments. The rotated 15 × 15 Pillager Outpost watchtower core excludes variable jigsaw extensions. Check vertical clearance in game. The Workshop shows matched boxes, AFK rings, and nearest misses. Verified locally and on Cloudflare Pages ([public browser checks](verification.md#public-browser-checks)); see the [verified boundary cases](../tests/known_seeds/fixed-footprint-afk.md) and [ABI v15](architecture.md#wasm-abi-v15).
-
-## Shipped behavior and engineering evidence
-
-- **Recipe.** Start with a hut cluster plus an optional biome at the cluster center. Define coordinate rounding and sampling height. Support origin and custom X/Z, derive region bounds from the search area, and evaluate every eligible cluster until one satisfies the full recipe. Include diagonal double-hut pairs that satisfy the radius rules. Keep quad huts defined as a contiguous 2×2 region square for the initial preset. The native library, CLI, loopback API, and local web app now support custom X/Z and optional center biome sampling.
-- **Village count.** `VillageCountFilter` in `SearchFilters` requires `min_villages` (1–256) and `village_radius` (1–4096 whole Overworld blocks). It counts biome-confirmed villages whose chunk centers fall in the inclusive horizontal circle around the target, confirmed with Cubiomes `isViableStructurePos(Village, ...)`. Java 1.21.1 and 1.21.4 behavior is checked against vanilla fixtures; the loopback API accepts both values as query parameters.
-- **Overworld structure count & clusters.** `StructureCountFilter` generalizes the compatible village filter for `OverworldStructure` values `village`, `igloo`, and `pillager_outpost`, using `structure`, `min_structures` (1–256), and `structure_radius` (1–4096). `StructureClusterFilter` adds confirmed structure clusters (`cluster_structure`, `cluster_count` 2–32, `cluster_radius` 1–4096, and `cluster_search_radius` 1–4096) with a lower-48-bit geometry prefilter and enclosing cluster highlights on the inspection map. Local browser WASM uses ABI v10 with a 116-byte request header. `desert_pyramid` and `jungle_pyramid` remain excluded: vanilla's `SinglePieceStructure.findGenerationPoint` rejects starts whose lowest terrain is below sea level, while Cubiomes' `NP_DEPTH >= 0.48` terrain approximation can produce false positives (seed `28`, region `(1, -1)`, chunk `(49, -15)`). See the verified [Java 1.21.4](../tests/known_seeds/java-1.21.4.md#overworld-igloo-starts) and [Java 1.21.1](../tests/known_seeds/java-1.21.1.md#overworld-igloo-starts) fixtures.
-- **Biome diversity.** `BiomeDiversityFilter` requires `min_biomes` (2–32) and `biome_diversity_radius` (1–128 whole Overworld blocks). It counts distinct biomes at Y=64 inside the closed horizontal circle around the floored resolved target. The loopback API accepts both values as query parameters and batches up to 100 seeds for these searches.
-- **Job.** The loopback app processes bounded seed batches in Rust and shows progress and confirmed results as batches finish. Stop pauses at a completed batch boundary. Continue keeps the recipe and resumes at the next unchecked seed. Search starts a new job with the current settings.
-- **Result inspection.** The selected-result view plots the target, hut centers, and candidate AFK point at a shared block scale. It shows the evaluated edition, version, and recipe. Seed copy and CSV preserve exact signed digits.
-
-### General mode verification
-
-The direct spawn reference checks village pins within 1,024 blocks for seeds 0-7 on both profiles. None qualifies for the default spawn double-hut search. The projected target fixture verifies seed 257 at (4000, 3920). Legacy coverage keeps all 12 default origin double matches over seeds 0 through 9,999, including seed 2120.
-
-On Windows, three release CLI runs of `search 1000 --mode general --threads 4 --min-villages 1 --village-radius 1024` on Java 1.21.4 produced the following measurements. Times are median engine times. Memory is the highest process peak working set reported by Windows across the runs.
-
-| Target | Matches | Time | Peak working set |
-| --- | ---: | ---: | ---: |
-| Origin | 887 | 30.92 ms | 5.86 MiB |
-| Estimated spawn (`--estimated-spawn`) | 915 | 789.28 ms | 6.39 MiB |
-
-The Chrome UI test ran the origin recipe with 500 seeds and one worker. WASM and loopback each returned 442 rows after pause and resume. Pause took 25.6 ms and 28.6 ms respectively. Cancellation through completion of a replacement query took 28.8 ms and 33.7 ms. These single-run UI measurements include 25 ms polling.
-
-### Native performance baseline
-
-Reusing neighboring quad placements reduced median end-to-end engine time from
-617.1 ms to 555.0 ms (10.1%) on Windows with a Ryzen 7 5700X. All 16 ordered
-matches, including coordinates, were identical on every run. A double-hut control
-returned the same 86 matches and measured 437.9 ms before and 427.8 ms after.
-
-To reproduce, build the native executable before and after the quad change
-with `cargo build --release --locked`. Run the builds on separate loopback ports.
-On each build, run one warm-up per query, then alternate build order across five
-trials. Compare the `elapsedSeconds` median and the full `results` arrays.
-
-```text
-/api/search?mode=quad&start_seed=-500000&count=1000000&target_x=-590.5&target_z=308.25&spawn_radius=1024&hut_radius=256&threads=2
-/api/search?mode=double&start_seed=-50000&count=100000&threads=2
+```powershell
+cargo test --locked
+./scripts/build-wasm.ps1 -Test -Ui
+node scripts/verify-wasm-parity.mjs
+./scripts/build-static-site.ps1 -Verify
+node scripts/verify-web-ui.mjs
+openspec validate --all --strict
+git diff --check
+node scripts/verify-static-deployment.mjs
 ```
-
-Start with cheap geometry rejection, reuse placements across nearby checks, and reuse generation state within each worker where valid. Benchmark before and after on the same machine, release build settings, seed intervals, and worker counts. Include common double-hut and rare quad-hut workloads. Record wall time, time to first verified match, CPU time, and the memory metric used.
-
-The vendored Cubiomes lower-48-bit quad generator filters by a three-dimensional
-farm enclosure. Its Barely list and `isQuadBase` both miss a confirmed SeedScope
-match at seed `26298249187672994` with the default origin recipe and a 128-block
-hut radius. The salt-adjusted low 20 bits for its anchor are `0x68739`, and the
-farm enclosure radius is 131.427. All four hut centers lie within 128 blocks of
-the candidate AFK point `(-68, -56)`, and Mojang's 1.21.4 server produced all
-four starts. The native evaluator keeps exhaustive
-coverage for the current recipes. Any future candidate generator needs to cover
-the exact horizontal center rule and preserve the full world-seed biome checks.
-
-**Done when** a reproducible workload improves in wall time or CPU time while producing identical results. Keep cold-start measurements separate from warm scan timings.
-
-### Estimated-spawn feasibility
-
-Computing Cubiomes' estimate for every seed took 24.8 seconds for 10,000
-Java 1.21.4 seeds on one Windows worker. A prototype first checked for a
-biome-confirmed cluster around a broader origin target, then estimated spawn
-only for those seeds and ran the original recipe around each estimate. For
-seeds 0 through 9,999, 512-block target radius, and 128-block hut radius, it
-made 279 spawn estimates and returned the same 14 ordered matches in 1.30
-seconds, with identical coordinates.
-
-For the vendored Java 1.21 profiles, the estimator searches at most 2,048
-blocks from origin, then at most 512 blocks from the first estimate, and
-snaps to a chunk center. A 2,576-block origin bound includes the snap.
-Adding that bound to the target radius keeps every candidate that could pass
-the original radius around estimated spawn. The final evaluation must use
-the per-seed estimate and report it with the result. This check covers the
-estimator's search geometry. Actual in-game spawn also depends on terrain.
-See the [prototype and reproduction commands](../spikes/estimated-spawn/README.md).
-
-
-The [nearby-biome probe](../spikes/nearby-biome/README.md) compares exact
-bulk and per-block sampling and provides a verified radius-boundary fixture.

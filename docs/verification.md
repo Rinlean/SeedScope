@@ -1,6 +1,6 @@
 # Verifying SeedScope searches
 
-[Roadmap](roadmap.md#next-work-in-order) · [User guide](usage.md) · [Accuracy limits](architecture.md#accuracy-and-coverage)
+[Roadmap](roadmap.md) · [User guide](usage.md) · [Accuracy limits](architecture.md#accuracy-and-coverage)
 
 Start with a question a player can check in Minecraft. For example, how many villages are within walking distance of the starting point? Record how SeedScope defines each endpoint before comparing the distance with a generated world.
 
@@ -105,7 +105,7 @@ On 20 December 2026 (Milestone 1 `guide-first-village-search` build):
   - *Results & recovery:* Pause/Stop/Continue (including real paused native server cursor surviving `result_v1` verification without HTTP 409), replacement searches, saved sessions & workspace recovery, corrupt-storage protection, persistent favorites (star, filter, inspect, copy, CSV, remove, clear), temporary comparison pins (hut and General village nearest distance), seed filter + `Starred only` + `BigInt`/distance sort, out-of-filter notice & `Clear filter`, Collapsed/Preview/Expanded drawer states, phone `Recipe`/`Map`/`Inspector` tabs, scrolled-row focus/offset restoration, non-interrupting `About`, and both `Daylight` and `Candlelight` themes.
 - **Accessibility & viewport evidence (20 December 2026, headless Chrome emulation):**
   - Verified visible focus indicators, `aria-pressed` / `aria-expanded` / `aria-selected` / `aria-sort` states, accessible progressbar semantics, single-announcement completion and filter counts, `prefers-reduced-motion: reduce`, and 200% enlarged text reachability in both Daylight and Candlelight themes at desktop (`1366×768`) and emulated phone (`390×844`).
-  - **Unverified gaps (kept separate from emulation):** Physical phone touch ergonomics, manual screen-reader walkthroughs (NVDA/VoiceOver), and first-time player comprehension/discoverability remain unverified until participant testing resumes per [the launch plan](launch-plan.md).
+  - **Unverified gaps (kept separate from emulation):** Physical phone touch ergonomics, manual screen-reader walkthroughs (NVDA/VoiceOver), and first-time player comprehension/discoverability remain unverified until participant testing resumes per [the readiness checklist](roadmap.md#pre-launch-readiness).
 
 On 18 December 2026, 139 release tests passed with one ignored. The Workshop UI passed 22 comparison scenarios across browser workers, the native app and a static page using the loopback API. The static verifier checked all 12 files, including the MPL text, source link and embedded icon notice, under root and subpath hosting. These results describe the local build.
 

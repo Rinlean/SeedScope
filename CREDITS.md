@@ -11,7 +11,7 @@ SeedScope grew out of [Furina-star/mc-seed-finder](https://github.com/Furina-sta
 | Generation library | [Cubiomes](https://github.com/Cubitect/cubiomes) by Cubitect supplies the C code for biome sampling, spawn estimates and structure checks. SeedScope compiles it into both engines. | [MIT](oracle/cubiomes/LICENSE) |
 | Biome colors | The optional Cubiomes colors layer follows [Cubiomes’ palette](oracle/cubiomes/util.c), which credits the [AMIDST biome color table](https://github.com/toolbox4minecraft/amidst/wiki/Biome-Color-Table) as inspiration. | Covered by the Cubiomes notice for the implementation. |
 | Interface icons | [Pixelarticons 2.4.2](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann appears in controls and UI captures. The [HTML](web/index.html) includes the notice. | [MIT](docs/design-references/pixelarticons/LICENSE) |
-| Workshop artwork | SeedScope contributors created the [canvas artwork and favicon](web/workshop-art.js) and [Field atlas decorations](web/coordinate-plot.mjs). The [design library](docs/design-references/index.html) records visual references and icon previews. | The software license does not grant rights to standalone artwork or branding. |
+| Workshop artwork | SeedScope contributors created the [canvas artwork and favicon](web/workshop-art.js) and [Field atlas decorations](web/coordinate-plot.mjs). The [Living World Scope reference](docs/design-references/living-world-scope.html) shows the planned interface. | The software license does not grant rights to standalone artwork or branding. |
 
 ## Rust dependencies
 
