@@ -57,15 +57,13 @@ Run `unslop-anything follow-up` inspecting previously unchecked views (desktop D
 
 ## Phase 2 — Engine Performance & Coverage Upgrades (Pre-v1.0)
 
-### 2A. Production estimated-spawn prefilter
+### 2A. Production estimated-spawn prefilter *(shipped)*
 
-Promote the [estimated-spawn prototype](../spikes/estimated-spawn/README.md) for eligible hut searches. Expand the origin radius by 2,576 blocks to cover the estimator’s 2,048-block first pass, 512-block refinement and chunk-center snap. Re-evaluate survivors against each seed’s estimated spawn. Fall back to the full scan wherever the bound is unproven.
+Promoted from the [estimated-spawn prototype](../spikes/estimated-spawn/README.md) into [src/spawn.rs](../src/spawn.rs) for eligible Double and Quad hut searches across native CLI, loopback HTTP jobs and browser WASM. Expands the origin radius by 2,576 blocks (`2,048 + 512 + chunk-center snap`), checks wide-cluster viability and re-evaluates survivors against each seed’s estimated spawn, returning bit-identical ordered results (`tests/estimated_spawn.rs`, `tests/wasm_abi.rs`).
 
-Require bit-identical ordered results, including coordinates, against an unfiltered scan. Repeat the Java 1.21.4 benchmark on seeds 0–9,999 with target radius 512 and hut radius 128. The single-worker prototype returned the same 14 matches with 279 estimates in 1.30 seconds versus 24.8 seconds. Treat these timings as a reference for local comparison.
+### 2B. WASM SIMD and worker throughput *(shipped)*
 
-### 2B. WASM SIMD and worker throughput
-
-Benchmark `+simd128` and `wasm-opt` separately against scalar WASM. Tune worker counts and batch sizes on desktop and phone. Record module size, startup time, seeds per second and pause latency for the same recipes and ranges. Ship only repeatable gains that preserve parity, result order and responsiveness. Retain a compatible fallback.
+Benchmarked `+simd128` and `wasm-opt -O3` separately against scalar WASM across desktop and emulated phone (`4×` CPU throttle) in [spikes/wasm-throughput/README.md](../spikes/wasm-throughput/README.md). Shipped `mc_seed_finder.simd.wasm` (`+simd128` Rust + C, +8.3% single-thread fixed double huts, +3.1% 4-thread estimated-spawn huts, full 483-case native parity) alongside the compatible `mc_seed_finder.wasm` scalar fallback selected via runtime `WebAssembly.validate` feature detection in `web/search-runner.mjs`. Rejected `wasm-opt -O3` after it regressed biome/Cubiomes throughput by 6–13%. Tuned `NEARBY_BIOME` worker batches from `16 / 4` to `8 / 2`, cutting pause-drain latency by 31–50% while preserving desktop and phone throughput.
 
 ### 2C. Newer Java versions and WASM ABI v16
 

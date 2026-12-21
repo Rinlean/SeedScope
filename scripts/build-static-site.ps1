@@ -29,6 +29,7 @@ param(
     [string]$OutDir,
     [string]$WasiSdk = $env:WASI_SDK_PATH,
     [string]$WasmPath,
+    [string]$SimdWasmPath,
     [switch]$Verify
 )
 
@@ -108,17 +109,37 @@ if ($WasmPath) {
     }
 }
 
+if ($SimdWasmPath) {
+    $simdWasmSource = Resolve-FullPath $SimdWasmPath
+    if (-not (Test-Path -LiteralPath $simdWasmSource -PathType Leaf)) {
+        throw "SIMD WASM binary not found at '$simdWasmSource'."
+    }
+} else {
+    $simdArgs = @{ Simd = $true }
+    if ($WasiSdk) { $simdArgs['WasiSdk'] = $WasiSdk }
+    $simdOutput = & (Join-Path $PSScriptRoot 'build-wasm.ps1') @simdArgs
+    $simdWasmSource = ($simdOutput | Select-Object -Last 1).Trim()
+    if (-not $simdWasmSource -or -not (Test-Path -LiteralPath $simdWasmSource -PathType Leaf)) {
+        throw "scripts/build-wasm.ps1 -Simd did not produce a valid SIMD WASM artifact."
+    }
+}
+
+function Assert-WasmMagic([string]$PathValue) {
+    $wasmHeader = [byte[]]::new(4)
+    $wasmStream = [System.IO.File]::OpenRead($PathValue)
+    try {
+        $bytesRead = $wasmStream.Read($wasmHeader, 0, 4)
+    } finally {
+        $wasmStream.Dispose()
+    }
+    if ($bytesRead -ne 4 -or $wasmHeader[0] -ne 0x00 -or $wasmHeader[1] -ne 0x61 -or $wasmHeader[2] -ne 0x73 -or $wasmHeader[3] -ne 0x6d) {
+        throw "File '$PathValue' is not a valid WebAssembly binary (missing \0asm header)."
+    }
+}
+
 # Validate WebAssembly binary magic header (\0asm) before staging or replacing any existing build.
-$wasmHeader = [byte[]]::new(4)
-$wasmStream = [System.IO.File]::OpenRead($wasmSource)
-try {
-    $bytesRead = $wasmStream.Read($wasmHeader, 0, 4)
-} finally {
-    $wasmStream.Dispose()
-}
-if ($bytesRead -ne 4 -or $wasmHeader[0] -ne 0x00 -or $wasmHeader[1] -ne 0x61 -or $wasmHeader[2] -ne 0x73 -or $wasmHeader[3] -ne 0x6d) {
-    throw "File '$wasmSource' is not a valid WebAssembly binary (missing \0asm header)."
-}
+Assert-WasmMagic $wasmSource
+Assert-WasmMagic $simdWasmSource
 
 $webAssets = @(
     'index.html',
@@ -165,6 +186,7 @@ try {
     [System.IO.File]::WriteAllText($index, $html)
     Copy-Item -LiteralPath $cubiomesLicense -Destination (Join-Path $stagingDir 'Cubiomes-LICENSE.txt')
     Copy-Item -LiteralPath $wasmSource -Destination (Join-Path $stagingDir 'mc_seed_finder.wasm')
+    Copy-Item -LiteralPath $simdWasmSource -Destination (Join-Path $stagingDir 'mc_seed_finder.simd.wasm')
 
     if ($Verify) {
         node (Join-Path $PSScriptRoot 'verify-static-site.mjs') $stagingDir

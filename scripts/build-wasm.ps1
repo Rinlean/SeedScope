@@ -1,5 +1,6 @@
 param(
     [string]$WasiSdk = $env:WASI_SDK_PATH,
+    [switch]$Simd,
     [switch]$Test,
     [switch]$Parity,
     [switch]$Worker,
@@ -29,6 +30,7 @@ if (-not (Test-Path -LiteralPath $ar)) { throw "WASI SDK llvm-ar not found at $a
 $savedEnv = @{
     CC_wasm32_wasip1 = [Environment]::GetEnvironmentVariable('CC_wasm32_wasip1')
     AR_wasm32_wasip1 = [Environment]::GetEnvironmentVariable('AR_wasm32_wasip1')
+    CFLAGS_wasm32_wasip1 = [Environment]::GetEnvironmentVariable('CFLAGS_wasm32_wasip1')
     CARGO_TARGET_WASM32_WASIP1_RUNNER = [Environment]::GetEnvironmentVariable('CARGO_TARGET_WASM32_WASIP1_RUNNER')
 }
 
@@ -37,26 +39,56 @@ try {
     $env:CC_wasm32_wasip1 = $clang
     $env:AR_wasm32_wasip1 = $ar
 
-    cargo rustc --lib --target $target --no-default-features --release --locked --crate-type cdylib -- -C panic=abort
-    if ($LASTEXITCODE -ne 0) { throw "WASM cdylib build failed (exit $LASTEXITCODE)." }
-
-    if ($Test) {
-        $env:CARGO_TARGET_WASM32_WASIP1_RUNNER = 'node scripts/run-wasi.mjs'
-        cargo test --target $target --no-default-features --release --locked
-        if ($LASTEXITCODE -ne 0) { throw "WASM test suite failed (exit $LASTEXITCODE)." }
-    }
-
     $metadata = cargo metadata --format-version 1 --no-deps --locked
     if ($LASTEXITCODE -ne 0) { throw "Cargo metadata failed (exit $LASTEXITCODE)." }
     $buildDir = ($metadata | ConvertFrom-Json).target_directory
+
+    if ($Simd) {
+        $env:CFLAGS_wasm32_wasip1 = '-msimd128'
+        $simdTargetDir = Join-Path $buildDir 'wasm-simd'
+        cargo rustc --target-dir $simdTargetDir --lib --target $target --no-default-features --release --locked --crate-type cdylib -- -C panic=abort -C target-feature=+simd128
+        if ($LASTEXITCODE -ne 0) { throw "WASM SIMD cdylib build failed (exit $LASTEXITCODE)." }
+
+        if ($Test) {
+            $env:CARGO_TARGET_WASM32_WASIP1_RUNNER = 'node scripts/run-wasi.mjs'
+            $env:RUSTFLAGS = '-C target-feature=+simd128'
+            try {
+                cargo test --target-dir $simdTargetDir --target $target --no-default-features --release --locked
+                if ($LASTEXITCODE -ne 0) { throw "WASM SIMD test suite failed (exit $LASTEXITCODE)." }
+            } finally {
+                Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+            }
+        }
+
+        $simdBuilt = Join-Path $simdTargetDir "$target/release/mc_seed_finder.wasm"
+        $releaseDir = Join-Path $buildDir "$target/release"
+        [void][System.IO.Directory]::CreateDirectory($releaseDir)
+        $artifact = Join-Path $releaseDir 'mc_seed_finder.simd.wasm'
+        Copy-Item -LiteralPath $simdBuilt -Destination $artifact -Force
+    } else {
+        Remove-Item Env:CFLAGS_wasm32_wasip1 -ErrorAction SilentlyContinue
+        cargo rustc --lib --target $target --no-default-features --release --locked --crate-type cdylib -- -C panic=abort
+        if ($LASTEXITCODE -ne 0) { throw "WASM cdylib build failed (exit $LASTEXITCODE)." }
+
+        if ($Test) {
+            $env:CARGO_TARGET_WASM32_WASIP1_RUNNER = 'node scripts/run-wasi.mjs'
+            cargo test --target $target --no-default-features --release --locked
+            if ($LASTEXITCODE -ne 0) { throw "WASM test suite failed (exit $LASTEXITCODE)." }
+        }
+
+        $artifact = Join-Path $buildDir "$target/release/mc_seed_finder.wasm"
+    }
 } finally {
     foreach ($entry in $savedEnv.GetEnumerator()) {
-        [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+        if ($null -eq $entry.Value) {
+            Remove-Item "Env:$($entry.Key)" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+        }
     }
     Pop-Location
 }
 
-$artifact = Join-Path $buildDir "$target/release/mc_seed_finder.wasm"
 if (-not (Test-Path -LiteralPath $artifact)) {
     throw "Expected WASM artifact not found at $artifact"
 }

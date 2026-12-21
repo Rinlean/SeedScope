@@ -6,7 +6,7 @@ The public SeedScope app is a folder of static files. Each visitor's browser run
 
 ## Default requirements
 
-Build the folder with `pwsh -NoProfile -File scripts/build-static-site.ps1`. It writes `target/static-site/` with twelve files:
+Build the folder with `pwsh -NoProfile -File scripts/build-static-site.ps1`. It writes `target/static-site/` with thirteen files:
 
 | File | Role |
 | --- | --- |
@@ -19,7 +19,8 @@ Build the folder with `pwsh -NoProfile -File scripts/build-static-site.ps1`. It 
 | `workshop-art.js` | Original pixel art and favicon |
 | `workshop.js` | Theme, navigation and panel controls |
 | `wasm-abi.mjs` | Binary interface between the UI and the WASM module |
-| `mc_seed_finder.wasm` | Search engine |
+| `mc_seed_finder.wasm` | Search engine (compatible scalar fallback) |
+| `mc_seed_finder.simd.wasm` | Search engine (WebAssembly SIMD build selected when supported) |
 | `LICENSE.txt` | SeedScope MPL-2.0 license |
 | `Cubiomes-LICENSE.txt` | Cubiomes MIT notice |
 
@@ -28,9 +29,9 @@ The About page credits Pixelarticons and Cubiomes and links to the license and t
 A static host needs to satisfy four defaults:
 
 - Serve public deployments over HTTPS (`http://127.0.0.1` or `localhost` is fine for local checks).
-- Serve `mc_seed_finder.wasm` with `Content-Type: application/wasm`. Browsers refuse streaming compilation for other MIME types.
+- Serve `.wasm` files (`mc_seed_finder.simd.wasm` and `mc_seed_finder.wasm`) with `Content-Type: application/wasm`. Browsers refuse streaming compilation for other MIME types.
 - Serve `.js` and `.mjs` files with a JavaScript MIME type (such as `text/javascript; charset=utf-8`), as required for ES modules and module Web Workers.
-- Serve all twelve files from one directory using the relative paths above. All runtime asset URLs in the bundle are relative, so root mounts and subpath mounts both work. Do not mount the static bundle at `/app/`, which `search-runner.mjs` reserves for the native loopback server unless `?runner=wasm` is passed.
+- Serve all thirteen files from one directory using the relative paths above. All runtime asset URLs in the bundle are relative, so root mounts and subpath mounts both work. Do not mount the static bundle at `/app/`, which `search-runner.mjs` reserves for the native loopback server unless `?runner=wasm` is passed.
 
 The default app does not require `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy`. Every Worker owns its own WASM memory and exchanges messages with the page, so the app works with `crossOriginIsolated === false`. The build output contains no `_headers` file.
 
@@ -49,7 +50,7 @@ node scripts/verify-static-site.mjs target/static-site
 
 The verifier serves the folder in headless Chrome without isolation headers across `/`, `/seedscope/`, `/seedscope/index.html`, and the `/seedscope` -> `/seedscope/` redirect. It checks that:
 
-- the folder holds exactly the twelve files above, and this page's default section lists the same twelve filenames (an inventory check, not a prose lint);
+- the folder holds exactly the thirteen files above, and this page's default section lists the same thirteen filenames (an inventory check, not a prose lint);
 - Chrome receives `application/wasm` for `.wasm`, a JavaScript MIME type for `.js` and `.mjs`, and no COOP or COEP header;
 - `crossOriginIsolated === false`, at least two Workers finish scans, and the page makes no `/api/*` request;
 - the 12 double-hut origin rows and the filtered quad-hut spawn row match the native seeds, AFK points, and hut coordinates;

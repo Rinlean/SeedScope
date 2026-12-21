@@ -108,10 +108,13 @@ try {
   assert.equal(apiRequests.size, 0, `Browser attempted /api/* request: ${[...apiRequests].join(", ")}`);
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
 
-  const wasmUrl = new URL("./mc_seed_finder.wasm", pageUrl).href;
-  const wasm = responses.find(({ response }) => response.url === wasmUrl);
-  assert.ok(wasm, `Chrome did not record a response for ${wasmUrl}`);
-  assert.equal(wasm.response.status, 200, `Expected HTTP 200 for ${wasmUrl}`);
+  const simdWasmUrl = new URL("./mc_seed_finder.simd.wasm", pageUrl).href;
+  const scalarWasmUrl = new URL("./mc_seed_finder.wasm", pageUrl).href;
+  const wasm =
+    responses.find(({ response }) => response.url === simdWasmUrl) ??
+    responses.find(({ response }) => response.url === scalarWasmUrl);
+  assert.ok(wasm, `Chrome did not record a response for ${simdWasmUrl} or ${scalarWasmUrl}`);
+  assert.equal(wasm.response.status, 200, `Expected HTTP 200 for ${wasm.response.url}`);
   assert.ok(
     !cached.has(wasm.requestId) && !wasm.response.fromDiskCache && !wasm.response.fromServiceWorker &&
       !wasm.response.fromPrefetchCache,
@@ -119,6 +122,7 @@ try {
   );
   const wasmMime = new Headers(wasm.response.headers).get("content-type");
   assert.match(wasmMime ?? "", /^application\/wasm(?:\s*;|$)/i, "Chrome did not receive application/wasm MIME type");
+  const wasmVariant = wasm.response.url === simdWasmUrl ? "simd" : "scalar";
 
   const out = result.value;
   assert.ok(out.compilation && !out.compilation.error, `WASM compilation failed: ${out.compilation?.error ?? "no streaming compilation observed"}`);
@@ -133,6 +137,7 @@ try {
     deviceType: mode === "mobile" ? "Desktop Chrome with mobile viewport and touch emulation" : "Desktop Chrome",
     viewport: out.viewport,
     crossOriginIsolated: out.crossOriginIsolated,
+    wasmVariant,
     wasmMime,
     ...out.compilation,
     apiRequests: apiRequests.size,

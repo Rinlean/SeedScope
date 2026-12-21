@@ -26,6 +26,7 @@ const EXPECTED_FILES = [
   "app.js",
   "coordinate-plot.mjs",
   "index.html",
+  "mc_seed_finder.simd.wasm",
   "mc_seed_finder.wasm",
   "search-runner.mjs",
   "search-worker.mjs",
@@ -62,10 +63,13 @@ for (const name of EXPECTED_FILES) {
 
 const wasmBytes = files.get("mc_seed_finder.wasm");
 assert.deepEqual([...wasmBytes.subarray(0, 4)], [0x00, 0x61, 0x73, 0x6d], "mc_seed_finder.wasm missing WASM magic header");
+const simdWasmBytes = files.get("mc_seed_finder.simd.wasm");
+assert.deepEqual([...simdWasmBytes.subarray(0, 4)], [0x00, 0x61, 0x73, 0x6d], "mc_seed_finder.simd.wasm missing WASM magic header");
 
 // Surface missing WASI imports directly before Chrome reports a generic worker failure.
 const { createWasiImports, instantiateWasmEngine } = await import(pathToFileURL(join(siteDir, "wasm-abi.mjs")));
 await instantiateWasmEngine(wasmBytes);
+await instantiateWasmEngine(simdWasmBytes);
 const memory = new WebAssembly.Memory({ initial: 1 });
 const { clock_time_get } = createWasiImports(() => memory).wasi_snapshot_preview1;
 const time = new DataView(memory.buffer);
@@ -269,15 +273,30 @@ try {
       });
       assert.deepEqual(realFailures, [], `${name}: failed network requests: ${JSON.stringify(realFailures)}`);
 
-      // CDP-observed WASM MIME delivery from the expected mount prefix
-      const expectedWasmUrl = new URL("./mc_seed_finder.wasm", expectedFinalUrl).href;
-      const wasmResponse = responses.find(({ response }) => response.url === expectedWasmUrl)?.response;
-      assert.ok(wasmResponse, `${name}: Chrome did not record ${expectedWasmUrl}`);
-      assert.equal(wasmResponse.status, 200, `${name}: expected 200 for ${expectedWasmUrl}`);
+      // CDP-observed WASM MIME delivery from the expected mount prefix (SIMD on modern Chrome, scalar fallback)
+      const simdWasmUrl = new URL("./mc_seed_finder.simd.wasm", expectedFinalUrl).href;
+      const scalarWasmUrl = new URL("./mc_seed_finder.wasm", expectedFinalUrl).href;
+      const wasmResponse =
+        responses.find(({ response }) => response.url === simdWasmUrl)?.response ??
+        responses.find(({ response }) => response.url === scalarWasmUrl)?.response;
+      assert.ok(wasmResponse, `${name}: Chrome did not record ${simdWasmUrl} or ${scalarWasmUrl}`);
+      assert.equal(wasmResponse.status, 200, `${name}: expected 200 for ${wasmResponse.url}`);
       assert.match(
         new Headers(wasmResponse.headers).get("content-type") ?? "",
         /^application\/wasm(?:\s*;|$)/i,
         `${name}: Chrome did not receive application/wasm MIME type`,
+      );
+      const loadedWasmAsset = new URL(wasmResponse.url).pathname.endsWith("mc_seed_finder.simd.wasm")
+        ? "mc_seed_finder.simd.wasm"
+        : "mc_seed_finder.wasm";
+
+      // Verify the scalar fallback endpoint is also served cleanly with application/wasm MIME type.
+      const fallbackCheck = await fetch(scalarWasmUrl);
+      assert.equal(fallbackCheck.status, 200, `${name}: expected 200 for scalar fallback ${scalarWasmUrl}`);
+      assert.match(
+        fallbackCheck.headers.get("content-type") ?? "",
+        /^application\/wasm(?:\s*;|$)/i,
+        `${name}: wrong MIME type for scalar fallback ${scalarWasmUrl}`,
       );
 
       // Server-observed request checks (covers page + Web Worker fetches)
@@ -297,12 +316,12 @@ try {
         "search-runner.mjs",
         "search-worker.mjs",
         "wasm-abi.mjs",
-        "mc_seed_finder.wasm",
+        loadedWasmAsset,
       ]) {
         const expectedPath = `${mountPrefix}${asset}`;
         const match = appRequests.find((r) => r.pathname === expectedPath && r.status === 200);
         assert.ok(match, `${name}: expected 200 request for ${expectedPath}`);
-        if (asset === "mc_seed_finder.wasm") {
+        if (asset.endsWith(".wasm")) {
           assert.match(match.contentType ?? "", /^application\/wasm(?:\s*;|$)/i, `${name}: wrong WASM MIME type`);
         } else if (/\.m?js$/.test(asset)) {
           assert.match(match.contentType ?? "", /^text\/javascript(?:\s*;|$)/i, `${name}: wrong JS MIME type for ${asset}`);

@@ -88,13 +88,15 @@ jobs:
         if: steps.publish.outputs.published == 'true'
         run: |
           $site = 'https://seedscope-ahc.pages.dev/'
-          $expected = (Get-FileHash target/static-site/mc_seed_finder.wasm).Hash
-          $download = Join-Path $env:RUNNER_TEMP 'published.wasm'
-          foreach ($attempt in 1..12) {
-            Invoke-WebRequest "${site}mc_seed_finder.wasm?rev=$env:GITHUB_SHA" -OutFile $download
-            if ((Get-FileHash $download).Hash -eq $expected) { break }
-            if ($attempt -eq 12) { throw 'Production WASM differs from the verified build' }
-            Start-Sleep -Seconds 5
+          foreach ($wasmFile in @('mc_seed_finder.wasm', 'mc_seed_finder.simd.wasm')) {
+            $expected = (Get-FileHash "target/static-site/$wasmFile").Hash
+            $download = Join-Path $env:RUNNER_TEMP "published-$wasmFile"
+            foreach ($attempt in 1..12) {
+              Invoke-WebRequest "${site}${wasmFile}?rev=$env:GITHUB_SHA" -OutFile $download
+              if ((Get-FileHash $download).Hash -eq $expected) { break }
+              if ($attempt -eq 12) { throw "Production $wasmFile differs from the verified build" }
+              Start-Sleep -Seconds 5
+            }
           }
           node scripts/verify-static-deployment.mjs $site desktop
           if ($LASTEXITCODE) { throw 'Desktop verification failed' }
