@@ -555,3 +555,250 @@ fn default_double_smoke_matches_exhaustive_vanilla_profile_reference() {
     assert_eq!(actual.len(), 12);
     assert_eq!(actual[0], (2120, [(-200.0, -392.0), (8.0, -328.0)]));
 }
+
+#[test]
+fn fortress_surround_reference() {
+    use mc_seed_finder::biome::{BiomeMapRequest, Dimension, StructureMapRequest};
+    use std::collections::BTreeMap;
+
+    fn enumerate_nether_disk(
+        oracle: &mut BiomeOracle,
+        seed: i64,
+        cx: i32,
+        cz: i32,
+        radius: u16,
+    ) -> (u32, BTreeMap<u8, u32>) {
+        let r = i32::from(radius);
+        let r_sq = i64::from(r) * i64::from(r);
+        let min_x = cx - r;
+        let min_z = cz - r;
+        let span = 2 * r + 1;
+        let mut counts: BTreeMap<u8, u32> = BTreeMap::new();
+        let mut total = 0u32;
+        let tile = 256i32;
+        let mut tz = 0;
+        while tz < span {
+            let h = (span - tz).min(tile);
+            let mut tx = 0;
+            while tx < span {
+                let w = (span - tx).min(tile);
+                let req = BiomeMapRequest::new(1, min_x + tx, min_z + tz, w as u16, h as u16)
+                    .unwrap()
+                    .at(Dimension::Nether, 64)
+                    .unwrap();
+                let grid = oracle.sample_biome_grid(seed, req);
+                for lz in 0..h {
+                    let dz = (min_z + tz + lz) - cz;
+                    for lx in 0..w {
+                        let dx = (min_x + tx + lx) - cx;
+                        if i64::from(dx) * i64::from(dx) + i64::from(dz) * i64::from(dz) <= r_sq {
+                            let id = grid[(lz * w + lx) as usize];
+                            *counts.entry(id).or_insert(0) += 1;
+                            total += 1;
+                        }
+                    }
+                }
+                tx += tile;
+            }
+            tz += tile;
+        }
+        (total, counts)
+    }
+
+    fn passes_exact(hits: u32, total: u32, percent: u8) -> bool {
+        u64::from(hits) * 100 >= u64::from(percent) * u64::from(total)
+    }
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let mut oracle = BiomeOracle::for_java_version(version);
+
+        // 1. Seed 0, fortress (248, 40): r=5 and r=128 + opposite target disk + negative fractional projection.
+        let (t5, c5) = enumerate_nether_disk(&mut oracle, 0, 248, 40, 5);
+        assert_eq!(t5, 81, "Java {version} r=5 disk count");
+        assert_eq!(c5, BTreeMap::from([(8, 81)]), "Java {version} seed 0 r=5");
+
+        let (t128, c128) = enumerate_nether_disk(&mut oracle, 0, 248, 40, 128);
+        assert_eq!(t128, 51_433, "Java {version} r=128 disk count");
+        assert_eq!(
+            c128,
+            BTreeMap::from([(8, 48_874), (171, 2_559)]),
+            "Java {version} seed 0 r=128"
+        );
+        assert!(passes_exact(48_874, 51_433, 95));
+        assert!(!passes_exact(48_874, 51_433, 96));
+
+        // Opposite target disk at (0, 0): only 33,884/51,433 nether_wastes (65.88%, fails 95%).
+        let (tt128, ct128) = enumerate_nether_disk(&mut oracle, 0, 0, 0, 128);
+        assert_eq!(tt128, 51_433);
+        assert_eq!(
+            ct128,
+            BTreeMap::from([(8, 33_884), (170, 8_723), (171, 8_826)])
+        );
+        assert!(!passes_exact(33_884, 51_433, 95));
+
+        // Negative fractional target projection: Overworld (-1, -1) -> Nether (-0.125, -0.125).
+        // Distance to (248, 40) is 251.35 <= 252, while wrongly flooring to (-1, -1) gives 252.35 > 252.
+        let projected = Dimension::Nether.target((-1.0, -1.0));
+        assert_eq!(projected, (-0.125, -0.125));
+        assert!((248.0 - projected.0).hypot(40.0 - projected.1) <= 252.0);
+        assert!((248.0 - projected.0.floor()).hypot(40.0 - projected.1.floor()) > 252.0);
+
+        // 2. Seed 1, fortress (-88, 152): mixed 3-biome disk at r=128.
+        let (m128, cm128) = enumerate_nether_disk(&mut oracle, 1, -88, 152, 128);
+        assert_eq!(m128, 51_433);
+        assert_eq!(
+            cm128,
+            BTreeMap::from([(8, 17_378), (170, 17_778), (173, 16_277)])
+        );
+        let combined = cm128[&8] + cm128[&170];
+        assert_eq!(combined, 35_156);
+        assert!(passes_exact(combined, 51_433, 68));
+        assert!(!passes_exact(combined, 51_433, 69));
+        assert!(!passes_exact(cm128[&8], 51_433, 68));
+        assert!(!passes_exact(cm128[&170], 51_433, 68));
+
+        // 3. Seed 11, target (0, 0), radius 512: multiple starts, first passes center only, second passes both.
+        let req11 = StructureMapRequest::in_dimension(
+            Dimension::Nether,
+            1 << (OverworldStructure::Fortress.abi_code() as u32),
+            -512,
+            512,
+            -512,
+            512,
+        )
+        .unwrap();
+        let forts11: Vec<(i32, i32)> = oracle
+            .sample_structures(11, req11)
+            .into_iter()
+            .filter(|f| (f.x as f64).hypot(f.z as f64) <= 512.0)
+            .map(|f| (f.x, f.z))
+            .collect();
+        assert_eq!(forts11, vec![(-328, -376), (-328, 136), (120, 40)]);
+        let (f0_t5, f0_c5) = enumerate_nether_disk(&mut oracle, 11, -328, -376, 5);
+        assert_eq!(f0_t5, 81);
+        assert_eq!(f0_c5, BTreeMap::from([(8, 14), (170, 67)]));
+        let (f0_t128, f0_c128) = enumerate_nether_disk(&mut oracle, 11, -328, -376, 128);
+        assert_eq!(f0_t128, 51_433);
+        assert_eq!(
+            f0_c128,
+            BTreeMap::from([(8, 20_589), (170, 18_849), (171, 400), (173, 11_595)])
+        );
+        let (f1_t128, f1_c128) = enumerate_nether_disk(&mut oracle, 11, -328, 136, 128);
+        assert_eq!(f1_t128, 51_433);
+        assert_eq!(f1_c128, BTreeMap::from([(170, 51_433)]));
+        // Target (0, 0) on seed 11 has only 3,851/51,433 SSV (opposite of fortress (-328, 136)).
+        let (t11_128, c11_128) = enumerate_nether_disk(&mut oracle, 11, 0, 0, 128);
+        assert_eq!(t11_128, 51_433);
+        assert_eq!(
+            c11_128,
+            BTreeMap::from([(8, 23_776), (170, 3_851), (173, 23_806)])
+        );
+
+        // 4. Seed 200, fortress (8, 24): exact 77/81 at r=5 (passes 95%, fails 96%).
+        let (t200, c200) = enumerate_nether_disk(&mut oracle, 200, 8, 24, 5);
+        assert_eq!(t200, 81);
+        assert_eq!(c200, BTreeMap::from([(8, 4), (170, 77)]));
+        assert!(passes_exact(77, 81, 95));
+        assert!(!passes_exact(77, 81, 96));
+
+        // 5. Seed 664, fortress (232, -376): exact 80/81 at r=5 with boundary miss at (232, -371).
+        let (t664, c664) = enumerate_nether_disk(&mut oracle, 664, 232, -376, 5);
+        assert_eq!(t664, 81);
+        assert_eq!(c664, BTreeMap::from([(8, 1), (170, 80)]));
+        assert!(passes_exact(80, 81, 98));
+        assert!(!passes_exact(80, 81, 99));
+        assert!(!passes_exact(80, 81, 100));
+        let boundary_id = oracle.sample_biome_grid(
+            664,
+            BiomeMapRequest::new(1, 232, -371, 1, 1)
+                .unwrap()
+                .at(Dimension::Nether, 64)
+                .unwrap(),
+        )[0];
+        assert_eq!(boundary_id, 8);
+    }
+}
+
+#[test]
+fn fortress_surround_match() {
+    use mc_seed_finder::{
+        biome::FortressSurround, find_general_with_conditions, Condition, GeneralRecipe,
+    };
+
+    let make_row =
+        |minimum: u16, radius: u16, center: &[u8], s_radius: u16, pct: u8, s_biomes: &[u8]| {
+            let surround = FortressSurround::new(s_radius, pct, s_biomes.iter().copied()).unwrap();
+            let filter = StructureCountFilter::new(OverworldStructure::Fortress, minimum, radius)
+                .unwrap()
+                .with_biomes(center.iter().copied())
+                .with_surround(surround)
+                .unwrap();
+            vec![Condition::Count(filter)]
+        };
+
+    let matches_seed =
+        |seed: i64, target: (f64, f64), rows: &[Condition], version: JavaVersion| -> bool {
+            let recipe = GeneralRecipe {
+                target: Some(target),
+                target_biome: None,
+            };
+            let hits = find_general_with_conditions(seed, 1, recipe, version, rows, Some(1));
+            hits.len() == 1 && hits[0].seed == seed
+        };
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // 1. Seed 200, fortress (8, 24), r=5: 77/81 soul_sand_valley passes 95% and fails 96%.
+        // Duplicate biome IDs must deduplicate without double-counting.
+        let s200_95 = make_row(1, 64, &[], 5, 95, &[170, 170]);
+        let s200_96 = make_row(1, 64, &[], 5, 96, &[170]);
+        assert!(matches_seed(200, (0.0, 0.0), &s200_95, version), "Java {version} 77/81 should pass 95%");
+        assert!(!matches_seed(200, (0.0, 0.0), &s200_96, version), "Java {version} 77/81 should fail 96%");
+
+        // 2. Seed 664, fortress (232, -376), r=5: 80/81 soul_sand_valley fails 100%, passes 98%, fails 99%.
+        // Overworld target (1856, -3088) -> Nether (232, -386) with R=10 includes fortress center (dist 10)
+        // while the sole non-SSV boundary block (232, -371) is at dist 15 (outside R=10) and must still count.
+        let s664_100 = make_row(1, 10, &[], 5, 100, &[170]);
+        let s664_98 = make_row(1, 10, &[], 5, 98, &[170]);
+        let s664_99 = make_row(1, 10, &[], 5, 99, &[170]);
+        assert!(!matches_seed(664, (1856.0, -3088.0), &s664_100, version), "Java {version} 80/81 must fail 100%");
+        assert!(matches_seed(664, (1856.0, -3088.0), &s664_98, version), "Java {version} 80/81 must pass 98%");
+        assert!(!matches_seed(664, (1856.0, -3088.0), &s664_99, version), "Java {version} 80/81 must fail 99%");
+
+        // 3. Seed 11, target (0, 0), R=512, r=128: center restriction and coverage apply to the SAME start.
+        let s11_min1 = make_row(1, 512, &[170], 128, 95, &[170]);
+        let s11_min2 = make_row(2, 512, &[170], 128, 95, &[170]);
+        let s11_split = make_row(1, 512, &[8], 128, 95, &[170]);
+        assert!(matches_seed(11, (0.0, 0.0), &s11_min1, version), "Java {version} seed 11 min 1 should pass");
+        assert!(!matches_seed(11, (0.0, 0.0), &s11_min2, version), "Java {version} seed 11 min 2 should fail");
+        assert!(!matches_seed(11, (0.0, 0.0), &s11_split, version), "Java {version} center+surround must bind to same start");
+
+        // 4. Seed 0, fortress (248, 40), r=128: 48,874/51,433 nether_wastes passes 95%, fails 96%.
+        // Also verify negative fractional projection Overworld (-1, -1) -> Nether (-0.125, -0.125) at R=252.
+        let s0_95 = make_row(1, 252, &[], 128, 95, &[8]);
+        let s0_96 = make_row(1, 252, &[], 128, 96, &[8]);
+        assert!(matches_seed(0, (-1.0, -1.0), &s0_95, version), "Java {version} seed 0 (-1,-1) should pass 95%");
+        assert!(!matches_seed(0, (-1.0, -1.0), &s0_96, version), "Java {version} seed 0 (-1,-1) should fail 96%");
+
+        // 5. Seed 1, fortress (-88, 152), r=128: mixed union nether_wastes + soul_sand_valley = 35,156/51,433.
+        let s1_68 = make_row(1, 200, &[], 128, 68, &[8, 170]);
+        let s1_69 = make_row(1, 200, &[], 128, 69, &[8, 170]);
+        assert!(matches_seed(1, (0.0, 0.0), &s1_68, version), "Java {version} mixed union should pass 68%");
+        assert!(!matches_seed(1, (0.0, 0.0), &s1_69, version), "Java {version} mixed union should fail 69%");
+
+        // 6. Exhaustive threshold comparison 1..=100 on seed 200 (77/81) and seed 0 (48,874/51,433).
+        for pct in 1u8..=100 {
+            let j200 = make_row(1, 64, &[], 5, pct, &[170]);
+            assert_eq!(
+                matches_seed(200, (0.0, 0.0), &j200, version),
+                77u64 * 100 >= u64::from(pct) * 81,
+                "Java {version} seed 200 threshold {pct}"
+            );
+            let j0 = make_row(1, 252, &[], 128, pct, &[8]);
+            assert_eq!(
+                matches_seed(0, (0.0, 0.0), &j0, version),
+                48_874u64 * 100 >= u64::from(pct) * 51_433,
+                "Java {version} seed 0 threshold {pct}"
+            );
+        }
+    }
+}

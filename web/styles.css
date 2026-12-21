@@ -726,5 +726,12 @@ input::placeholder {color:var(--muted);opacity:.87}
 .plot-ring--slime_cluster { stroke:#79f291cc; stroke-width:1.35; stroke-dasharray:4 3; }
 .plot-ring--afk-inner { stroke:#ffd166e6; stroke-width:1.4; stroke-dasharray:3 3; fill:#ffd16614; }
 .plot-ring--afk-despawn { stroke:#f3f4e9cc; stroke-width:1.5; stroke-dasharray:6 3; }
+.plot-ring--surround-pass { stroke:#4ce0b3ee; stroke-width:1.75; fill:#4ce0b31a; }
+.plot-ring--surround-miss { stroke:#ff7b72ee; stroke-width:1.75; stroke-dasharray:4 3; fill:#ff7b7214; }
+.plot-ring-label { fill:#f4f7f2; font-size:2.7px; font-weight:600; paint-order:stroke; stroke:#111612dd; stroke-width:0.7px; text-anchor:middle; }
+.surround-group { display:contents; }
+.surround-toggle { display:flex; align-items:center; gap:0.45rem; grid-column:1 / -1; font-size:0.86rem; cursor:pointer; }
+.surround-toggle input[type="checkbox"] { width:auto; margin:0; }
+.surround-limitation-note { margin:0.55rem 0 0; font-size:0.84rem; color:var(--muted, #b8c2b9); }
 .plot-slime-note { grid-column:1/-1; margin:2px 0 0; color:var(--survey-gold); font:11px/1.4 ui-monospace,monospace; }
 .plot-afk-ring-note { padding:8px 4px; color:var(--muted); font-size:12px; line-height:1.4; }

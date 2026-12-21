@@ -15,6 +15,27 @@ fn exact() -> u16 {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SurroundRow {
+    radius: u16,
+    minimum_percent: u8,
+    biomes: Vec<String>,
+}
+
+// An omitted surround disables coverage. Explicit null and non-objects (e.g. positional arrays) are rejected.
+fn present_surround<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<SurroundRow>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    if !value.is_object() {
+        return Err(serde::de::Error::custom("surround must be a JSON object"));
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Row {
     Target {
@@ -94,6 +115,8 @@ enum Row {
         structure: String,
         minimum: u16,
         radius: u16,
+        #[serde(default, deserialize_with = "present_surround")]
+        surround: Option<SurroundRow>,
     },
     Cluster {
         #[serde(default)]
@@ -247,21 +270,26 @@ impl Row {
                 structure,
                 minimum,
                 radius,
-            } => Condition::Count(
-                StructureCountFilter::new(
-                    structure
-                        .parse::<crate::structures::OverworldStructure>()
-                        .ok()
-                        .filter(|k| k.dimension() == dimension)?,
-                    minimum,
-                    radius,
-                )?
-                .with_biomes(
+                surround,
+            } => {
+                let kind = structure
+                    .parse::<crate::structures::OverworldStructure>()
+                    .ok()
+                    .filter(|k| k.dimension() == dimension)?;
+                let mut filter = StructureCountFilter::new(kind, minimum, radius)?.with_biomes(
                     biome_set(biomes, v, dimension)?
                         .into_iter()
                         .map(CenterBiome::id),
-                ),
-            ),
+                );
+                if let Some(surround) = surround {
+                    let ids = biome_set(surround.biomes, v, Dimension::Nether)?
+                        .into_iter()
+                        .map(CenterBiome::id);
+                    let parsed = FortressSurround::new(surround.radius, surround.minimum_percent, ids)?;
+                    filter = filter.with_surround(parsed)?;
+                }
+                Condition::Count(filter)
+            }
             Row::Cluster {
                 dimension,
                 biomes,
@@ -414,5 +442,144 @@ fn slime_cluster_parses_overworld_and_rejects_nether_and_out_of_range() {
         ] {
             assert!(parse_conditions_v1(bad, version).is_err(), "expected err for {bad}");
         }
+    }
+}
+
+#[test]
+fn fortress_surround_validation() {
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // Design example with duplicate and unsorted biome names should normalize cleanly.
+        let design_example = r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["warped_forest","soul_sand_valley","warped_forest"]}}]"#;
+        let parsed = parse_conditions_v1(design_example, version)
+            .expect("design example should parse and retain surround");
+        assert_eq!(parsed.len(), 1);
+        match &parsed[0] {
+            Condition::Count(f) => {
+                assert_eq!(f.structure(), crate::structures::OverworldStructure::Fortress);
+                assert_eq!(f.min_count(), 1);
+                assert_eq!(f.radius(), 512);
+                assert!(f.biomes.is_empty());
+                let surround = f.surround.as_ref().expect("surround should be retained");
+                assert_eq!(surround.radius, 128);
+                assert_eq!(surround.minimum_percent, 95);
+                assert_eq!(surround.biomes, vec![170, 172]);
+            }
+            other => panic!("expected Count, got {other:?}"),
+        }
+
+        // Omitting surround preserves legacy behavior.
+        let legacy = r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512}]"#;
+        let legacy_parsed = parse_conditions_v1(legacy, version).unwrap();
+        match &legacy_parsed[0] {
+            Condition::Count(f) => assert!(f.surround.is_none()),
+            other => panic!("expected Count, got {other:?}"),
+        }
+
+        // Invalid cases must all be rejected.
+        for bad in [
+            // Explicit null and positional array (non-object)
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":null}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":[128,95,["nether_wastes"]]}]"#,
+            // Partial fields
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            // Unknown field inside surround
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"],"y":64}}]"#,
+            // Non-integers
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":12.5,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95.5,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":"128","minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            // Bounds
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":0,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":129,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":0,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":101,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":-1,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            // Empty or invalid biomes
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":[]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["plains"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["not_a_biome"]}}]"#,
+            // Wrong structure / dimension / kind
+            r#"[{"kind":"count","dimension":"nether","structure":"bastion","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"nether","structure":"ruined_portal_n","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"count","dimension":"overworld","structure":"village","minimum":1,"radius":512,"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+            r#"[{"kind":"cluster","dimension":"nether","structure":"fortress","minimum":2,"radius":512,"cluster_radius":256,"surround":{"radius":128,"minimum_percent":95,"biomes":["soul_sand_valley"]}}]"#,
+        ] {
+            assert!(
+                parse_conditions_v1(bad, version).is_err(),
+                "Java {version} expected err for {bad}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fortress_surround_budget_and_coordinate_margins() {
+    assert_eq!(FortressSurround::disk_positions(5), 81);
+    assert_eq!(FortressSurround::disk_positions(128), 51_433);
+    assert_eq!(FortressSurround::max_candidates_per_axis(512), 4);
+    assert_eq!(FortressSurround::max_candidates_per_axis(1536), 8);
+    assert_eq!(FortressSurround::max_candidates_per_axis(1767), 9);
+    assert_eq!(FortressSurround::max_candidates_per_axis(1768), 10);
+    assert_eq!(FortressSurround::max_candidates_per_axis(4096), 20);
+    // Exact ceiling: 9^2 * 51,433 = 4,166,073.
+    assert_eq!(
+        FortressSurround::row_work_cost(1767, 128),
+        Some(FortressSurround::MAX_WORK_BUDGET)
+    );
+
+    let row_json = |outer: u16, inner: u16| {
+        format!(
+            r#"{{"kind":"count","dimension":"nether","structure":"fortress","minimum":1,"radius":{outer},"surround":{{"radius":{inner},"minimum_percent":95,"biomes":["soul_sand_valley","warped_forest"]}}}}"#
+        )
+    };
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // Exact equality (R=1767, r=128 -> 81 * 51,433 = 4,166,073) passes; R=1768 (100 * 51,433) fails.
+        assert!(parse_conditions_v1(&format!("[{}]", row_json(1767, 128)), version).is_ok());
+        let err = parse_conditions_v1(&format!("[{}]", row_json(1768, 128)), version).unwrap_err();
+        assert!(err.contains("work budget exceeded"), "unexpected err: {err}");
+        assert!(err.contains("reduce"), "missing guidance in err: {err}");
+
+        // R=1536 with r=128 passes; R=4096 with r=128 fails; R=4096 with r=57 (400 * 10,209 = 4,083,600) passes.
+        assert!(parse_conditions_v1(&format!("[{}]", row_json(1536, 128)), version).is_ok());
+        assert!(parse_conditions_v1(&format!("[{}]", row_json(4096, 128)), version).is_err());
+        assert!(parse_conditions_v1(&format!("[{}]", row_json(4096, 57)), version).is_ok());
+
+        // Multiple rows: 5 rows of (512, 128) = 80 * 51,433 <= 81 * 51,433 passes; 6 rows = 96 * 51,433 fails.
+        let five = format!("[{}]", vec![row_json(512, 128); 5].join(","));
+        let six = format!("[{}]", vec![row_json(512, 128); 6].join(","));
+        assert!(parse_conditions_v1(&five, version).is_ok());
+        assert!(parse_conditions_v1(&six, version).is_err());
+
+        // Coordinate extremes: surround rejects targets near both i32 extremes without overflow.
+        let surround = FortressSurround::new(128, 95, [170]).unwrap();
+        let with_surround = StructureCountFilter::new(
+            crate::structures::OverworldStructure::Fortress,
+            1,
+            16,
+        )
+        .unwrap()
+        .with_surround(surround)
+        .unwrap();
+        for extreme in [
+            f64::from(i32::MAX),
+            f64::from(i32::MAX - 190),
+            f64::from(i32::MIN),
+            f64::from(i32::MIN + 190),
+        ] {
+            assert!(
+                !with_surround.supports_target((extreme, 0.0)),
+                "expected extreme X={extreme} to be rejected"
+            );
+            assert!(
+                !with_surround.supports_target((0.0, extreme)),
+                "expected extreme Z={extreme} to be rejected"
+            );
+        }
+        // Safe interior coordinates near both extremes pass.
+        assert!(with_surround.supports_target((f64::from(i32::MAX - 1024), 0.0)));
+        assert!(with_surround.supports_target((f64::from(i32::MIN + 1024), 0.0)));
     }
 }

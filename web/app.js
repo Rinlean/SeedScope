@@ -327,10 +327,78 @@ function addRow({kind, ...values}, focus = false) {
   } else if (kind === "count" || kind === "cluster") {
     const cluster = kind === "cluster";
     field("structure", "Structure", "", {});
-    field("biomes", "Biomes (optional, comma-separated)");
+    field("biomes", "Center biomes (optional, comma-separated)");
     field("minimum", "Minimum", cluster ? 2 : 1, null, cluster ? 2 : 1, cluster ? 32 : 256);
     field("radius", "Search radius", 1024, null, 1, 4096);
     if (cluster) field("cluster_radius", "Cluster radius", 320, null, 1, 4096);
+    if (!cluster) {
+      const toggleLabel = document.createElement("label");
+      toggleLabel.className = "surround-toggle";
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.dataset.surroundKey = "enabled";
+      toggle.checked = Boolean(values.surround);
+      toggleLabel.append(toggle, " Filter surrounding biomes (Y=64)");
+      row.querySelector(".row-fields").append(toggleLabel);
+
+      const surroundFields = [];
+      const addSurroundField = (key, label, value, min, max, placeholder = "") => {
+        const wrap = document.createElement("label");
+        const input = document.createElement("input");
+        input.dataset.surroundKey = key;
+        if (min !== null) {
+          input.type = "number";
+          input.step = "1";
+          input.min = String(min);
+          input.max = String(max);
+          input.value = String(value);
+        } else {
+          input.type = "text";
+          input.value = value;
+          if (placeholder) input.placeholder = placeholder;
+        }
+        input.oninput = customDraft;
+        wrap.append(label, input);
+        row.querySelector(".row-fields").append(wrap);
+        surroundFields.push(input);
+        return input;
+      };
+      const s = values.surround;
+      const sRadius = addSurroundField("radius", "Surround radius (1–128)", s?.radius ?? 128, 1, 128);
+      const sPct = addSurroundField("minimum_percent", "Minimum coverage (1–100%)", s?.minimum_percent ?? 95, 1, 100);
+      const sBiomes = addSurroundField(
+        "biomes",
+        "Surround biomes (Nether)",
+        s?.biomes?.join(", ") ?? "soul_sand_valley, warped_forest",
+        null,
+        null,
+        "soul_sand_valley, warped_forest",
+      );
+      const syncSurround = (resetIfUnsupported) => {
+        const structure = row.querySelector('[data-key="structure"]');
+        const supported = dimension.value === "nether" && structure?.value === "fortress";
+        if (!supported && resetIfUnsupported) toggle.checked = false;
+        toggle.disabled = toggleLabel.hidden = !supported;
+        const active = supported && toggle.checked;
+        if (active) {
+          if (!sRadius.value) sRadius.value = "128";
+          if (!sPct.value) sPct.value = "95";
+          if (!sBiomes.value.trim()) sBiomes.value = "soul_sand_valley, warped_forest";
+        } else {
+          sRadius.value = "";
+          sPct.value = "";
+          sBiomes.value = "";
+        }
+        for (const inp of surroundFields) {
+          inp.disabled = inp.parentElement.hidden = !active;
+        }
+      };
+      toggle.onchange = () => {
+        syncSurround(false);
+        customDraft();
+      };
+      row.__syncSurround = syncSurround;
+    }
   } else {
     if (kind === "diversity") field("minimum", "Min distinct biomes", 2, null, 2, 32);
     else {
@@ -353,7 +421,12 @@ function addRow({kind, ...values}, focus = false) {
         return new Option(meta.fullLabel ?? meta.label, kind);
       }));
       if (initial && values.structure) structure.value = values.structure;
+      structure.onchange = () => {
+        row.__syncSurround?.(true);
+        customDraft();
+      };
     }
+    row.__syncSurround?.(!initial);
     const biomes = row.querySelector('[data-key="biomes"]');
     if (biomes) {
       biomes.placeholder = nether ? "nether_wastes, crimson_forest" : "plains, forest";
@@ -398,6 +471,17 @@ function readRows() {
       if (key === "biomes") row.biomes = input.value.split(",").map(name => name.trim());
       else if (input.type === "number" || key === "step") row[key] = input.value === "" ? null : Number(input.value);
       else row[key] = input.value;
+    }
+    const surroundToggle = fieldset.querySelector('[data-surround-key="enabled"]');
+    if (row.kind === "count" && surroundToggle && !surroundToggle.disabled && surroundToggle.checked) {
+      const sRadius = fieldset.querySelector('[data-surround-key="radius"]');
+      const sPct = fieldset.querySelector('[data-surround-key="minimum_percent"]');
+      const sBiomes = fieldset.querySelector('[data-surround-key="biomes"]');
+      row.surround = {
+        radius: sRadius.value === "" ? null : Number(sRadius.value),
+        minimum_percent: sPct.value === "" ? null : Number(sPct.value),
+        biomes: sBiomes.value.split(",").map(name => name.trim()).filter(Boolean),
+      };
     }
     return row;
   });
@@ -632,9 +716,12 @@ function describeRow(row) {
   if (row.structure) {
     const name = structureLabel(row.structure, row.minimum);
     const restriction = row.biomes?.length ? " in " + row.biomes.join(", ") : "";
+    const surround = row.kind === "count" && row.surround
+      ? ` surrounded by ≥${row.surround.minimum_percent}% ${row.surround.biomes.join(" + ")} within ${row.surround.radius} blocks at Y=64`
+      : "";
     return row.kind === "cluster"
       ? `Cluster of ${row.minimum} ${name} within ${row.cluster_radius} blocks inside ${row.radius} ${dim} blocks${restriction}`
-      : `At least ${row.minimum} ${name} within ${row.radius} ${dim} blocks${restriction}`;
+      : `At least ${row.minimum} ${name} within ${row.radius} ${dim} blocks${restriction}${surround}`;
   }
   const rule = row.kind === "diversity" ? `At least ${row.minimum} distinct biomes` : `${row.rule} ${row.biomes.join(", ")}`;
   return `${rule} within ${row.radius} ${dim} blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
@@ -655,12 +742,26 @@ function formatRecipeSummary(config) {
   return [`Java Edition ${version} ${config.conditions.some(row => row.dimension === "nether") ? "Overworld + Nether" : "Overworld"} · ${modeLabel}`, ...config.conditions.map(describeRow)].join(" · ") + limitLabel + timeLimitLabel;
 }
 
+function surroundIdentity(config) {
+  const parts = [];
+  for (const [index, row] of (config?.conditions ?? []).entries()) {
+    if (row?.kind === "count" && row.surround) {
+      const biomes = [...row.surround.biomes].sort().join(",");
+      parts.push(`${index}:${row.radius}:${row.minimum}:${row.surround.radius}:${row.surround.minimum_percent}:${biomes}`);
+    }
+  }
+  return parts.join(";");
+}
+
 function favoriteKey(result, config) {
   const tx = result.targetX ?? config.target?.x ?? 0;
   const tz = result.targetZ ?? config.target?.z ?? 0;
   const dim = config.targetKind === "custom" ? (config.target?.dimension ?? "overworld") : config.targetKind;
-  if (config.mode === "general") return `${result.seed}|${config.version}|general|${dim}|${tx}|${tz}`;
-  return `${result.seed}|${config.version}|${config.mode}|${dim}|${tx}|${tz}|${result.afkX}|${result.afkZ}`;
+  const base = config.mode === "general"
+    ? `${result.seed}|${config.version}|general|${dim}|${tx}|${tz}`
+    : `${result.seed}|${config.version}|${config.mode}|${dim}|${tx}|${tz}|${result.afkX}|${result.afkZ}`;
+  const surroundSig = surroundIdentity(config);
+  return surroundSig ? `${base}|surround:${surroundSig}` : base;
 }
 
 function loadFavorites() {
@@ -1044,7 +1145,8 @@ function formatSessionTarget(config) {
 function formatCompactCondition(row) {
   if (row.kind === "count") {
     const name = structureLabel(row.structure, row.minimum);
-    return `${row.minimum}+ ${name} ≤${row.radius.toLocaleString("en-US")}`;
+    const surround = row.surround ? ` (${row.surround.minimum_percent}% ${row.surround.radius}b)` : "";
+    return `${row.minimum}+ ${name} ≤${row.radius.toLocaleString("en-US")}${surround}`;
   }
   if (row.kind === "cluster") {
     const name = structureLabel(row.structure, row.minimum);
@@ -1802,8 +1904,8 @@ function biomeLabel(id) {
   return (OVERWORLD_BIOMES[id] ?? NETHER_BIOMES[id])?.[0]?.replaceAll("_", " ") ?? `biome #${id}`;
 }
 
-function formatConditionEvaluation(item) {
-  const { title, detail } = conditionDetail(item);
+function formatConditionEvaluation(item, config = null) {
+  const { title, detail } = conditionDetail(item, config);
   const restriction = item.allowedBiomeIds?.length
     ? " Allowed biomes: " + item.allowedBiomeIds.map(biomeLabel).join(", ") + "." : "";
   return { title: title + " · " + dimensionLabel(item) + (item.kind === "target" ? "" : " blocks"), detail: detail + restriction };
@@ -1844,7 +1946,46 @@ function extractSlimeOverlay(report, config) {
   return { farmAfk, slimeChunks, hasSlimeCondition: hasSlimeCondition || slimeRows.length > 0 };
 }
 
-function conditionDetail(item) {
+function formatCoveragePercent(hits, total) {
+  if (!total) return "0.00%";
+  const hundredths = Math.floor((hits * 10000) / total);
+  return `${Math.floor(hundredths / 100)}.${String(hundredths % 100).padStart(2, "0")}%`;
+}
+
+function surroundOverlayForItem(item) {
+  if (!item || item.kind !== "count") return null;
+  if (item.nearestQualifying?.coverage) {
+    const s = item.nearestQualifying;
+    return { x: s.x, z: s.z, qualified: true, rowIndex: item.index, ...s.coverage };
+  }
+  if (item.nearestCoverageMiss?.coverage) {
+    const s = item.nearestCoverageMiss;
+    return { x: s.x, z: s.z, qualified: false, rowIndex: item.index, ...s.coverage };
+  }
+  return null;
+}
+
+function extractSurroundOverlay(report, activeRowIndex = null) {
+  if (!report?.conditions) return null;
+  if (activeRowIndex != null) {
+    const active = report.conditions.find(item => item.index === activeRowIndex);
+    const activeOverlay = surroundOverlayForItem(active);
+    if (activeOverlay) return activeOverlay;
+  }
+  let firstMiss = null;
+  for (const item of report.conditions) {
+    if (item.kind !== "count") continue;
+    if (item.nearestQualifying?.coverage) {
+      return surroundOverlayForItem(item);
+    }
+    if (!firstMiss && item.nearestCoverageMiss?.coverage) {
+      firstMiss = surroundOverlayForItem(item);
+    }
+  }
+  return firstMiss;
+}
+
+function conditionDetail(item, config = null) {
   const terrain = terrainMetrics[item.kind];
   if (terrain) {
     const title = `${item.index}. ${terrain.label}`;
@@ -1860,12 +2001,27 @@ function conditionDetail(item) {
   if (item.kind === "count") {
     const unit = structureLabel(item.structure);
     const plural = structureLabel(item.structure, item.qualifyingCount);
+    const hasSurround = Boolean(
+      item.nearestQualifying?.coverage ||
+      item.nearestCoverageMiss?.coverage ||
+      config?.conditions?.[item.index - 1]?.surround,
+    );
+    const formatCov = (cov) =>
+      `${cov.hits.toLocaleString("en-US")}/${cov.total.toLocaleString("en-US")} (${formatCoveragePercent(cov.hits, cov.total)}, required ≥${cov.minimumPercent}% of ${cov.biomes.join(", ")} within ${cov.radius} blocks at fixed Y=${cov.y})`;
     let detail = `${item.qualifyingCount} ${plural} within ${item.radius.toLocaleString("en-US")} blocks (${item.minimum} required).`;
     if (item.nearestQualifying) {
-      detail += ` Nearest qualifying: (${item.nearestQualifying.x}, ${item.nearestQualifying.z}), ${item.nearestQualifying.distance} blocks.`;
+      detail += ` Nearest qualifying: (${item.nearestQualifying.x}, ${item.nearestQualifying.z}), ${item.nearestQualifying.distance} blocks`;
+      if (item.nearestQualifying.coverage) {
+        detail += ` — ${formatCov(item.nearestQualifying.coverage)}`;
+      }
+      detail += ".";
+    }
+    if (!item.passed && item.nearestCoverageMiss?.coverage) {
+      const m = item.nearestCoverageMiss;
+      detail += ` Nearest coverage miss: (${m.x}, ${m.z}), ${m.distance} blocks — ${formatCov(m.coverage)}.`;
     }
     if (!item.passed && item.nearestExcluded) {
-      detail += ` Nearest excluded: (${item.nearestExcluded.x}, ${item.nearestExcluded.z}), ${item.nearestExcluded.distance} blocks.`;
+      detail += ` Nearest excluded: (${item.nearestExcluded.x}, ${item.nearestExcluded.z}), ${item.nearestExcluded.distance} blocks${hasSurround ? " (outside search radius; coverage untested)" : ""}.`;
     }
     return { title: `${item.index}. ${unit} count`, detail };
   }
@@ -1973,22 +2129,49 @@ function renderConditionBreakdown(report, config) {
     li.append(badge, title, detail);
     list.append(li);
   }
+  const surroundCandidates = (report.conditions ?? []).filter(item => surroundOverlayForItem(item));
+  const activeOverlay = extractSurroundOverlay(report, state.activeSurroundRowIndex);
+  const activeSurroundIndex = activeOverlay?.rowIndex ?? null;
   for (const item of report.conditions ?? []) {
     const li = document.createElement("li");
     li.className = "condition-eval-row";
     const badge = document.createElement("span");
     badge.className = "eval-badge " + (item.passed ? "pass" : "fail");
     badge.textContent = item.passed ? "Pass" : "Miss";
-    const formatted = formatConditionEvaluation(item);
+    const formatted = formatConditionEvaluation(item, config);
     const title = document.createElement("strong");
     title.textContent = formatted.title;
     const detail = document.createElement("span");
     detail.className = "eval-detail";
     detail.textContent = formatted.detail;
     li.append(badge, title, detail);
+    if (surroundCandidates.length > 1 && surroundOverlayForItem(item)) {
+      const active = item.index === activeSurroundIndex;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "button small surround-row-focus";
+      btn.setAttribute("aria-pressed", String(active));
+      btn.textContent = active ? "Shown on map" : "Show on map";
+      btn.addEventListener("click", () => {
+        state.activeSurroundRowIndex = item.index;
+        $("coordinate-plot").__plotUpdateSurroundOverlay?.(extractSurroundOverlay(report, item.index));
+        renderConditionBreakdown(report, config);
+      });
+      li.append(btn);
+    }
     list.append(li);
   }
   panel.append(list);
+  const hasSurroundNote = Boolean(
+    config?.conditions?.some(row => row.kind === "count" && row.surround) ||
+    report.conditions?.some(c => c.nearestQualifying?.coverage || c.nearestCoverageMiss?.coverage),
+  );
+  if (hasSurroundNote) {
+    const note = document.createElement("p");
+    note.className = "surround-limitation-note";
+    note.textContent = "Note: Surround coverage measures a single horizontal slice at Y=64 and can miss biomes at other heights. Cubiomes does not generate interior fortress crossroad pieces, so results shortlist farm candidates without guaranteeing perimeter-free operation.";
+    panel.append(note);
+  }
   panel.hidden = false;
 }
 
@@ -2018,6 +2201,7 @@ async function inspectConditions(selection, preloadedReport = null) {
     counts.hidden = !counts.textContent;
     renderAreas(report);
     $("coordinate-plot").__plotUpdateSlimeOverlay?.(extractSlimeOverlay(report, selection.config));
+    $("coordinate-plot").__plotUpdateSurroundOverlay?.(extractSurroundOverlay(report, state.activeSurroundRowIndex));
     if (!selection.example) renderConditionBreakdown(report, selection.config);
     updateMatchTools();
   } catch {
@@ -2122,8 +2306,10 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   if (estimatedSpawn || nether) targetCoordinates = [result.targetX, result.targetZ];
   $("minecraft-guide").textContent = "In Minecraft Java " + config.version +
     ", create a Normal world with the exact seed " + result.seed + ". Map height is adjustable. Target biome uses Y=64.";
+  state.activeSurroundRowIndex = null;
   const initialReport = checkedReport ?? measurements.get(result)?.report ?? null;
   const slimeOverlay = extractSlimeOverlay(initialReport, config);
+  const surroundOverlay = extractSurroundOverlay(initialReport, state.activeSurroundRowIndex);
   inspectConditions(state.inspected, checkedReport);
   renderCoordinatePlot(
     $("coordinate-plot"),
@@ -2138,6 +2324,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
       sampleBiomes: runner.sampleBiomes,
       sampleStructures: runner.sampleStructures,
       ...slimeOverlay,
+      surroundOverlay,
     },
   );
   syncInspectionFavoriteButton();

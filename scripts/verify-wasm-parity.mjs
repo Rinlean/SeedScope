@@ -219,14 +219,14 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, 13);
-  // Minimal stale module exporting wasm_abi_version() -> i32.const 10.
+  assert.equal(engine.abiVersion, 14);
+  // Minimal stale module exporting wasm_abi_version() -> i32.const 13.
   await assert.rejects(instantiateWasmEngine(Uint8Array.of(
     0, 97, 115, 109, 1, 0, 0, 0,
     1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
     7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
-    10, 6, 1, 4, 0, 65, 10, 11,
-  )), /Expected WASM ABI version 13, got 10/);
+    10, 6, 1, 4, 0, 65, 13, 11,
+  )), /Expected WASM ABI version 14, got 13/);
 
   // 2b. Verify JS isSlimeChunk() against verified Java Edition 1.21.1 / 1.21.4 fixtures in [-4..=4]^2
   const slimeChunkFixtures = [
@@ -2002,8 +2002,132 @@ async function main() {
     const badInspectApi = await fetch(`${server.url}/api/inspect?mode=general&start_seed=2&count=2`);
     assert.equal(badInspectApi.status, 400);
 
+    // Fortress biome surround parity across both Java profiles (HTTP, WASM, inspect, and validation).
+    const surroundCases = [];
+    for (const version of ["1.21.1", "1.21.4"]) {
+      surroundCases.push(
+        {
+          label: `surround-seed200-95-pass-${version}`,
+          version,
+          seed: "200",
+          targetKind: "origin",
+          rows: [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 64, surround: { radius: 5, minimum_percent: 95, biomes: ["soul_sand_valley"] } }],
+          expectedMatch: true,
+          expectedHits: 77,
+          expectedTotal: 81,
+        },
+        {
+          label: `surround-seed200-96-fail-${version}`,
+          version,
+          seed: "200",
+          targetKind: "origin",
+          rows: [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 64, surround: { radius: 5, minimum_percent: 96, biomes: ["soul_sand_valley"] } }],
+          expectedMatch: false,
+          expectedMissHits: 77,
+          expectedTotal: 81,
+        },
+        {
+          label: `surround-seed11-min2-fail-${version}`,
+          version,
+          seed: "11",
+          targetKind: "origin",
+          rows: [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 2, radius: 512, biomes: ["soul_sand_valley"], surround: { radius: 128, minimum_percent: 95, biomes: ["soul_sand_valley", "warped_forest"] } }],
+          expectedMatch: false,
+          expectedHits: 51433,
+          expectedMissHits: 18849,
+          expectedTotal: 51433,
+        },
+        {
+          label: `surround-seed0-negfrac-pass-${version}`,
+          version,
+          seed: "0",
+          targetKind: "overworld",
+          targetX: -1,
+          targetZ: -1,
+          rows: [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 252, surround: { radius: 128, minimum_percent: 95, biomes: ["nether_wastes"] } }],
+          expectedMatch: true,
+          expectedHits: 48874,
+          expectedTotal: 51433,
+        },
+        {
+          label: `surround-seed664-boundary-100-fail-${version}`,
+          version,
+          seed: "664",
+          targetKind: "overworld",
+          targetX: 1856,
+          targetZ: -3088,
+          rows: [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 10, surround: { radius: 5, minimum_percent: 100, biomes: ["soul_sand_valley"] } }],
+          expectedMatch: false,
+          expectedMissHits: 80,
+          expectedTotal: 81,
+        },
+      );
+    }
+    for (const sc of surroundCases) {
+      const json = JSON.stringify(sc.rows);
+      const req = {
+        mode: "general",
+        version: sc.version,
+        targetKind: sc.targetKind,
+        startSeed: sc.seed,
+        count: "1",
+        conditions_v1: json,
+      };
+      const qs = new URLSearchParams({
+        mode: "general",
+        version: sc.version,
+        start_seed: sc.seed,
+        count: "1",
+        conditions_v1: json,
+      });
+      if (sc.targetKind === "overworld") {
+        req.targetX = sc.targetX;
+        req.targetZ = sc.targetZ;
+        qs.set("target_x", String(sc.targetX));
+        qs.set("target_z", String(sc.targetZ));
+        qs.set("target_dim", "overworld");
+      }
+      const apiSearch = await (await fetch(`${server.url}/api/search?${qs}`)).json();
+      const wasmSearch = engine.scan(req);
+      assert.equal(wasmSearch.ok, true, sc.label);
+      assert.equal(wasmSearch.results.length, sc.expectedMatch ? 1 : 0, `${sc.label}: WASM match count`);
+      assert.equal(apiSearch.results.length, sc.expectedMatch ? 1 : 0, `${sc.label}: HTTP match count`);
+
+      const apiInspect = await (await fetch(`${server.url}/api/inspect?${qs}`)).json();
+      const wasmInspect = engine.inspect(req);
+      assert.deepEqual(wasmInspect, apiInspect, `${sc.label}: WASM inspect differs from native /api/inspect`);
+      const cond = wasmInspect.conditions[0];
+      assert.equal(cond.passed, sc.expectedMatch, sc.label);
+      if (sc.expectedHits !== undefined) {
+        assert.equal(cond.nearestQualifying.coverage.hits, sc.expectedHits, sc.label);
+        assert.equal(cond.nearestQualifying.coverage.total, sc.expectedTotal, sc.label);
+      }
+      if (sc.expectedMissHits !== undefined) {
+        assert.equal(cond.nearestCoverageMiss.coverage.hits, sc.expectedMissHits, sc.label);
+        assert.equal(cond.nearestCoverageMiss.coverage.total, sc.expectedTotal, sc.label);
+      } else {
+        assert.equal(cond.nearestCoverageMiss, undefined, `${sc.label}: expected no nearestCoverageMiss`);
+      }
+    }
+
+    // Invalid surround & budget excess validation parity across JS codec and native HTTP.
+    const invalidSurroundRows = [
+      [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 512, surround: null }],
+      [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 512, surround: [128, 95, ["nether_wastes"]] }],
+      [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 512, surround: { radius: 129, minimum_percent: 95, biomes: ["soul_sand_valley"] } }],
+      [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 512, surround: { radius: 128, minimum_percent: 101, biomes: ["soul_sand_valley"] } }],
+      [{ kind: "count", dimension: "nether", structure: "bastion", minimum: 1, radius: 512, surround: { radius: 128, minimum_percent: 95, biomes: ["soul_sand_valley"] } }],
+      [{ kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 4096, surround: { radius: 128, minimum_percent: 95, biomes: ["soul_sand_valley"] } }],
+    ];
+    for (const rows of invalidSurroundRows) {
+      const json = JSON.stringify(rows);
+      assert.throws(() => engine.scan({ mode: "general", version: "1.21.4", targetKind: "origin", startSeed: "0", count: "1", conditions_v1: json }), RangeError);
+      const apiResp = await fetch(`${server.url}/api/search?mode=general&version=1.21.4&start_seed=0&count=1&conditions_v1=${encodeURIComponent(json)}`);
+      assert.equal(apiResp.status, 400, `expected 400 for invalid surround ${json}`);
+    }
+
     console.log(
-      `PASS: ${cases.length} API parity cases, ${cliChecks.length + coverage.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, ${inspectCases.length} inspect parity cases, and ${invalidCases.length + invalidRows.length + invalidMaps.length + 6} validation error cases matched native output.`,
+      `PASS: ${cases.length} API parity cases, ${cliChecks.length + coverage.length} CLI parity cases, ${biomeCases.length} biome-grid parity cases, ${structureCases.length} structure-pin parity cases, ${inspectCases.length} inspect parity cases, ${surroundCases.length} fortress-surround parity cases, and ${invalidCases.length + invalidRows.length + invalidMaps.length + invalidSurroundRows.length + 6} validation error cases matched native output.`,
     );
   } finally {
     await server.stop();

@@ -1270,7 +1270,7 @@ fn abi_v12_area_rows_roundtrip() {
     ];
     raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
     raw.extend(section);
-    assert_eq!(ABI_VERSION, 13);
+    assert_eq!(ABI_VERSION, 14);
     let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
     let AbiResponse::Ok { matches, .. } = scan(&raw) else {
         panic!("area scan failed")
@@ -1430,5 +1430,149 @@ fn abi_v13_slime_cluster_rows_roundtrip_inspect_and_reject_nether() {
             ),
             "expected MalformedRequest for ({min}, {rad}, {cr})"
         );
+    }
+}
+
+#[test]
+fn abi_v14_fortress_surround_roundtrip_inspect_and_validation() {
+    use mc_seed_finder::wasm_abi::handle_inspect;
+
+    assert_eq!(ABI_VERSION, 14);
+
+    let make_wire = |seed: i64,
+                     version: JavaVersion,
+                     tag: u8,
+                     structure_id: u8,
+                     minimum: u16,
+                     radius: u16,
+                     center_biomes: &[u8],
+                     surround_radius: u16,
+                     surround_percent: u8,
+                     surround_biomes: &[u8],
+                     extra_trailing: &[u8]| {
+        let mut raw = encode_request(&ScanRequest {
+            mode: JobMode::General,
+            version,
+            target_kind: AbiTargetKind::Origin,
+            target_radius: 0.0,
+            hut_radius: 0.0,
+            ..base_request(seed, 1)
+        });
+        let mut payload = Vec::new();
+        payload.push(tag);
+        payload.push(structure_id);
+        payload.extend_from_slice(&minimum.to_le_bytes());
+        payload.extend_from_slice(&radius.to_le_bytes());
+        payload.push(center_biomes.len() as u8);
+        payload.extend_from_slice(center_biomes);
+        payload.extend_from_slice(&surround_radius.to_le_bytes());
+        payload.push(surround_percent);
+        payload.push(surround_biomes.len() as u8);
+        payload.extend_from_slice(surround_biomes);
+        payload.extend_from_slice(extra_trailing);
+
+        let mut section = Vec::new();
+        section.extend_from_slice(&1_u16.to_le_bytes());
+        section.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+        section.extend_from_slice(&payload);
+        raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
+        raw.extend(section);
+        raw
+    };
+
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        // 1. Empty center list + surround on seed 200 (77/81 SSV at r=5 -> passes 95, fails 96).
+        let pass_empty_center = make_wire(200, version, 11 | 128, 7, 1, 64, &[], 5, 95, &[170], &[]);
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&pass_empty_center)).unwrap()
+        else {
+            panic!("Java {version} expected Ok for passing surround with empty center list");
+        };
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].seed, 200);
+
+        let fail_empty_center = make_wire(200, version, 11 | 128, 7, 1, 64, &[], 5, 96, &[170], &[]);
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&fail_empty_center)).unwrap()
+        else {
+            panic!("Java {version} expected Ok for failing surround");
+        };
+        assert!(matches.is_empty());
+
+        let insp = handle_inspect(&fail_empty_center).expect("inspect JSON for failed surround");
+        assert!(insp.contains(r#""nearestCoverageMiss""#));
+        assert!(insp.contains(r#""hits":77"#));
+        assert!(insp.contains(r#""total":81"#));
+
+        // 2. Non-empty center list + surround on seed 11 (min 1 passes, min 2 fails).
+        let pass_with_center =
+            make_wire(11, version, 11 | 128, 7, 1, 512, &[170], 128, 95, &[170, 172], &[]);
+        let AbiResponse::Ok { matches, .. } =
+            decode_response(&handle_scan(&pass_with_center)).unwrap()
+        else {
+            panic!("Java {version} expected Ok for seed 11 with center + surround");
+        };
+        assert_eq!(matches.len(), 1);
+        let pass_insp = handle_inspect(&pass_with_center).expect("inspect JSON");
+        assert!(pass_insp.contains(r#""hits":51433"#));
+        assert!(!pass_insp.contains(r#""nearestCoverageMiss""#));
+
+        // 3. Stale v13 binary must be rejected with UnsupportedAbiVersion.
+        let mut stale_v13 = pass_empty_center.clone();
+        stale_v13[0..4].copy_from_slice(&13_u32.to_le_bytes());
+        assert!(matches!(
+            decode_response(&handle_validate(&stale_v13)).unwrap(),
+            AbiResponse::Err {
+                code: AbiErrorCode::UnsupportedAbiVersion,
+                ..
+            }
+        ));
+
+        // 4. Budget excess (R=4096, r=128) must be rejected before scanning.
+        let over_budget = make_wire(0, version, 11 | 128, 7, 1, 4096, &[], 128, 95, &[170], &[]);
+        assert!(matches!(
+            decode_response(&handle_validate(&over_budget)).unwrap(),
+            AbiResponse::Err {
+                code: AbiErrorCode::InvalidSearchArea,
+                ..
+            }
+        ));
+
+        // 5. Malformed payloads: trailing bytes, wrong dimension, wrong structure, invalid IDs, empty surround, truncated.
+        for bad in [
+            make_wire(0, version, 11 | 128, 7, 1, 512, &[], 128, 95, &[170], &[0]), // trailing byte
+            make_wire(0, version, 11, 7, 1, 512, &[], 128, 95, &[170], &[]),        // Overworld tag
+            make_wire(0, version, 11 | 128, 8, 1, 512, &[], 128, 95, &[170], &[]),  // Bastion
+            make_wire(0, version, 11 | 128, 7, 1, 512, &[1], 128, 95, &[170], &[]), // Overworld center biome
+            make_wire(0, version, 11 | 128, 7, 1, 512, &[], 128, 95, &[1], &[]),    // Overworld surround biome
+            make_wire(0, version, 11 | 128, 7, 1, 512, &[], 128, 95, &[], &[]),     // Empty surround list
+            make_wire(0, version, 11 | 128, 7, 1, 512, &[], 129, 95, &[170], &[]),  // Radius 129
+            make_wire(0, version, 11 | 128, 7, 1, 512, &[], 128, 101, &[170], &[]), // Percent 101
+        ] {
+            assert!(matches!(
+                decode_response(&handle_validate(&bad)).unwrap(),
+                AbiResponse::Err {
+                    code: AbiErrorCode::MalformedRequest,
+                    ..
+                }
+            ));
+        }
+
+        // Truncated row (declared center_len = 2, only 1 byte provided)
+        let mut truncated = pass_empty_center.clone();
+        let last = truncated.len() - 1;
+        truncated.pop();
+        let new_section_len = (truncated.len() - 116) as u32;
+        truncated[112..116].copy_from_slice(&new_section_len.to_le_bytes());
+        let old_row_len = u16::from_le_bytes([truncated[118], truncated[119]]);
+        truncated[118..120].copy_from_slice(&(old_row_len - 1).to_le_bytes());
+        let _ = last;
+        assert!(matches!(
+            decode_response(&handle_validate(&truncated)).unwrap(),
+            AbiResponse::Err {
+                code: AbiErrorCode::MalformedRequest,
+                ..
+            }
+        ));
     }
 }

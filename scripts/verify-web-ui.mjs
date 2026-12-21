@@ -153,7 +153,22 @@ window.__fillForm = (cfg) => {
     $("add-row").click();
     const row = $("condition-rows").lastElementChild;
     for (const [key, value] of Object.entries(fields)) {
-      if (key !== "kind") set(row.querySelector('[data-key="' + key + '"]').id, value);
+      if (key === "surround" && value) {
+        const toggle = row.querySelector('[data-surround-key="enabled"]');
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event("change", { bubbles: true }));
+        const setSurround = (k, v) => {
+          const el = row.querySelector('[data-surround-key="' + k + '"]');
+          el.value = Array.isArray(v) ? v.join(", ") : String(v);
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        setSurround("radius", value.radius);
+        setSurround("minimum_percent", value.minimum_percent);
+        setSurround("biomes", value.biomes);
+      } else if (key !== "kind") {
+        set(row.querySelector('[data-key="' + key + '"]').id, Array.isArray(value) ? value.join(", ") : value);
+      }
     }
   };
   if (cfg.targetBiome) add("target", { biomes: cfg.targetBiome });
@@ -2956,6 +2971,161 @@ try {
     assert.equal(m2.restoredMin, "3");
     assert.equal(m2.restoredMatchCount, m2.firstMatchCount);
     console.log(`ok m2-single-seed-and-sessions-${targetName}`);
+  }
+
+  // Milestone 8: Fortress biome surround controls, validation, Inspector evidence, Nether map circle, and Stop/Continue.
+  for (const targetName of ["wasm", "native"]) {
+    await openTarget(targetName);
+    const m8 = await evalExpr(`m8-fortress-surround-${targetName}`, `(async () => {
+      const $ = id => document.getElementById(id);
+      const waitCheckDone = async () => {
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+          if (!$("check-seed-button").disabled && $("inspection-breakdown").textContent !== "Evaluating conditions…") {
+            await new Promise(r => setTimeout(r, 80));
+            return;
+          }
+          await new Promise(r => setTimeout(r, 30));
+        }
+        throw new Error("Timed out waiting for fortress surround check");
+      };
+
+      // 1. Add Nether Fortress count row, toggle surround ON -> defaults (128, 95, soul_sand_valley, warped_forest).
+      $("mode").value = "general";
+      $("mode").dispatchEvent(new Event("change", { bubbles: true }));
+      $("clear-conditions").click();
+      $("row-kind").value = "count";
+      $("add-row").click();
+      const dimSel = document.querySelector('[data-key="dimension"]');
+      dimSel.value = "nether";
+      dimSel.dispatchEvent(new Event("input", { bubbles: true }));
+      const structSel = document.querySelector('[data-key="structure"]');
+      structSel.value = "fortress";
+      structSel.dispatchEvent(new Event("change", { bubbles: true }));
+      const toggle = document.querySelector('[data-surround-key="enabled"]');
+      const initiallyChecked = toggle.checked;
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      const defaults = [
+        document.querySelector('[data-surround-key="radius"]').value,
+        document.querySelector('[data-surround-key="minimum_percent"]').value,
+        document.querySelector('[data-surround-key="biomes"]').value,
+      ];
+
+      // Switching structure to bastion must hide/disable and uncheck surround.
+      structSel.value = "bastion";
+      structSel.dispatchEvent(new Event("change", { bubbles: true }));
+      const hiddenOnBastion = toggle.disabled && !toggle.checked;
+
+      // Switch back to fortress and verify invalid bound rejection (129).
+      structSel.value = "fortress";
+      structSel.dispatchEvent(new Event("change", { bubbles: true }));
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      document.querySelector('[data-surround-key="radius"]').value = "129";
+      $("start-search").click();
+      await new Promise(r => setTimeout(r, 40));
+      const invalidBoundErr = document.querySelector(".row-error").textContent || $("recipe-error").textContent;
+
+      // 2. Passing fortress surround check on seed 11 (min 1, R=512, center=soul_sand_valley, r=128, 95%).
+      window.__fillForm({
+        target: "origin", version: "1.21.4", mode: "general", startSeed: "11", count: 1,
+        conditions: [{
+          kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 512,
+          biomes: ["soul_sand_valley"],
+          surround: { radius: 128, minimum_percent: 95, biomes: ["soul_sand_valley", "warped_forest"] },
+        }],
+      });
+      $("check-seed-input").value = "11";
+      $("check-seed-button").click();
+      await waitCheckDone();
+      const passBreakdown = $("inspection-breakdown").textContent;
+      const passNote = document.querySelector(".surround-limitation-note")?.textContent ?? "";
+
+      // Map starts on Overworld -> no surround ring; switch to Nether -> surround pass ring + Y=64 label!
+      const overworldRings = document.querySelectorAll(".plot-ring--surround-pass, .plot-ring--surround-miss").length;
+      const mapDim = document.getElementById("map-dimension");
+      mapDim.value = "nether";
+      mapDim.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise(r => setTimeout(r, 80));
+      const netherPassRings = document.querySelectorAll(".plot-ring--surround-pass").length;
+      const netherLabelBeforeY = document.querySelector(".plot-ring-label")?.textContent ?? "";
+      const mapY = document.getElementById("map-y");
+      mapY.value = "32";
+      mapY.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise(r => setTimeout(r, 80));
+      const netherLabelAfterY = document.querySelector(".plot-ring-label")?.textContent ?? "";
+
+      // Share recipe URL preserves surround.
+      $("share-recipe").click();
+      await new Promise(r => setTimeout(r, 40));
+      const sharedUrl = window.__copied.at(-1) ?? "";
+
+      // 3. Failed row with 1 pass + 1 coverage miss (seed 11, min 2).
+      window.__fillForm({
+        target: "origin", version: "1.21.4", mode: "general", startSeed: "11", count: 1,
+        conditions: [{
+          kind: "count", dimension: "nether", structure: "fortress", minimum: 2, radius: 512,
+          biomes: ["soul_sand_valley"],
+          surround: { radius: 128, minimum_percent: 95, biomes: ["soul_sand_valley", "warped_forest"] },
+        }],
+      });
+      $("check-seed-input").value = "11";
+      $("check-seed-button").click();
+      await waitCheckDone();
+      const missBreakdown = $("inspection-breakdown").textContent;
+
+      // 4. Outside-only fortress (seed 0, R=200) -> coverage untested, no surround ring.
+      window.__fillForm({
+        target: "origin", version: "1.21.4", mode: "general", startSeed: "0", count: 1,
+        conditions: [{
+          kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 200,
+          surround: { radius: 128, minimum_percent: 95, biomes: ["nether_wastes"] },
+        }],
+      });
+      $("check-seed-input").value = "0";
+      $("check-seed-button").click();
+      await waitCheckDone();
+      const outsideBreakdown = $("inspection-breakdown").textContent;
+      const outsideRings = document.querySelectorAll(".plot-ring--surround-pass, .plot-ring--surround-miss").length;
+
+      return {
+        initiallyChecked, defaults, hiddenOnBastion, invalidBoundErr,
+        passBreakdown, passNote, overworldRings, netherPassRings,
+        netherLabelBeforeY, netherLabelAfterY, sharedUrl,
+        missBreakdown, outsideBreakdown, outsideRings,
+      };
+    })()`);
+
+    assert.equal(m8.initiallyChecked, false);
+    assert.deepEqual(m8.defaults, ["128", "95", "soul_sand_valley, warped_forest"]);
+    assert.equal(m8.hiddenOnBastion, true);
+    assert.match(m8.invalidBoundErr, /128/);
+    assert.match(m8.passBreakdown, /51,433\/51,433 \(100\.00%, required ≥95%/);
+    assert.match(m8.passNote, /Y=64.*crossroad.*perimeter-free/i);
+    assert.equal(m8.overworldRings, 0, `${targetName}: Overworld map must not draw Nether surround ring`);
+    assert.equal(m8.netherPassRings, 1, `${targetName}: Nether map must draw surround pass ring`);
+    assert.match(m8.netherLabelBeforeY, /Y=64 · 100\.00%/);
+    assert.match(m8.netherLabelAfterY, /Y=64 · 100\.00%/, `${targetName}: surround Y=64 label must stay independent of map slice Y`);
+    assert.match(decodeURIComponent(m8.sharedUrl), /"surround":\{"radius":128,"minimum_percent":95,"biomes":\["soul_sand_valley","warped_forest"\]\}/);
+    assert.match(m8.missBreakdown, /Nearest qualifying: \(-328, 136\).*51,433\/51,433/);
+    assert.match(m8.missBreakdown, /Nearest coverage miss: \(-328, -376\).*18,849\/51,433 \(36\.64%/);
+    assert.match(m8.outsideBreakdown, /Nearest excluded: \(248, 40\).*coverage untested/);
+    assert.equal(m8.outsideRings, 0);
+
+    // 5. Stop/Continue under load on fortress surround matches uninterrupted results with no gaps or duplicates.
+    const surroundScanCfg = {
+      target: "origin", version: "1.21.4", mode: "general", threads: 2, startSeed: "0", count: "25",
+      conditions: [{
+        kind: "count", dimension: "nether", structure: "fortress", minimum: 1, radius: 512,
+        surround: { radius: 128, minimum_percent: 95, biomes: ["soul_sand_valley", "warped_forest"] },
+      }],
+    };
+    const uninterrupted = await evaluateOnTarget(targetName, `m8-surround-scan-${targetName}`, `window.__driveSearch(${JSON.stringify(surroundScanCfg)})`);
+    const paused = await evaluateOnTarget(targetName, `m8-surround-pause-${targetName}`, `window.__drivePauseContinue(${JSON.stringify(surroundScanCfg)}, 1)`);
+    assert.deepEqual(paused.out.rows, uninterrupted.rows, `${targetName}: Pause/Continue must match uninterrupted surround scan`);
+    assert.ok(uninterrupted.rows.some(([seed]) => seed === "11"), `${targetName}: seed 11 must match default fortress surround`);
+    console.log(`ok m8-fortress-surround-${targetName} (${uninterrupted.rows.length} matches in 0..25, pause ${paused.pauses[0].pauseMs.toFixed(1)} ms)`);
   }
 
   console.log(

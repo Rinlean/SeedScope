@@ -21,6 +21,7 @@ use std::{
 const BATCH_SIZE: i64 = 50_000;
 const SPAWN_BATCH_SIZE: i64 = 5_000;
 const BIOME_GRID_BATCH_SIZE: i64 = 100;
+const FORTRESS_SURROUND_BATCH_SIZE: i64 = 16;
 // No geometry prefilter. Even spawn estimates may run for every seed.
 const GENERAL_BATCH_SIZE: i64 = 100;
 
@@ -253,6 +254,10 @@ impl LoopbackJobs {
             JobRecipe::EstimatedSpawn(_) => self.batch_size.min(SPAWN_BATCH_SIZE),
         };
         let batch_size = if params.rows.iter().any(|row| {
+            matches!(row, crate::Condition::Count(f) if f.surround.is_some())
+        }) {
+            batch_size.min(FORTRESS_SURROUND_BATCH_SIZE)
+        } else if params.rows.iter().any(|row| {
             matches!(
                 row,
                 crate::Condition::Nearby { .. }

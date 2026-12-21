@@ -7,8 +7,9 @@
 use crate::{
     biome::{
         BiomeDiversityFilter, BiomeGrid, BiomeMapRequest, BiomeOracle, CenterBiome, Dimension,
-        JavaVersion, NearbyBiomeFilter, Rule, Selection, Shape, StructureClusterFilter,
-        StructureCountFilter, StructureMapRequest, StructurePin, VillageCountFilter,
+        FortressSurround, JavaVersion, NearbyBiomeFilter, Rule, Selection, Shape,
+        StructureClusterFilter, StructureCountFilter, StructureMapRequest, StructurePin,
+        VillageCountFilter,
     },
     conditions::{supports_search_area, CoordinateDimension},
     jobs::{JobMatches, JobMode, JobRecipe, SearchJob},
@@ -18,7 +19,7 @@ use crate::{
     Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 13;
+pub const ABI_VERSION: u32 = 14;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 32;
@@ -653,6 +654,49 @@ fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
                 u16::from_le_bytes([e, f]),
             )
             .map(Condition::SlimeCluster)
+        }
+        (11, &[id, a, b, c, d, center_len, ref tail @ ..]) if dimension == Dimension::Nether => {
+            let kind = structure(id)?;
+            if kind != OverworldStructure::Fortress {
+                return None;
+            }
+            let center_len = usize::from(center_len);
+            if tail.len() < center_len + 4 {
+                return None;
+            }
+            let (center_ids, surround_tail) = tail.split_at(center_len);
+            if center_ids
+                .iter()
+                .any(|&bid| CenterBiome::in_dimension(bid, version, dimension).is_none())
+            {
+                return None;
+            }
+            let &[sr_lo, sr_hi, percent, surround_len, ref surround_ids @ ..] = surround_tail
+            else {
+                return None;
+            };
+            if surround_len == 0 || surround_ids.len() != usize::from(surround_len) {
+                return None;
+            }
+            if surround_ids
+                .iter()
+                .any(|&bid| CenterBiome::in_dimension(bid, version, dimension).is_none())
+            {
+                return None;
+            }
+            let surround = FortressSurround::new(
+                u16::from_le_bytes([sr_lo, sr_hi]),
+                percent,
+                surround_ids.iter().copied(),
+            )?;
+            StructureCountFilter::new(
+                kind,
+                u16::from_le_bytes([a, b]),
+                u16::from_le_bytes([c, d]),
+            )?
+            .with_biomes(center_ids.iter().copied())
+            .with_surround(surround)
+            .map(Condition::Count)
         }
         _ => None,
     }
