@@ -310,7 +310,7 @@ impl BiomeDiversityFilter {
     }
 }
 
-fn candidate(
+pub(crate) fn candidate(
     version: JavaVersion,
     structure: OverworldStructure,
     seed: i64,

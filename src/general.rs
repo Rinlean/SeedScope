@@ -69,6 +69,13 @@ pub fn find_general_with_conditions(
     }
     let evaluate = |oracle: &mut BiomeOracle, offset: i64| {
         let seed = start_seed + offset;
+        let possible = match recipe.target {
+            Some(t) => crate::recipe::candidates(rows, seed, t, version),
+            None => crate::spawn::afk_candidates(rows, seed),
+        };
+        if !possible {
+            return None;
+        }
         oracle.apply_seed(seed);
         let target = recipe.target.unwrap_or_else(|| {
             let (x, z) = oracle.estimate_spawn();

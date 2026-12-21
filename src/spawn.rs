@@ -14,6 +14,14 @@ use std::time::Duration;
 
 // Cubiomes searches 2048 blocks, then 512 more, then snaps up to 8 blocks per axis.
 const SPAWN_BOUND: f64 = 2576.0;
+pub(crate) fn afk_candidates(rows: &[crate::Condition], seed: i64) -> bool {
+    rows.iter().all(|row| match row {
+        crate::Condition::AfkFarm(f) => {
+            crate::afk_farm::has_afk_farm_candidates(seed, (0., 0.), f, SPAWN_BOUND)
+        }
+        _ => true,
+    })
+}
 const ORIGIN: (f64, f64) = (0.0, 0.0);
 
 /// Block-space geometry and optional biome filters for an estimated-spawn search.
@@ -275,6 +283,9 @@ fn find_near_spawn<M: Send + Sync>(
                 .iter()
                 .filter_map(|first| {
                     let seed = seed_of(first);
+                    if !afk_candidates(rows, seed) {
+                        return None;
+                    }
                     oracle.apply_seed(seed);
                     // By the triangle inequality, every exact cluster is inside the wide scan.
                     find_at(seed, wide, Some(&oracle))?;

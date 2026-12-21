@@ -128,6 +128,15 @@ enum Row {
         radius: u16,
         cluster_radius: u16,
     },
+    #[serde(rename = "afk_farm")]
+    AfkFarm {
+        #[serde(default)]
+        dimension: Dimension,
+        #[serde(deserialize_with = "afk_requirements")]
+        requirements: Vec<crate::afk_farm::AfkRequirement>,
+        radius: u16,
+        afk_radius: u16,
+    },
     #[serde(rename = "slime_cluster")]
     SlimeCluster {
         #[serde(default)]
@@ -136,6 +145,29 @@ enum Row {
         radius: u16,
         cluster_radius: u16,
     },
+}
+
+// Derived struct deserialization also accepts positional arrays. Require
+// objects while preserving duplicate-key detection in each requirement.
+fn afk_requirements<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::afk_farm::AfkRequirement>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Array(Vec<serde::de::IgnoredAny>),
+        Object(crate::afk_farm::AfkRequirement),
+    }
+    Vec::<Entry>::deserialize(d)?
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Object(req) => Ok(req),
+            Entry::Array(items) => Err(serde::de::Error::custom(format!(
+                "expected a requirement object, got an array of length {}",
+                items.len()
+            ))),
+        })
+        .collect()
 }
 
 // An omitted radius selects no disk. Explicit null is not an integer.
@@ -313,6 +345,17 @@ impl Row {
                         .map(CenterBiome::id),
                 ),
             ),
+            Row::AfkFarm {
+                dimension: Dimension::Overworld,
+                requirements,
+                radius,
+                afk_radius,
+            } => Condition::AfkFarm(crate::afk_farm::AfkFarmFilter::new(
+                requirements,
+                radius,
+                afk_radius,
+            )?),
+            Row::AfkFarm { .. } => return None,
             Row::SlimeCluster {
                 dimension: Dimension::Overworld,
                 minimum,
@@ -371,7 +414,11 @@ pub fn parse_conditions_v1(json: &str, version: JavaVersion) -> Result<Vec<Condi
                     i + 1
                 ));
             }
+            let farm = matches!(row, Row::AfkFarm { .. });
             row.convert(version).ok_or_else(|| {
+                if farm {
+                    return format!("invalid afk_farm at row {} (requires overworld, unique structures totaling 2-4, radius 16-4096 and afk_radius 24-128)", i + 1);
+                }
                 format!(
                     "invalid condition at row {} (check dimension, structure and Java {version} biomes, patch/island and terrain measurements require overworld)",
                     i + 1
@@ -581,5 +628,38 @@ fn fortress_surround_budget_and_coordinate_margins() {
         // Safe interior coordinates near both extremes pass.
         assert!(with_surround.supports_target((f64::from(i32::MAX - 1024), 0.0)));
         assert!(with_surround.supports_target((f64::from(i32::MIN + 1024), 0.0)));
+    }
+}
+
+#[test]
+fn afk_farm_transport() {
+    let row = r#"[{"kind":"afk_farm","requirements":[{"structure":"swamp_hut","count":1},{"structure":"monument","count":1}],"radius":1024,"afk_radius":128}]"#;
+    let parse = |s: &str| parse_conditions_v1(s, JavaVersion::default());
+    let canonical = parse(row).unwrap();
+    let Condition::AfkFarm(filter) = &canonical[0] else { panic!() };
+    assert_eq!(format!("[{}]", serde_json::to_string(filter).unwrap()), row);
+    assert!(parse(&row.replace(r#"{"structure":"monument","count":1}"#, r#"["monument",1]"#)).is_err());
+    assert_eq!(
+        canonical,
+        parse(
+            &row.replace("swamp_hut", "temp")
+                .replace("monument", "swamp_hut")
+                .replace("temp", "monument")
+        )
+        .unwrap()
+    );
+    for (a, b) in [
+        ("monument", "swamp_hut"),
+        ("monument", "fortress"),
+        ("1024", "15"),
+        ("128", "129"),
+        ("1024", "4097"),
+        ("128", "23"),
+        ("count", "unknown"),
+        (r#"count":1"#, r#"count":4"#),
+        (r#"count":1"#, r#"count":0"#),
+        (r#""kind""#, r#""dimension":"nether","kind""#),
+    ] {
+        assert!(parse(&row.replace(a, b)).is_err(), "{b}");
     }
 }

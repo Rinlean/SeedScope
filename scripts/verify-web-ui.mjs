@@ -1485,6 +1485,86 @@ try {
     console.log("ok terrain-" + targetName);
   }
 
+  // Fixed-footprint AFK farms, including the one-block boundary miss on seed 242.
+  for (const targetName of ["wasm", "native"]) {
+    for (const width of [1366, 390]) {
+      await command("Emulation.setDeviceMetricsOverride", {width, height:844, mobile:width === 390, deviceScaleFactor:2});
+      await openTarget(targetName);
+      await openRecipe();
+      const link = await evalExpr(targetName + "/farm/" + width, `(async () => {
+        const $ = id => document.getElementById(id);
+        const plot = $("coordinate-plot");
+        const detail = $("inspection-breakdown");
+        const wait = async (predicate, label) => {
+          for (let i = 0; i < 200; i++) {
+            if (predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 30));
+          }
+          throw Error(label + " " + detail.textContent + $("engine-notice").textContent);
+        };
+        __fillForm({target:"origin", mode:"general", startSeed:"242", count:2000,
+          conditions:[{kind:"afk_farm"}]});
+        const row = $("condition-rows").firstElementChild;
+        const field = key => row.querySelector('[data-key="' + key + '"]');
+        const edit = (input, value) => {
+          input.value = value;
+          input.dispatchEvent(new Event("input", {bubbles:true}));
+        };
+        if (field("monument").value !== "2" || !field("dimension").options[1].disabled ||
+            !row.textContent.includes("Overworld only")) throw Error("AFK defaults");
+        edit(field("monument"), 1);
+        if (!row.querySelector(".row-error").textContent) throw Error("One structure accepted");
+        edit(row.querySelector(".farmPreset select"), "mixed");
+        edit(field("afk_radius"), 91);
+        $("check-seed-input").value = "242";
+        $("check-seed-button").click();
+        await wait(() => detail.textContent.includes("Nearest miss AFK"), "miss");
+        if (plot.querySelector(".plot-farm-box")) throw Error("Miss rendered as a match");
+        edit(field("afk_radius"), 92);
+        $("start-search").click();
+        await __waitSettled();
+        $("view-matches").click();
+        $("inspect-seed-0").click();
+        await wait(() => detail.textContent.includes("Candidate AFK (-248.5, -883.5)") &&
+          plot.querySelectorAll(".plot-farm-box").length === 2, "farm overlay");
+        for (const text of ["9 × 7 exact full box", "15 × 15 watchtower core", "vertical clearance", "Jigsaw"])
+          if (!detail.textContent.includes(text)) throw Error(detail.textContent);
+        if (innerWidth <= 900) $("tab-map").click();
+        for (const cls of ["plot-ring--afk-inner", "plot-ring--afk-despawn", "plot-ring--afk", "plot-farm-box--core"])
+          if (!plot.querySelector("." + cls)?.getBoundingClientRect().width) throw Error(cls);
+        const toggle = plot.querySelector('[data-map-action="toggle-highlights"]');
+        toggle.click();
+        await wait(() => !plot.querySelector(".plot-farm-box"), "highlights off");
+        toggle.click();
+        $("map-dimension").value = "nether";
+        $("map-dimension").dispatchEvent(new Event("change", {bubbles:true}));
+        await wait(() => !plot.querySelector(".plot-farm-box, .plot-ring--afk-inner, [data-farm-afk]"), "Nether overlay");
+        $("favorite-selected").click();
+        $("share-recipe").click();
+        $("pin-seed").click();
+        $("next-match").click();
+        await wait(() => $("comparison-detail").textContent.includes("Enclosing radius"), "comparison");
+        const sort = $("ledger-sort");
+        sort.value = "afk_radius_0";
+        sort.dispatchEvent(new Event("change", {bubbles:true}));
+        await wait(() => !$("measurement-status").textContent, "sort");
+        const values = [...$("results-body").rows].map(r => parseFloat(r.querySelector(".metric-cell").textContent));
+        if (values.length < 2 || !values.every((v,i) => Number.isFinite(v) && (!i || v >= values[i-1])))
+          throw Error("AFK sort " + values);
+        return __copied.at(-1);
+      })()`);
+      assert.equal(JSON.parse(new URL(link).searchParams.get("conditions_v1"))[0].requirements.length, 2);
+      await openTarget(targetName, {clearStorage:false});
+      assert.equal(await evalExpr("farm session", `document.querySelector('[data-key="afk_radius"]')?.value`), "92");
+      assert.ok(await evalExpr("farm favorite", `!!document.querySelector(".inspect-favorite")`));
+      await evalExpr("clear farm storage", "localStorage.clear()");
+      await navigateUrl(link);
+      assert.equal(await evalExpr("farm URL", `document.querySelector('[data-key="pillager_outpost"]')?.value`), "1");
+      console.log("ok fixed-footprint AFK", targetName, width);
+    }
+  }
+  await command("Emulation.clearDeviceMetricsOverride");
+
   // Milestone 7: Slime chunk cluster search, single-seed check, map layer, shared AFK rings, pinning, and ledger sort
   for (const targetName of ["wasm", "native"]) {
     await openTarget(targetName);

@@ -127,3 +127,37 @@ fn center_biome_names_are_limited_to_the_java_profile() {
         assert_eq!(invalid.parse::<CenterBiome>(), Err(ParseCenterBiomeError));
     }
 }
+
+#[test]
+fn fixed_footprint_afk() {
+    use mc_seed_finder::{find_general_with_conditions, parse_conditions_v1, GeneralRecipe};
+    for version in [JavaVersion::V1_21_1, JavaVersion::V1_21_4] {
+        let monuments = r#"{"structure":"monument","count":2}"#;
+        let mixed =
+            r#"{"structure":"swamp_hut","count":1},{"structure":"pillager_outpost","count":1}"#;
+        for (seed, requirements, afk_radius, expected) in [
+            (162, monuments, 121, true),
+            (162, monuments, 120, false),
+            (242, mixed, 92, true),
+            (242, mixed, 91, false),
+        ] {
+            let rows=parse_conditions_v1(&format!(r#"[{{"kind":"afk_farm","requirements":[{requirements}],"radius":1024,"afk_radius":{afk_radius}}}]"#),version).unwrap();
+            let hits = find_general_with_conditions(
+                seed,
+                1,
+                GeneralRecipe {
+                    target: Some((0., 0.)),
+                    target_biome: None,
+                },
+                version,
+                &rows,
+                Some(1),
+            );
+            assert_eq!(
+                hits.len(),
+                usize::from(expected),
+                "{version} {seed} {afk_radius}"
+            );
+        }
+    }
+}

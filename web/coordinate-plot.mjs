@@ -476,7 +476,7 @@ export function disposeCoordinatePlot(mount) {
     mount.__plotDispose = null;
   }
   if (mount) {
-    mount.__plotUpdateSlimeOverlay = null;
+    mount.__plotUpdateFarmOverlay = null;
     mount.__plotUpdateSurroundOverlay = null;
   }
 }
@@ -492,7 +492,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     heights = { overworld: 64, nether: 64 },
     sampleBiomes = null,
     sampleStructures = null,
-    farmAfk = null,
+    farmAfks = [],
     slimeChunks = null,
     hasSlimeCondition = false,
     showSlimeChunks = undefined,
@@ -569,11 +569,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   };
 
   const slimeState = {
-    farmAfk,
+    farmAfks,
     slimeChunks,
     matchedChunkKeys: new Set((slimeChunks ?? []).map(([cx, cz]) => `${cx},${cz}`)),
-    farmAfkMarker: null,
-    farmAfkItem: null,
+    markers: [],
     afkRingNoteItem: null,
   };
 
@@ -664,7 +663,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       dimension: selector.value,
       heights,
       expanded,
-      farmAfk: slimeState.farmAfk,
+      farmAfks: slimeState.farmAfks,
       slimeChunks: slimeState.slimeChunks,
       hasSlimeCondition: recipeHasSlime,
       surroundOverlay: surroundState.overlay,
@@ -878,16 +877,16 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   }
 
   function syncFarmAfkUi() {
-    slimeState.farmAfkMarker?.remove();
-    slimeState.farmAfkMarker = null;
-    slimeState.farmAfkItem?.remove();
-    slimeState.farmAfkItem = null;
+    for (const {marker, item} of slimeState.markers) {
+      marker.remove();
+      item.remove();
+    }
+    slimeState.markers = [];
     slimeState.afkRingNoteItem?.remove();
     slimeState.afkRingNoteItem = null;
 
     const hasWitchAfk = points.some((p) => p.kind === "afk");
-    const activeFarmAfk = !nether && !hasWitchAfk ? slimeState.farmAfk : null;
-    if (activeFarmAfk) {
+    for (const activeFarmAfk of nether ? [] : slimeState.farmAfks) {
       const label = activeFarmAfk.label ?? "Slime AFK";
       const rx = Number(activeFarmAfk.x.toFixed(1));
       const rz = Number(activeFarmAfk.z.toFixed(1));
@@ -896,7 +895,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       marker.dataset.farmAfk = "true";
       marker.title = `${label} (X ${rx}, Z ${rz})`;
       grid.append(marker);
-      slimeState.farmAfkMarker = marker;
+
 
       const item = doc.createElement("li");
       const rowBtn = doc.createElement("button");
@@ -920,10 +919,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       });
       item.append(rowBtn);
       legend.append(item);
-      slimeState.farmAfkItem = item;
+      slimeState.markers.push({marker, item, point: activeFarmAfk});
     }
 
-    if (!nether && (hasWitchAfk || activeFarmAfk)) {
+    if (!nether && (hasWitchAfk || slimeState.markers.length)) {
       const noteItem = doc.createElement("li");
       noteItem.className = "plot-afk-ring-note";
       noteItem.textContent = "Rings: 24-block no-spawn / 128-block despawn (horizontal)";
@@ -1106,11 +1105,10 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     if (mapState.showHighlights) {
       const targetPt = points[0];
       const afkPt = points[1];
-      const activeAfk = !nether ? (afkPt ?? slimeState.farmAfk) : null;
       const tx = toPercentX(targetPt.x);
       const tz = toPercentZ(targetPt.z);
-      const ax = activeAfk && toPercentX(activeAfk.x);
-      const az = activeAfk && toPercentZ(activeAfk.z);
+      const ax = afkPt && toPercentX(afkPt.x);
+      const az = afkPt && toPercentZ(afkPt.z);
 
       const addCircle = (cx, cy, radiusBlocks, cls) => {
         if (!Number.isFinite(radiusBlocks) || radiusBlocks <= 0) return;
@@ -1130,7 +1128,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         for (const row of recipe.conditions) {
           if (!row.radius) continue;
           const cls = "plot-ring plot-ring--" + (row.structure ? "structure" : row.kind);
-          const exactTarget = Boolean(row.structure || row.kind === "slime_cluster");
+          const exactTarget = Boolean(row.structure || row.kind === "slime_cluster" || row.kind === "afk_farm");
           const x = exactTarget ? tx : toPercentX(Math.floor(targetPt.x));
           const z = exactTarget ? tz : toPercentZ(Math.floor(targetPt.z));
           if (row.shape === "square") {
@@ -1181,12 +1179,37 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       }
 
       // Shared 24-block inner no-spawn and 128-block outer despawn rings for any Overworld AFK point.
-      if (activeAfk) {
+      function drawAfkRings(ax, az, configuredRadius) {
         addCircle(ax, az, 24, "plot-ring plot-ring--afk-inner");
         addCircle(ax, az, 128, "plot-ring plot-ring--afk-despawn");
-        const configuredRadius = afkPt ? recipe?.hutRadius : activeAfk.radius;
         if (configuredRadius && configuredRadius !== 128) {
           addCircle(ax, az, configuredRadius, "plot-ring plot-ring--afk");
+        }
+      }
+
+      if (afkPt && !nether) drawAfkRings(ax, az, recipe?.hutRadius);
+      for (const point of nether ? [] : slimeState.farmAfks) {
+        drawAfkRings(toPercentX(point.x), toPercentZ(point.z), point.radius);
+        for (const {box, footprintKind} of point.boxes ?? []) {
+          const core = footprintKind === "watchtower_core";
+          const x = toPercentX(box.minX);
+          const y = toPercentZ(box.minZ);
+          const width = toPercentX(box.maxX) - x;
+          const rect = doc.createElementNS(SVG_NS, "rect");
+          rect.setAttribute("class", core ? "plot-farm-box plot-farm-box--core" : "plot-farm-box");
+          rect.setAttribute("x", x);
+          rect.setAttribute("y", y);
+          rect.setAttribute("width", width);
+          rect.setAttribute("height", toPercentZ(box.maxZ) - y);
+          fragment.append(rect);
+          if (core) {
+            const label = doc.createElementNS(SVG_NS, "text");
+            label.setAttribute("class", "plot-ring-label");
+            label.setAttribute("x", x + width / 2);
+            label.setAttribute("y", y - 1);
+            label.textContent = "Watchtower core";
+            fragment.append(label);
+          }
         }
       }
 
@@ -1377,9 +1400,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       markerEls[i].style.left = toPercentX(pt.x) + "%";
       markerEls[i].style.top = toPercentZ(pt.z) + "%";
     }
-    if (slimeState.farmAfkMarker && slimeState.farmAfk) {
-      slimeState.farmAfkMarker.style.left = toPercentX(slimeState.farmAfk.x) + "%";
-      slimeState.farmAfkMarker.style.top = toPercentZ(slimeState.farmAfk.z) + "%";
+    for (const {marker, point} of slimeState.markers) {
+      marker.style.left = toPercentX(point.x) + "%";
+      marker.style.top = toPercentZ(point.z) + "%";
     }
     updateStructurePinPositions();
 
@@ -1832,9 +1855,9 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     scheduleStructureFetch(true);
   }
 
-  mount.__plotUpdateSlimeOverlay = ({ farmAfk: nextFarmAfk = null, slimeChunks: nextSlimeChunks = null } = {}) => {
+  mount.__plotUpdateFarmOverlay = ({ farmAfks: nextFarmAfks = [], slimeChunks: nextSlimeChunks = null } = {}) => {
     if (mapState.disposed) return;
-    slimeState.farmAfk = nextFarmAfk;
+    slimeState.farmAfks = nextFarmAfks;
     slimeState.slimeChunks = nextSlimeChunks;
     slimeState.matchedChunkKeys = new Set((nextSlimeChunks ?? []).map(([cx, cz]) => `${cx},${cz}`));
     syncFarmAfkUi();

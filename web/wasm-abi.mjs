@@ -4,7 +4,7 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 14;
+export const ABI_VERSION = 15;
 export const FORTRESS_SURROUND_MAX_WORK_BUDGET = 4_166_073n;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
@@ -125,7 +125,8 @@ const netherIds = new Map([
 ]);
 const rules = ["any", "all", "only", "none"];
 const shapes = ["circle", "square"];
-const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island", "height", "elevation", "flatness", "slime_cluster"];
+const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island", "height", "elevation", "flatness", "slime_cluster", "afk_farm"];
+const afkStructures = ["swamp_hut", "monument", "pillager_outpost"];
 
 export function supportsBiome(name, version, dimension = "overworld") {
   if (dimension === "nether") return netherIds.has(name);
@@ -157,7 +158,7 @@ export function parseConditionsV1(json, version = "1.21.4") {
   }
   const rows = JSON.parse(json);
   if (!Array.isArray(rows)) throw new TypeError("conditions_v1 must be an array.");
-  // Valid rows are flat objects. Count key tokens before JSON.parse's last-key-wins
+  // Count key tokens before JSON.parse's last-key-wins
   // behavior can hide duplicates, including escaped spellings of the same key.
   const keys = json.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? [];
   const normalized = rows.map((row, index) => {
@@ -209,6 +210,23 @@ export function parseConditionsV1(json, version = "1.21.4") {
       check("minimum", minimum, 1, 254);
       check("maximum", row.maximum, minimum, 255);
       Object.assign(out, {minimum, maximum: row.maximum});
+    } else if (kind === "afk_farm") {
+      if (nether) fail("AFK farms require the Overworld.");
+      check("radius", radius, 16, 4096);
+      check("afk_radius", row.afk_radius, 24, 128);
+      if (!Array.isArray(row.requirements)) fail("Expected AFK requirements.");
+      const seen = new Set();
+      let total = 0;
+      const requirements = row.requirements.map(req => {
+        if (!req || Object.keys(req).length !== 2 || !afkStructures.includes(req.structure)
+            || seen.has(req.structure)) fail("Expected unique supported AFK structures and counts.");
+        seen.add(req.structure);
+        check("count", req.count, 1, 4);
+        total += req.count;
+        return { structure: req.structure, count: req.count };
+      }).sort((a, b) => afkStructures.indexOf(a.structure) - afkStructures.indexOf(b.structure));
+      check("total count", total, 2, 4);
+      Object.assign(out, { radius, afk_radius: row.afk_radius, requirements });
     } else if (kind === "slime_cluster") {
       if (nether) fail("Slime chunks require the Overworld.");
       check("minimum", minimum, 1, 64);
@@ -278,7 +296,7 @@ export function parseConditionsV1(json, version = "1.21.4") {
     return out;
   });
   const expectedKeys = rows.reduce(
-    (n, row) => n + Object.keys(row).length + (row.surround && typeof row.surround === "object" && !Array.isArray(row.surround) ? Object.keys(row.surround).length : 0),
+    (n, row) => n + Object.keys(row).length + (row.requirements?.length ?? 0) * 2 + (row.surround && typeof row.surround === "object" && !Array.isArray(row.surround) ? Object.keys(row.surround).length : 0),
     0,
   );
   if (keys.length !== expectedKeys) {
@@ -319,7 +337,7 @@ function encodeConditions(json, version) {
       const surroundBiomes = row.surround.biomes.map(n => ids.get(n)).sort((a, b) => a - b);
       bytes.push(row.surround.minimum_percent, surroundBiomes.length, ...surroundBiomes);
     } else {
-      bytes.push(kinds.indexOf(row.kind) | (nether ? 128 : 0));
+      bytes.push((row.kind === "afk_farm" ? 12 : kinds.indexOf(row.kind)) | (nether ? 128 : 0));
       if (row.kind === "height" || row.kind === "elevation") {
         if (row.kind === "elevation") word(row.radius);
         word(row.min_y);
@@ -334,6 +352,11 @@ function encodeConditions(json, version) {
       } else if (row.kind === "island") {
         word(row.minimum);
         word(row.maximum);
+      } else if (row.kind === "afk_farm") {
+        word(row.radius);
+        word(row.afk_radius);
+        bytes.push(row.requirements.length);
+        for (const req of row.requirements) bytes.push(afkStructures.indexOf(req.structure), req.count);
       } else if (row.kind === "slime_cluster") {
         word(row.minimum);
         word(row.radius);

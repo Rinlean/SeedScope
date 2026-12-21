@@ -28,6 +28,12 @@ pub const SWAMP_HUT: StructureConfig = StructureConfig {
     salt: 14357620,
 };
 
+pub const MONUMENT: StructureConfig = StructureConfig {
+    spacing: 32,
+    chunk_range: 27,
+    salt: 10387313,
+};
+
 use std::{fmt, str::FromStr};
 
 /// Overworld Village structure config for modern (1.18+) Java versions.

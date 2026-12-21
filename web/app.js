@@ -251,6 +251,12 @@ const terrainMetrics = {
   flatness: { label: "Terrain spread", key: "spread" },
 };
 
+const farmNames = {swamp_hut: "Swamp Hut", monument: "Ocean Monument", pillager_outpost: "Pillager Outpost"};
+
+function farmSummary(requirements) {
+  return requirements.map(({structure, count}) => `${count} × ${farmNames[structure]}`).join(" + ");
+}
+
 let nextRowId = 0;
 function addRow({kind, ...values}, focus = false) {
   const row = document.createElement("fieldset");
@@ -284,10 +290,10 @@ function addRow({kind, ...values}, focus = false) {
   }
   const terrain = terrainMetrics[kind];
   if (terrain) row.classList.add("terrain");
-  const overworldOnly = !!terrain || kind === "patch" || kind === "island" || kind === "slime_cluster";
+  const overworldOnly = !!terrain || kind === "patch" || kind === "island" || kind === "slime_cluster" || kind === "afk_farm";
   const dimension = field("dimension", "Dimension", "overworld", {
     overworld: "Overworld",
-    nether: kind === "slime_cluster"
+    nether: kind === "afk_farm" ? "Nether (AFK farms are Overworld-only)" : kind === "slime_cluster"
       ? "Nether (slime chunks are Overworld-only)"
       : overworldOnly
         ? "Nether (requires Overworld terrain)"
@@ -305,6 +311,27 @@ function addRow({kind, ...values}, focus = false) {
       field("min_y", "Minimum Y", 64, null, -64, 320);
       field("max_y", "Maximum Y", 68, null, -64, 320);
     }
+  } else if (kind === "afk_farm") {
+    const starters = {double: {monument: 2}, mixed: {swamp_hut: 1, pillager_outpost: 1}};
+    const preset = field("farmPreset", "Starter", "", {
+      "": "Custom counts", double: "2 × Ocean Monument", mixed: "1 × Swamp Hut + 1 × Pillager Outpost",
+    });
+    delete preset.dataset.key;
+    const counts = Object.entries(farmNames).map(([structure, name]) => {
+      const initial = values.requirements
+        ? values.requirements.find(req => req.structure === structure)?.count ?? 0
+        : starters.double[structure] ?? 0;
+      const input = field(structure, name, initial, null, 0, 4);
+      input.oninput = () => { preset.value = ""; };
+      return input;
+    });
+    preset.value = Object.keys(starters).find(key =>
+      counts.every(input => input.valueAsNumber === (starters[key][input.dataset.key] ?? 0))) ?? "";
+    preset.oninput = () => {
+      if (preset.value) for (const input of counts) input.value = starters[preset.value][input.dataset.key] ?? 0;
+    };
+    field("radius", "Search radius", 1024, null, 16, 4096);
+    field("afk_radius", "AFK radius", 128, null, 24, 128);
   } else if (kind === "slime_cluster") {
     field("minimum", "Minimum chunks", 4, null, 1, 64);
     field("radius", "Search radius", 256, null, 16, 512);
@@ -471,6 +498,14 @@ function readRows() {
       if (key === "biomes") row.biomes = input.value.split(",").map(name => name.trim());
       else if (input.type === "number" || key === "step") row[key] = input.value === "" ? null : Number(input.value);
       else row[key] = input.value;
+    }
+    if (row.kind === "afk_farm") {
+      row.requirements = [];
+      for (const structure of Object.keys(farmNames)) {
+        const count = row[structure];
+        if (count !== 0) row.requirements.push({structure, count});
+        delete row[structure];
+      }
     }
     const surroundToggle = fieldset.querySelector('[data-surround-key="enabled"]');
     if (row.kind === "count" && surroundToggle && !surroundToggle.disabled && surroundToggle.checked) {
@@ -703,6 +738,9 @@ function describeRow(row) {
   if (row.kind === "height") return `Point height Y=${row.min_y}–${row.max_y} at target`;
   if (row.kind === "elevation") return `Median elevation Y=${row.min_y}–${row.max_y} within ${row.radius} blocks`;
   if (row.kind === "flatness") return `Terrain spread ≤${row.max_spread} blocks within ${row.radius} blocks`;
+  if (row.kind === "afk_farm") {
+    return `${farmSummary(row.requirements)} · AFK ≤${row.afk_radius} within ${row.radius} Overworld blocks`;
+  }
   if (row.kind === "slime_cluster") {
     const unit = row.minimum === 1 ? "slime chunk" : "slime chunks";
     return `Cluster of ${row.minimum} ${unit} within ${row.cluster_radius} blocks inside ${row.radius} Overworld blocks`;
@@ -1155,6 +1193,7 @@ function formatCompactCondition(row) {
   if (row.kind === "slime_cluster") {
     return `${row.minimum} slime chunks ≤${row.cluster_radius}`;
   }
+  if (row.kind === "afk_farm") return describeRow(row);
   if (row.kind === "target") return `Target ${row.rule} ${row.biomes.slice(0, 2).join(", ")}`;
   if (row.kind === "nearby") return `Nearby ${row.rule} ${row.biomes.slice(0, 2).join(", ")} ≤${row.radius}`;
   if (row.kind === "diversity") return `${row.minimum}+ biomes ≤${row.radius}`;
@@ -1382,6 +1421,8 @@ function syncConditionCount() {
       warning.textContent = "Terrain measurements are unavailable in the Nether. " +
         (kind === "height" ? "Uses the estimated surface at the target."
           : "Samples a circle on a 4-block grid. Spread is the highest minus the lowest surface Y.");
+    } else if (kind === "afk_farm") {
+      warning.textContent = "Overworld only. Choose 2–4 structures in total. Outposts cover the watchtower core only. Check vertical clearance.";
     } else if (kind === "slime_cluster") {
       warning.textContent = "Slime chunks are Overworld-only. Cluster radius measures chunk centers around a candidate AFK point.";
     } else if (kind === "patch" || kind === "island") {
@@ -1633,6 +1674,10 @@ function configureMetrics(config) {
         metric("cluster", "Confirmed " + structure, item => item.confirmedInSearch);
         metric("radius", "Cluster radius", item => item.measuredRadius ?? Infinity,
           value => Number.isFinite(value) ? value.toFixed(2) + " blocks" : "None");
+        break;
+      case "afk_farm":
+        metric("afk_radius", "Measured AFK radius", item => item.measuredRadius ?? Infinity,
+          value => Number.isFinite(value) ? value.toFixed(2) + " blocks" : "—");
         break;
       case "slime_cluster":
         metric("slime_chunks", "Slime chunks in cluster", item => item.qualifyingCount);
@@ -1931,10 +1976,10 @@ function formatSlimeRadius(item) {
     : item.measuredRadius.toFixed(2);
 }
 
-function extractSlimeOverlay(report, config) {
+function extractFarmOverlay(report, config) {
   const hasSlimeCondition = Boolean(config?.conditions?.some(row => row.kind === "slime_cluster"));
   if (!report || !Array.isArray(report.conditions)) {
-    return { farmAfk: null, slimeChunks: null, hasSlimeCondition };
+    return { farmAfks: [], slimeChunks: null, hasSlimeCondition };
   }
   const slimeRows = report.conditions.filter(item => item.kind === "slime_cluster");
   const bestRow = slimeRows.find(item => item.passed && item.afk) ?? slimeRows.find(item => item.afk) ?? null;
@@ -1943,7 +1988,10 @@ function extractSlimeOverlay(report, config) {
     ? { x: bestRow.afk[0], z: bestRow.afk[1], radius: bestRow.clusterRadius, label: "Slime AFK" }
     : null;
   const slimeChunks = bestRow?.chunks ?? slimeRows.find(item => item.chunks?.length)?.chunks ?? null;
-  return { farmAfk, slimeChunks, hasSlimeCondition: hasSlimeCondition || slimeRows.length > 0 };
+  const farmAfks = report.conditions.filter(row => row.kind === "afk_farm" && row.passed && row.afk)
+    .map(row => ({...row.afk, radius: row.afkRadius, label: `Farm AFK · row ${row.index}`, boxes: row.matchedStructures}));
+  if (farmAfk) farmAfks.push(farmAfk);
+  return { farmAfks, slimeChunks, hasSlimeCondition: hasSlimeCondition || slimeRows.length > 0 };
 }
 
 function formatCoveragePercent(hits, total) {
@@ -2030,6 +2078,26 @@ function conditionDetail(item, config = null) {
     const measured = item.measuredRadius != null ? ` (enclosing ${item.measuredRadius.toFixed(2)} blocks)` : "";
     const detail = `${item.confirmedInSearch} confirmed ${unit} within ${item.searchRadius.toLocaleString("en-US")} blocks${measured}; requires ${item.minimum} within ${item.clusterRadius} blocks.`;
     return { title: `${item.index}. ${unit} cluster`, detail };
+  }
+  if (item.kind === "afk_farm") {
+    const candidate = item.passed ? item : item.nearestMiss;
+    const counts = Object.entries(item.confirmedCounts).map(([key, n]) => `${farmNames[key]} × ${n}`);
+    const parts = [`Confirmed within ${item.radius} blocks: ${counts.join(", ")}`];
+    if (candidate) {
+      const {afk, measuredRadius, matchedStructures} = candidate;
+      parts.push(`${item.passed ? "Candidate" : "Nearest miss"} AFK (${afk.x}, ${afk.z})`);
+      const radius = !item.passed && Number(measuredRadius.toFixed(2)) <= item.afkRadius
+        ? measuredRadius : measuredRadius.toFixed(2);
+      parts.push(`Enclosing radius ${radius} / ${item.afkRadius} blocks`);
+      for (const {structure, x, z, box, footprintKind} of matchedStructures) {
+        const kind = footprintKind === "watchtower_core" ? "watchtower core" : "exact full box";
+        parts.push(`${farmNames[structure]} (${x}, ${z}) · ${box.maxX - box.minX} × ${box.maxZ - box.minZ} ${kind}`);
+      }
+    } else parts.push(`No candidate within the ${item.afkRadius}-block AFK limit`);
+    return {
+      title: `${item.index}. Fixed-footprint AFK farm · ${item.passed ? "Pass" : "Fail"} · ${farmSummary(item.requirements)}`,
+      detail: [...parts, ...item.caveats].join(" · "),
+    };
   }
   if (item.kind === "slime_cluster") {
     const chunkWord = item.qualifyingCount === 1 ? "slime chunk" : "slime chunks";
@@ -2200,7 +2268,7 @@ async function inspectConditions(selection, preloadedReport = null) {
     counts.textContent = centerSummary(report);
     counts.hidden = !counts.textContent;
     renderAreas(report);
-    $("coordinate-plot").__plotUpdateSlimeOverlay?.(extractSlimeOverlay(report, selection.config));
+    $("coordinate-plot").__plotUpdateFarmOverlay?.(extractFarmOverlay(report, selection.config));
     $("coordinate-plot").__plotUpdateSurroundOverlay?.(extractSurroundOverlay(report, state.activeSurroundRowIndex));
     if (!selection.example) renderConditionBreakdown(report, selection.config);
     updateMatchTools();
@@ -2308,7 +2376,7 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
     ", create a Normal world with the exact seed " + result.seed + ". Map height is adjustable. Target biome uses Y=64.";
   state.activeSurroundRowIndex = null;
   const initialReport = checkedReport ?? measurements.get(result)?.report ?? null;
-  const slimeOverlay = extractSlimeOverlay(initialReport, config);
+  const slimeOverlay = extractFarmOverlay(initialReport, config);
   const surroundOverlay = extractSurroundOverlay(initialReport, state.activeSurroundRowIndex);
   inspectConditions(state.inspected, checkedReport);
   renderCoordinatePlot(

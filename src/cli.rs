@@ -111,6 +111,7 @@ pub struct SearchAreaArgs {
     /// Overworld terrain rows use height or elevation (min_y, max_y) and flatness (max_spread).
     /// Elevation and flatness require a radius of 4-128 blocks.
     /// Patch and island areas use units of 256 blocks at Y=64.
+    /// Fixed-footprint farms use "afk_farm" (2-4 starts, radius 16-4096, afk_radius 24-128, Overworld-only).
     /// Slime chunk clusters use kind "slime_cluster" (minimum 1-64, radius 16-512, cluster_radius 16-128, Overworld-only).
     /// Example: [{"kind":"patch","scope":"nearby","radius":64,"biomes":["forest"],"minimum":4},{"kind":"island","minimum":1,"maximum":30}]
     /// For a patch at the target, use scope "target" and omit radius.

@@ -1270,7 +1270,7 @@ fn abi_v12_area_rows_roundtrip() {
     ];
     raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
     raw.extend(section);
-    assert_eq!(ABI_VERSION, 14);
+    assert_eq!(ABI_VERSION, 15);
     let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
     let AbiResponse::Ok { matches, .. } = scan(&raw) else {
         panic!("area scan failed")
@@ -1437,7 +1437,7 @@ fn abi_v13_slime_cluster_rows_roundtrip_inspect_and_reject_nether() {
 fn abi_v14_fortress_surround_roundtrip_inspect_and_validation() {
     use mc_seed_finder::wasm_abi::handle_inspect;
 
-    assert_eq!(ABI_VERSION, 14);
+    assert_eq!(ABI_VERSION, 15);
 
     let make_wire = |seed: i64,
                      version: JavaVersion,
@@ -1574,5 +1574,39 @@ fn abi_v14_fortress_surround_roundtrip_inspect_and_validation() {
                 ..
             }
         ));
+    }
+}
+
+#[test]
+fn wasm_abi_afk_farm() {
+    use mc_seed_finder::wasm_abi::handle_inspect;
+    let mut raw = encode_request(&ScanRequest {
+        mode: JobMode::General,
+        target_kind: AbiTargetKind::Origin,
+        target_radius: 0.,
+        hut_radius: 0.,
+        ..base_request(242, 1)
+    });
+    let section = [1, 0, 10, 0, 12, 0, 4, 128, 0, 2, 0, 1, 2, 1];
+    raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    raw.extend(section);
+    let AbiResponse::Ok { matches, .. } = decode_response(&handle_scan(&raw)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(matches[0].seed, 242);
+    assert!(handle_inspect(&raw).unwrap().contains("watchtower_core"));
+    for (i, v) in [
+        (0, 14),
+        (120, 140),
+        (123, 129),
+        (125, 1),
+        (125, 4),
+        (126, 2),
+        (128, 3),
+        (129, 0),
+    ] {
+        let mut bad = raw.clone();
+        bad[i] = v;
+        assert!(handle_inspect(&bad).is_none(), "{i}");
     }
 }

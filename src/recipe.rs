@@ -50,6 +50,7 @@ pub enum Condition {
     },
     Count(StructureCountFilter),
     Cluster(StructureClusterFilter),
+    AfkFarm(crate::afk_farm::AfkFarmFilter),
     SlimeCluster(crate::slime::SlimeClusterFilter),
 }
 
@@ -66,6 +67,7 @@ impl Condition {
             | Self::Height { .. }
             | Self::Elevation { .. }
             | Self::Flatness { .. }
+            | Self::AfkFarm(_)
             | Self::SlimeCluster(_) => Dimension::Overworld,
         }
     }
@@ -238,6 +240,7 @@ pub fn validate_conditions(
             }
             Condition::Count(f) => target.is_none_or(|t| f.supports_target(t)),
             Condition::Cluster(f) => target.is_none_or(|t| f.supports_target(t)),
+            Condition::AfkFarm(f) => target.is_none_or(|t| f.supports_target(t)),
             Condition::SlimeCluster(f) => target.is_none_or(|t| f.supports_target(t)),
         };
         if !valid {
@@ -269,7 +272,10 @@ pub(crate) fn candidates(
         Condition::Cluster(f) => {
             f.has_candidate_cluster(seed, row.dimension().target(target), version)
         }
-        Condition::SlimeCluster(f) => crate::slime::matches_slime_cluster(seed, target.0, target.1, f),
+        Condition::AfkFarm(f) => crate::afk_farm::has_afk_farm_candidates(seed, target, f, 0.),
+        Condition::SlimeCluster(f) => {
+            crate::slime::matches_slime_cluster(seed, target.0, target.1, f)
+        }
         _ => true,
     })
 }
@@ -717,6 +723,14 @@ pub(crate) fn inspect_seed(
                 .unwrap();
                 report.passed
             }
+            Condition::AfkFarm(f) => crate::afk_farm::write_inspection(
+                &mut conds_json,
+                number,
+                &mut oracle,
+                seed,
+                target,
+                f,
+            ),
             Condition::SlimeCluster(filter) => {
                 let report = crate::slime::inspect_slime_cluster(seed, target.0, target.1, filter);
                 write!(
@@ -898,6 +912,7 @@ pub(crate) fn matches(
             }
             Condition::Count(f) => oracle.matches_structure_count(seed, target, f),
             Condition::Cluster(f) => oracle.matches_structure_cluster(seed, target, f),
+            Condition::AfkFarm(f) => crate::afk_farm::matches_afk_farm(oracle, seed, target, f),
             Condition::SlimeCluster(f) => {
                 crate::slime::matches_slime_cluster(seed, target.0, target.1, f)
             }
@@ -1572,4 +1587,29 @@ fn fortress_surround_inspection() {
         assert!(cl["nearestQualifying"].get("coverage").is_none());
         assert!(cl.get("nearestCoverageMiss").is_none());
     }
+}
+
+#[cfg(all(test, feature = "native"))]
+#[test]
+fn afk_farm_recipe() {
+    use crate::jobs::{JobMode, JobRecipe};
+    let v = JavaVersion::default();
+    let rows=crate::parse_conditions_v1(r#"[{"kind":"afk_farm","requirements":[{"structure":"monument","count":2}],"radius":1024,"afk_radius":120},{"kind":"afk_farm","requirements":[{"structure":"monument","count":2}],"radius":1024,"afk_radius":121}]"#,v).unwrap();
+    assert!(validate_conditions(&rows, Some((0., i32::MAX as f64)), true, v).is_err());
+    let recipe = JobRecipe::General(crate::GeneralRecipe {
+        target: Some((0., 0.)),
+        target_biome: None,
+    });
+    let j: serde_json::Value =
+        serde_json::from_str(&inspect_seed(162, v, JobMode::General, recipe, &rows).unwrap())
+            .unwrap();
+    let c = &j["conditions"];
+    assert_eq!(c[0]["passed"], false);
+    assert_eq!(c[1]["passed"], true);
+    assert_eq!(
+        c[0]["nearestMiss"]["measuredRadius"],
+        c[1]["measuredRadius"]
+    );
+    assert_eq!(c[1]["afk"]["x"], -600.);
+    assert!(crate::spawn::afk_candidates(&rows[1..], 162));
 }

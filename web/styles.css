@@ -187,7 +187,7 @@ h1 { margin: 0 0 8px; font-size: clamp(32px, 5vw, 54px); letter-spacing: -.055em
 .row-fields { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr)); align-items:end; }
 .row-fields .field { min-width:0; }
 .row-fields .field[hidden] { display:none; }
-.row-fields .biomes { grid-column:1/-1; }
+.row-fields .farmPreset, .row-fields .biomes { grid-column:1/-1; }
 #condition-rows .button { margin-top:10px; }
 .row-error, .sample-warning { font-size:12px; color:var(--orange); overflow-wrap:anywhere; margin:8px 0 0; }
 .terrain .sample-warning { color:var(--muted); line-height:1.5; }
@@ -723,7 +723,9 @@ input::placeholder {color:var(--muted);opacity:.87}
 :is(.plot-structure-swatch--ruined_portal_n, .plot-structure-pin--ruined_portal_n) { background:#b6ceff; color:#181731; }
 .plot-slime-chunk { fill:#58d67342; stroke:#79f29173; stroke-width:.18; vector-effect:non-scaling-stroke; }
 .plot-slime-chunk--match { fill:#63e67f78; stroke:#d8ff96e6; stroke-width:1.35; vector-effect:non-scaling-stroke; }
-.plot-ring--slime_cluster { stroke:#79f291cc; stroke-width:1.35; stroke-dasharray:4 3; }
+.plot-farm-box { fill:#4ce0b355; stroke:#4ce0b3; stroke-width:2; vector-effect:non-scaling-stroke; }
+.plot-farm-box--core { fill:#ffd16644; stroke:#ffd166; stroke-dasharray:4 2; }
+.plot-ring--afk_farm, .plot-ring--slime_cluster { stroke:#79f291cc; stroke-width:1.35; stroke-dasharray:4 3; }
 .plot-ring--afk-inner { stroke:#ffd166e6; stroke-width:1.4; stroke-dasharray:3 3; fill:#ffd16614; }
 .plot-ring--afk-despawn { stroke:#f3f4e9cc; stroke-width:1.5; stroke-dasharray:6 3; }
 .plot-ring--surround-pass { stroke:#4ce0b3ee; stroke-width:1.75; fill:#4ce0b31a; }

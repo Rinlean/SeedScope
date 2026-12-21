@@ -19,7 +19,7 @@ use crate::{
     Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 14;
+pub const ABI_VERSION: u32 = 15;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 32;
@@ -647,6 +647,28 @@ fn decode_row(bytes: &[u8], version: JavaVersion) -> Option<Condition> {
             minimum: u16::from_le_bytes([a, b]),
             maximum: u16::from_le_bytes([c, d]),
         }),
+        (12, &[a, b, c, d, n, ref tail @ ..]) if dimension == Dimension::Overworld => {
+            use crate::afk_farm::{AfkFarmFilter, AfkRequirement, AfkStructure::*};
+            if !(1..=3).contains(&n) || tail.len() != 2 * usize::from(n) {
+                return None;
+            }
+            let mut req = Vec::new();
+            for pair in tail.chunks_exact(2) {
+                let structure = *[SwampHut, Monument, PillagerOutpost].get(pair[0] as usize)?;
+                if req
+                    .last()
+                    .is_some_and(|r: &AfkRequirement| r.structure >= structure)
+                {
+                    return None;
+                }
+                req.push(AfkRequirement {
+                    structure,
+                    count: pair[1],
+                });
+            }
+            AfkFarmFilter::new(req, u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]))
+                .map(Condition::AfkFarm)
+        }
         (10, &[a, b, c, d, e, f]) if dimension == Dimension::Overworld => {
             crate::slime::SlimeClusterFilter::new(
                 u16::from_le_bytes([a, b]),

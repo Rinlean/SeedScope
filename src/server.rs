@@ -1939,6 +1939,20 @@ mod tests {
     }
 
     #[test]
+    fn afk_farm_api() {
+        let q = r#"mode=general&start_seed=162&count=1&conditions_v1=[{"kind":"afk_farm","requirements":[{"structure":"monument","count":2}],"radius":1024,"afk_radius":128}]"#;
+        let mut jobs = LoopbackJobs::new(10);
+        assert_eq!(execute_search_query(q).0, 200);
+        assert_eq!(jobs.start(&format!("job={JOB}&{q}")).0, 200);
+        assert!(jobs
+            .batch(&format!("job={JOB}&offset=0"))
+            .1
+            .contains(r#""seed":"162""#));
+        let invalid = q.replace("128", "129");
+        assert_eq!(execute_search_query(&invalid).0, 400);
+        assert_eq!(jobs.start(&format!("job={JOB}&{invalid}")).0, 400);
+    }
+    #[test]
     fn slime_cluster_api_search_jobs_and_inspect() {
         use crate::slime::{inspect_slime_cluster, SlimeClusterFilter};
 

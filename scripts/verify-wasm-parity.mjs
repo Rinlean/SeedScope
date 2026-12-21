@@ -219,14 +219,14 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, 14);
+  assert.equal(engine.abiVersion, 15);
   // Minimal stale module exporting wasm_abi_version() -> i32.const 13.
   await assert.rejects(instantiateWasmEngine(Uint8Array.of(
     0, 97, 115, 109, 1, 0, 0, 0,
     1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
     7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
     10, 6, 1, 4, 0, 65, 13, 11,
-  )), /Expected WASM ABI version 14, got 13/);
+  )), /Expected WASM ABI version 15, got 13/);
 
   // 2b. Verify JS isSlimeChunk() against verified Java Edition 1.21.1 / 1.21.4 fixtures in [-4..=4]^2
   const slimeChunkFixtures = [
@@ -967,6 +967,12 @@ async function main() {
       coverage.push({ label, req, qs: buildApiQuery(req), terrain, rows, expected });
     };
     for (const version of ["1.21.1", "1.21.4"]) {
+      const monuments = [{ structure: "monument", count: 2 }];
+      const mixed = [{ structure: "pillager_outpost", count: 1 }, { structure: "swamp_hut", count: 1 }];
+      for (const [seed, requirements, afk_radius, pass] of [
+        [162, monuments, 121, true], [162, monuments, 120, false],
+        [242, mixed, 92, true], [242, mixed, 91, false],
+      ]) feature(version, seed, [{ kind: "afk_farm", radius: 1024, requirements, afk_radius }], pass);
       // Additional radius-4 fixtures have integral observations exactly at the thresholds.
       for (const delta of [0, 1]) {
         feature(version, 0, [

@@ -1,5 +1,6 @@
 // Exposes the public API of the library
 
+pub mod afk_farm;
 pub mod biome;
 pub mod conditions;
 #[cfg(feature = "native")]
