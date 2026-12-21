@@ -2,9 +2,9 @@
 
 [Verification guide](verification.md) · [Architecture](architecture.md) · [Usage](usage.md) · [Static hosting](static-hosting.md)
 
-## Shipped Baseline (Milestones 1–9 · WASM ABI v15)
+## Shipped Baseline (Milestones 1–9 · WASM ABI v16)
 
-SeedScope searches Minecraft Java 1.21.1 and 1.21.4. The Rust CLI and loopback HTTP API provide the native reference for the browser’s [WASM workers](../web/). The [verification guide](verification.md) distinguishes local parity and UI checks from checks on the [public build](https://seedscope-ahc.pages.dev/).
+SeedScope searches Minecraft Java 1.21.1, 1.21.4, and 1.21.5+ (`1.21.5–1.21.11`). The Rust CLI and loopback HTTP API provide the native reference for the browser’s [WASM workers](../web/). The [verification guide](verification.md) distinguishes local parity and UI checks from checks on the [public build](https://seedscope-ahc.pages.dev/).
 
 - **Search and inspect.** Run General searches without huts, find Double or Quad Witch Huts, or inspect a single seed. Choose origin, custom coordinates or estimated spawn. Inspection distinguishes qualifying starts from other map pins.
 - **Combine conditions.** Count or cluster seven Overworld structures (village, igloo, pillager outpost, ocean monument, woodland mansion, ancient city and trial chambers) and three Nether structures (fortress, bastion and ruined portal). Combine Overworld and Nether rules, filter by Nether biomes and measure biome coverage around a fortress.
@@ -67,7 +67,8 @@ Benchmarked `+simd128` and `wasm-opt -O3` separately against scalar WASM across 
 
 ### 2C. Newer Java versions and WASM ABI v16
 
-Evaluate Java 1.21.5+ against the latest upstream Cubiomes. Pin the tested revision and update the Rust and browser sides of ABI v16 together. Require vanilla-verified positive and rejected [known seeds](../tests/known_seeds/) for each added version, rerun existing profiles, enable only verified combinations and update the supported versions and Current scope in [README.md](../README.md).
+- **Stage 1 (`1.21.5–1.21.11` & WASM ABI v16) *(shipped)*:** Audited Mojang's official `1.21.5` and `1.21.11` server jars against `1.21.4` (`overworld.json` and `nether.json` climate trees and all `structure_set`/`has_structure` tags are bit-identical across `1.21.5–1.21.11`). Pinned vendored Cubiomes (`e61f90580c`) with verified `tables/btree215.h` (all 20 expanded `25w02a` Pale Garden climate boxes) and `isViableFeatureBiome(Mansion)` support for `pale_garden`. Added `JavaVersion::V1_21_5` (`1.21.5`, labeled `Java 1.21.5+` in the UI), bumped WASM ABI to v16 (version code `2`), rebuilt scalar + SIMD WASM artifacts, and added vanilla-verified positive and rejected fixtures in [tests/known_seeds/java-1.21.5.md](../tests/known_seeds/java-1.21.5.md).
+- **Stage 2 (`26.1–26.4.1` follow-up):** Audit Mojang's Java 25 `26.1`, `26.2` (`sulfur_caves`), `26.3` (`dappled_forest` / Abandoned Camps), and `26.4.1` (`ice_caves`) server jars, generate/verify their climate B-trees and new biome IDs/palettes across Cubiomes, Rust, WASM, and `web/`, and add vanilla-verified fixtures before exposing `26.x` profiles.
 
 ## Phase 3 — v1.0 Launch Readiness, Media Refresh & Public Pilot
 

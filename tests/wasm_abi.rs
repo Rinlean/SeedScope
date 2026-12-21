@@ -1270,7 +1270,7 @@ fn abi_v12_area_rows_roundtrip() {
     ];
     raw[112..116].copy_from_slice(&(section.len() as u32).to_le_bytes());
     raw.extend(section);
-    assert_eq!(ABI_VERSION, 15);
+    assert_eq!(ABI_VERSION, 16);
     let scan = |bytes: &[u8]| decode_response(&handle_scan(bytes)).unwrap();
     let AbiResponse::Ok { matches, .. } = scan(&raw) else {
         panic!("area scan failed")
@@ -1437,7 +1437,7 @@ fn abi_v13_slime_cluster_rows_roundtrip_inspect_and_reject_nether() {
 fn abi_v14_fortress_surround_roundtrip_inspect_and_validation() {
     use mc_seed_finder::wasm_abi::handle_inspect;
 
-    assert_eq!(ABI_VERSION, 15);
+    assert_eq!(ABI_VERSION, 16);
 
     let make_wire = |seed: i64,
                      version: JavaVersion,
@@ -1609,4 +1609,94 @@ fn wasm_abi_afk_farm() {
         bad[i] = v;
         assert!(handle_inspect(&bad).is_none(), "{i}");
     }
+}
+
+#[test]
+fn abi_v16_java_1_21_5_scan_biomes_and_structures() {
+    use mc_seed_finder::biome::Dimension;
+    use mc_seed_finder::structures::OverworldStructure;
+    use mc_seed_finder::wasm_abi::{
+        decode_biome_response, decode_structure_response, encode_biome_request,
+        encode_structure_request, handle_biomes, handle_structures,
+    };
+
+    assert_eq!(ABI_VERSION, 16);
+
+    // Seed 1155 at (0, 64, 0): dark_forest (29) in 1.21.4, pale_garden (186) in 1.21.5.
+    let b4 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        version: JavaVersion::V1_21_4,
+        dimension: Dimension::Overworld,
+        y: 64,
+        scale: 1,
+        seed: 1155,
+        origin_x: 0,
+        origin_z: 0,
+        width: 1,
+        height: 1,
+    })))
+    .unwrap();
+    let b5 = decode_biome_response(&handle_biomes(&encode_biome_request(&BiomeGridRequest {
+        version: JavaVersion::V1_21_5,
+        dimension: Dimension::Overworld,
+        y: 64,
+        scale: 1,
+        seed: 1155,
+        origin_x: 0,
+        origin_z: 0,
+        width: 1,
+        height: 1,
+    })))
+    .unwrap();
+    assert!(matches!(b4, BiomeGridResponse::Ok { ref biomes, .. } if biomes == &[29]));
+    assert!(matches!(b5, BiomeGridResponse::Ok { ref biomes, .. } if biomes == &[186]));
+
+    // Seed 34 mansion in pale_garden at (616, 2984): absent in 1.21.4, present in 1.21.5.
+    let mansion_mask = 1_u32 << (OverworldStructure::Mansion as u8);
+    let s4 = decode_structure_response(&handle_structures(&encode_structure_request(
+        &StructureGridRequest {
+            version: JavaVersion::V1_21_4,
+            dimension: Dimension::Overworld,
+            seed: 34,
+            min_x: 500,
+            max_x: 700,
+            min_z: 2900,
+            max_z: 3100,
+            structure_mask: mansion_mask,
+        },
+    )))
+    .unwrap();
+    let s5 = decode_structure_response(&handle_structures(&encode_structure_request(
+        &StructureGridRequest {
+            version: JavaVersion::V1_21_5,
+            dimension: Dimension::Overworld,
+            seed: 34,
+            min_x: 500,
+            max_x: 700,
+            min_z: 2900,
+            max_z: 3100,
+            structure_mask: mansion_mask,
+        },
+    )))
+    .unwrap();
+    assert!(matches!(s4, StructureGridResponse::Ok { ref pins, .. } if pins.is_empty()));
+    assert!(matches!(
+        s5,
+        StructureGridResponse::Ok { ref pins, .. }
+            if pins.len() == 1 && pins[0].x == 616 && pins[0].z == 2984
+    ));
+
+    // Version code 3 must still be rejected as InvalidJavaVersion.
+    let mut bad = encode_request(&ScanRequest {
+        version: JavaVersion::V1_21_5,
+        ..base_request(2120, 1)
+    });
+    assert_eq!(bad[5], 2);
+    bad[5] = 3;
+    assert!(matches!(
+        decode_response(&handle_validate(&bad)).unwrap(),
+        AbiResponse::Err {
+            code: AbiErrorCode::InvalidJavaVersion,
+            ..
+        }
+    ));
 }

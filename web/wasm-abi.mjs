@@ -4,7 +4,7 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 15;
+export const ABI_VERSION = 16;
 export const FORTRESS_SURROUND_MAX_WORK_BUDGET = 4_166_073n;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
@@ -32,7 +32,7 @@ const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
 
 const MODE_CODES = Object.freeze({ double: 0, quad: 1, general: 2 });
-const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1 });
+const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1, "1.21.5": 2 });
 export const STRUCTURE_CODES = Object.freeze({
   village: 0,
   igloo: 1,

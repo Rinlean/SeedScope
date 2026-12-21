@@ -55,7 +55,7 @@ export const STRUCTURE_META = Object.freeze({
   pillager_outpost: { label: "Outpost", fullLabel: "Pillager Outpost", short: "O" },
 });
 
-// Canonical Java 1.21.1 / 1.21.4 Overworld biome names and Cubiomes/AMIDST RGB palette
+// Canonical Java 1.21.1 / 1.21.4 / 1.21.5+ Overworld biome names and Cubiomes/AMIDST RGB palette
 // matching oracle/cubiomes/util.c (biome2str + initBiomeColors).
 export const OVERWORLD_BIOMES = Object.freeze({
   0: ["ocean", 0x000070],

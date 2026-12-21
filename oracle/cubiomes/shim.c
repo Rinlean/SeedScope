@@ -94,6 +94,7 @@ static int java_profile(int patch) {
     switch (patch) {
         case 1: return MC_1_21_1;
         case 4: return MC_1_21_WD;
+        case 5: return MC_1_21_5;
         default: return 0;
     }
 }

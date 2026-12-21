@@ -19,7 +19,7 @@ use crate::{
     Condition, GeneralRecipe, HutSearchRecipe, PatchScope, SearchFilters,
 };
 
-pub const ABI_VERSION: u32 = 15;
+pub const ABI_VERSION: u32 = 16;
 pub const REQUEST_HEADER_BYTES: usize = 116;
 pub const RESPONSE_HEADER_BYTES: usize = 24;
 pub const BIOME_REQUEST_BYTES: usize = 32;
@@ -277,6 +277,7 @@ pub fn encode_request(req: &ScanRequest) -> Vec<u8> {
     let version_byte = match req.version {
         JavaVersion::V1_21_1 => 0_u8,
         JavaVersion::V1_21_4 => 1_u8,
+        JavaVersion::V1_21_5 => 2_u8,
     };
     let mut flags = 0_u8;
     let nearby_radius = match req.nearby_biome_radius {
@@ -783,10 +784,11 @@ fn decode_header(raw: &[u8]) -> Result<(ValidatedRequest, &[u8]), (AbiErrorCode,
     let version = match raw[5] {
         0 => JavaVersion::V1_21_1,
         1 => JavaVersion::V1_21_4,
+        2 => JavaVersion::V1_21_5,
         _ => {
             return Err((
                 AbiErrorCode::InvalidJavaVersion,
-                "Java version must be 1.21.1 (0) or 1.21.4 (1)",
+                "Java version must be 1.21.1 (0), 1.21.4 (1), or 1.21.5 (2)",
             ))
         }
     };
@@ -1410,6 +1412,7 @@ pub fn encode_biome_request(req: &BiomeGridRequest) -> Vec<u8> {
     let version_byte = match req.version {
         JavaVersion::V1_21_1 => 0_u8,
         JavaVersion::V1_21_4 => 1_u8,
+        JavaVersion::V1_21_5 => 2_u8,
     };
     let mut out = Vec::with_capacity(BIOME_REQUEST_BYTES);
     out.extend_from_slice(&ABI_VERSION.to_le_bytes());
@@ -1444,10 +1447,11 @@ pub fn handle_biomes(raw: &[u8]) -> Vec<u8> {
     let version = match raw[4] {
         0 => JavaVersion::V1_21_1,
         1 => JavaVersion::V1_21_4,
+        2 => JavaVersion::V1_21_5,
         _ => {
             return encode_biome_error(
                 AbiErrorCode::InvalidJavaVersion,
-                "Java version must be 1.21.1 (0) or 1.21.4 (1)",
+                "Java version must be 1.21.1 (0), 1.21.4 (1), or 1.21.5 (2)",
             );
         }
     };
@@ -1541,6 +1545,7 @@ pub fn encode_structure_request(req: &StructureGridRequest) -> Vec<u8> {
     let version_byte = match req.version {
         JavaVersion::V1_21_1 => 0_u8,
         JavaVersion::V1_21_4 => 1_u8,
+        JavaVersion::V1_21_5 => 2_u8,
     };
     let mut out = Vec::with_capacity(STRUCTURE_REQUEST_BYTES);
     out.extend_from_slice(&ABI_VERSION.to_le_bytes());
@@ -1573,10 +1578,11 @@ pub fn handle_structures(raw: &[u8]) -> Vec<u8> {
     let version = match raw[4] {
         0 => JavaVersion::V1_21_1,
         1 => JavaVersion::V1_21_4,
+        2 => JavaVersion::V1_21_5,
         _ => {
             return encode_structure_error(
                 AbiErrorCode::InvalidJavaVersion,
-                "Java version must be 1.21.1 (0) or 1.21.4 (1)",
+                "Java version must be 1.21.1 (0), 1.21.4 (1), or 1.21.5 (2)",
             );
         }
     };
