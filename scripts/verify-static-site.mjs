@@ -81,6 +81,11 @@ assert.equal(clock_time_get(99, 1n, 8), 28);
 const indexHtml = files.get("index.html").toString("utf8");
 assert.deepEqual(files.get("LICENSE.txt"), await readFile(new URL("../LICENSE", import.meta.url)));
 assert.ok(indexHtml.includes('href="./LICENSE.txt"'));
+assert.ok(indexHtml.includes("Lucide Contributors 2022") && indexHtml.includes("ISC License"),
+  "Missing Lucide notice");
+for (const id of ["spyglass", "theme", "open-guide", "tour-coachmark", "inspector-coordinates", "specimen-strip"]) {
+  assert.ok(indexHtml.includes(`id="${id}"`), `Missing scope control #${id}`);
+}
 const icons = await readFile(new URL("../docs/design-references/pixelarticons/LICENSE", import.meta.url), "utf8");
 assert.ok(indexHtml.replace(/\r/g, "").includes(icons.trim().replace(/\r/g, "")), "Missing Pixelarticons MIT notice");
 assert.match(indexHtml, /href="https:\/\/github\.com\/Rinlean\/SeedScope\/tree\/[a-f0-9]{40}"/);
