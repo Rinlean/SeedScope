@@ -57,6 +57,8 @@ On 21 December 2026, local Chrome checks at [1366×768](assets/living-world-scop
 
 The village recipe returned **2** and **3** over 0–7 and **67 matches** over 0–127. The checks cover card selection, sampled Biome Strata, nearest distances of 453 and 886 blocks, focus and hover bearings, stepping, filtered sorting and returning to a scrolled ledger row across WASM, native `/app/` and static `?api=` loopback. These are local browser checks. Physical phone and deployed-site verification remain separate.
 
+Both the combined WASM/UI run and the standalone Chrome suite passed 22 parity scenarios. A read-only `unslop-anything` web scan covered all nine source files. Its seven minor flags concerned separators, small labels, a status dot, pin hover feedback, the guide border and the initial 0% progress value. The progress value updates during scans. The DOM probe on the default scope in both themes at widths 320, 375, 683, 768, 1280 and 1920 px reported no unnamed controls, page overflow, clipped controls or measured contrast failures. This check does not cover every map background, assistive technology or physical touch device.
+
 ### Reproduce the checks
 
 1. Open a fresh browser profile. Verify that the Java 1.21.4 **Villages near spawn** example shows seed **2** with no matches counted and no confirmed result link. Switch goals to **Double witch huts** (example seed **2120**) and back to **Villages near spawn** (seed **2**). Verify both Java versions (**1.21.4** and **1.21.1**) are visible. Complete **Guide**, reload, switch themes (**Light** / **Dark**) and open **Favorites** and **About** to check the project credits and source link without stopping an active scan.
