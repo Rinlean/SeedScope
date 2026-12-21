@@ -26,34 +26,9 @@
   }
 
   function brand() {
-    const { sprite } = surface("spyglass", 24, 24);
+    // Unified 16×16 brass-rimmed spyglass lens mark for both the header and tab favicon.
+    const { sprite, canvas } = surface("spyglass", 16, 16);
     sprite(0, 0, [
-      "",
-      "                XXXX",
-      "              XXyyggX",
-      "             XygXXXXhX",
-      "            XygXawwtXbX",
-      "           XywXwaattXbhX",
-      "          XyygXattpfXbhX",
-      "         XyyggXtffafXbhX",
-      "        XXyggghXfpffXbX",
-      "       XllXggghXXXXXXhX",
-      "      XllrrXghhhhhhbgX",
-      "     XllrrrdXghhhhbXX",
-      "     XlrrddddXbbbbXX",
-      "    XXrrddddXXXXXX",
-      "   XggXddddX",
-      "  XggghXddX",
-      "  XghhhbXX",
-      " XXhbbbX",
-      "XlrXbbX",
-      "XrrddX",
-      "XdddX",
-      " XXX",
-    ]);
-    // At tab size only the lens and brass rim remain.
-    const { sprite: lens, canvas } = surface(null, 16, 16);
-    lens(0, 0, [
       "     XXXXXX", "   XXyyyyggXX", "  XygghhhhhbgX",
       " XygXXXXXXXXhbX", " XgXawwawattXbX", "XygXwwaaatttXbhX",
       "XygXwaaattttXbhX", "XghXaaattfttXbhX", "XghXatfttftfXbhX",
@@ -66,7 +41,6 @@
     icon.type = "image/png";
     icon.href = canvas.toDataURL();
     if (!existing) document.head.append(icon);
-
   }
 
   function landscape(dark) {

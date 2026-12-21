@@ -398,7 +398,7 @@ tr:has(.inspect-result[aria-pressed=true]) { background: var(--wash); }
   .island { flex-basis: 100%; }
   .island:last-child { gap: 6px; }
   .island:last-child nav { flex: 1 1 auto; justify-content: space-around; gap: 2px; }
-  #spyglass { width: 24px; height: 24px; }
+  #spyglass { width: 32px; height: 32px; }
   #wordmark, #open-guide .lucide { display: none; }
   .seed-badge { padding: 0 6px; flex: 1; }
   #inspection-seed { font-size: .95rem; }

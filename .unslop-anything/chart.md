@@ -15,7 +15,7 @@ Casual Minecraft Java seed hunters and technical farm planners on desktop laptop
 - Color: Overworld Noon Light (`--accent: #086b53`, `--solid: #fcfdfc`, `--raised: #eaf0ed`) and Midnight Scope Dark (`--accent: #52e2ae`, `--solid: #111718`, `--raised: #202b2c`), defined in `web/styles.css`.
 - Type: Display `"Space Grotesk", "Segoe UI", sans-serif`; body `"IBM Plex Sans", "Segoe UI", sans-serif`; coordinates/seeds `"JetBrains Mono", Consolas, monospace` with `tabular-nums`.
 - Keep:
-  - `#spyglass` 24×24 pixel-art spyglass mark and the matching 16×16 brass-rimmed spyglass lens tab favicon (`#favicon` in `web/index.html` and `lens` sprite in `web/workshop-art.js`).
+  - Unified 16×16 brass-rimmed spyglass lens mark used for both `#spyglass` (exact 2× = 32×32) and the browser tab `#favicon` (`web/index.html` and `web/workshop-art.js`).
   - Original Minecraft structure sprites (`--hut-art`, structure pin badges) and the About desk scene (`#workshop-scene`).
   - Pixelarticons 2.4.2 (MIT) for Minecraft goals/landmarks and 16px Lucide inline SVGs for quiet UI chrome.
   - Living World Scope layout: full-bleed live world map behind frosted floating instrument pods (`.pod`, `backdrop-filter: blur(16px)`).
