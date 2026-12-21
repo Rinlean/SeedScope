@@ -30,7 +30,30 @@ Follow the [interactive reference](design-references/living-world-scope.html) an
 4. Give every result a **Biome Strata** preview in the specimen strip. Expand to the full ledger for filtering, pinning and comparison. Preserve selection, scroll position and focus when returning from inspection.
 5. At widths ≤ 900px, keep all baseline actions reachable and the map usable. Check phone layouts, laptop layouts, keyboard navigation and both themes with real searches, saved sessions and existing links.
 
-Run the [cross-phase gates](#cross-phase-verification-gates) and verify the walkthrough and toggle on desktop and mobile. Sync the Quick start and Showcase steps in [README.md](../README.md) with the Living World Scope controls. After acceptance, close [Issue #21](https://github.com/Rinlean/SeedScope/issues/21) and archive `openspec/changes/redesign-workshop-v2-2-layout`.
+Run the [cross-phase gates](#cross-phase-verification-gates) and verify the walkthrough and toggle on desktop and mobile. After Tasks 1–5 are implemented (and before the Phase 3 first-visit study), run `unslop-anything` in read-only `review` / `scan web/` mode (and `follow-up` after fixes) as a UX and accessibility QA pass for keyboard focus, 200% zoom, mobile clipping, contrast, and honest loading/error/empty states. Keep `unslop` for targeted visual polish only, and do not run `unslop-anything treat` or `style` presets over the approved Living World Scope design; waive intentional brand choices (`#spyglass`, Minecraft structure sprites, Pixelarticons, frosted floating pods) in `.unslop-anything/chart.md` if used. Sync the Quick start and Showcase steps in [README.md](../README.md) with the Living World Scope controls. After acceptance, close [Issue #21](https://github.com/Rinlean/SeedScope/issues/21) and archive `openspec/changes/redesign-workshop-v2-2-layout`.
+
+## Phase 1.5 — Living World Scope Visual & Ergonomic Polish (`unslop-anything` Follow-up)
+
+Planned targeted UI/UX polish pass capturing all **Noticeable** and **Minor** findings from the post-Phase-1 read-only `unslop-anything review` (19/24 Outpatient; Specificity `4/4`, Truth `4/4`). Keep the approved Living World Scope architecture and tokens intact (no generic restyling or build step) and complete before the Phase 3 media refresh and first-visit study.
+
+### Noticeable polish
+
+1. **Structure pin layering (`web/styles.css`):** Give `.plot-structure-pin.is-recipe-match` an explicit `z-index` above non-matching pins (and consider mild visual de-emphasis on non-recipe pins while highlights are active) so non-recipe badges (`T`, `I`, etc.) never paint on top of matched recipe sprites.
+2. **Phone Map tab vertical chrome (`web/styles.css` at `≤ 900px`):** Reclaim map viewport height on phones (where three stacked top bars, the scale pill, a two-row bottom map toolbar, and the Matched Worlds dock currently occupy ~45% of a `390×844` screen) by tightening the phone top chrome, condensing the bottom map toolbar toward a single compact row, and/or defaulting Matched Worlds collapsed on the phone Map tab.
+3. **Axis ruler insets (`web/styles.css`, `web/coordinate-plot.mjs`):** Inset `.survey-rulers` labels inside the unobstructed map stage (or suppress edge ticks that collide with floating pods and narrow phone frames) so world-coordinate labels (`-1000`, `-2000`) are not sliced at the viewport perimeter.
+4. **Telemetry action-row layout (`web/index.html`, `web/styles.css`):** Reflow the right **Selected result** action buttons (`Copy seed`, `Share result`, `Favorite`, `Pin seed`, `← n / N →`) from three uneven rows into two balanced rows so `Favorite` is not orphaned and more **Coordinates** landmarks remain visible without scrolling at `1366×768`.
+
+### Minor polish & detector triage
+
+5. **Desktop Recipe footer redundancy (`web/index.html`, `web/styles.css`):** Hide or suppress `#view-matches` inside the Recipe pod when the bottom **Matched worlds** dock is already visible on desktop, freeing vertical space and avoiding unnecessary inner scrolling in the Recipe pod at `1366×768`.
+6. **Phone top-nav spacing (`web/styles.css`):** Even out horizontal spacing across `Scope`, `Favorites`, `About`, `Guide`, and `Light | Dark` in the narrow phone header so `Favorites`/`About` are not crowded next to a wider gap before `Guide`.
+7. **Pin hover feedback (`web/styles.css`):** Replace `transform: scale(1.15)` hover growth on `.plot-structure-pin:hover` (`hover-scale`) with crisp surface/ring emphasis that preserves exact spatial positioning.
+8. **Guide coachmark framing & metadata formatting (`web/styles.css`, `web/app.js`):** Revisit the 4px top accent stripe on `#tour-coachmark` (`edge-stripe`) in favor of a cohesive quiet border or header cue, and review middle-dot metadata joins (`template-punctuation` in recipe summaries and saved-session titles) where cleaner line/label separation improves scanability.
+9. **Standing waivers chart (`.unslop-anything/chart.md`):** Record intentional SeedScope instrument decisions so future scans do not re-flag them: `#spyglass`, Minecraft structure sprites, Pixelarticons, frosted floating pods, compact tracked-caps micro-labels (`PRESETS`, `SEED`), the text-paired live `In-browser engine` status dot, and the live-updated `0%` initial `#progress-label` markup.
+
+### Phase 1.5 verification gate
+
+Run `unslop-anything follow-up` inspecting previously unchecked views (desktop Dark, phone Light, `200%` zoom, `Favorites`/`About` overlays, and active Guide coachmark) alongside desktop Light and phone Dark, then run `./scripts/build-static-site.ps1 -Verify`, `node scripts/verify-web-ui.mjs`, and `git diff --check`.
 
 ## Phase 2 — Engine Performance & Coverage Upgrades (Pre-v1.0)
 
@@ -61,6 +84,7 @@ Refresh the README, screenshots, [walkthrough](assets/walkthrough.mp4) and [comp
 - [ ] Repeat the original village search over seeds 0–127. Expect 67 matches. Select seed 2 and filter by `3`. Confirm 10 of 67 remain, seed 2 stays mapped and clearing the filter restores the list.
 - [ ] Reproduce both the village example and double huts on seed 2120 on the public build and in vanilla. For huts use origin, target radius 512 and hut radius 128. Verify the shared link independently. Record version, settings, coordinates, limitations and in-game captures.
 - [ ] Test the in-app feedback and mismatch route. Ask for version, seed, recipe, expected behavior and observed result.
+- [ ] Run a post-Phase-3 `unslop-anything follow-up` review against `.unslop-anything/chart.md` after the first-visit study, physical-phone touch-target check, NVDA/VoiceOver pass, and media refresh to verify the release candidate (targeting a clean `24/24` with any remaining phone touch-target or screen-reader findings resolved).
 - [ ] Check refreshed media and links against the release candidate. Optionally tag `v1.0.0` with release notes and tested downloads.
 
 ### First-visit study

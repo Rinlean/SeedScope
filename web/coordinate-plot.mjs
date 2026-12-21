@@ -1145,9 +1145,71 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     }
 
     const ticks = doc.createDocumentFragment();
+    const gridRect = grid.getBoundingClientRect();
+    const gw = gridRect.width;
+    const gh = gridRect.height;
+    let safeLeft = 12;
+    let safeRight = gw - 12;
+    let safeTop = 10;
+    let safeBottom = gh - 12;
+    let rulerTop = safeTop;
+    let footerRect = null;
+    if (gw > 0 && gh > 0) {
+      const visibleRect = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        const style = doc.defaultView?.getComputedStyle?.(el);
+        if (style && (style.display === "none" || style.visibility === "hidden")) return null;
+        return r;
+      };
+      const recipeRect = visibleRect(doc.getElementById("recipe-panel"));
+      if (recipeRect && recipeRect.left < gridRect.left + gw * 0.25 && recipeRect.right < gridRect.left + gw * 0.65) {
+        safeLeft = Math.max(safeLeft, recipeRect.right - gridRect.left + 10);
+      }
+      const inspectorRect = visibleRect(doc.getElementById("result-inspection"));
+      if (inspectorRect && inspectorRect.right > gridRect.right - gw * 0.25 && inspectorRect.left > gridRect.left + gw * 0.35) {
+        safeRight = Math.min(safeRight, inspectorRect.left - gridRect.left - 10);
+      }
+      for (const topEl of [doc.querySelector("header"), doc.getElementById("phone-tabs")]) {
+        const r = visibleRect(topEl);
+        if (r) safeTop = Math.max(safeTop, r.bottom - gridRect.top + 8);
+      }
+      footerRect = visibleRect(footer);
+      rulerTop = safeTop + 2;
+      if (footerRect && footerRect.width > (safeRight - safeLeft) * 0.55) {
+        rulerTop = Math.max(rulerTop, footerRect.bottom - gridRect.top + 6);
+      }
+      for (const bottomEl of [toolbar, doc.getElementById("results")]) {
+        const r = visibleRect(bottomEl);
+        if (r && r.top > gridRect.top + gh * 0.45) {
+          safeBottom = Math.min(safeBottom, r.top - gridRect.top - 10);
+        }
+      }
+      rulers.style.setProperty("--ruler-left", Math.round(safeLeft) + "px");
+      rulers.style.setProperty("--ruler-top", Math.round(rulerTop) + "px");
+    }
+    const stageOpen = gw > 0 && gh > 0 && (safeRight - safeLeft) >= 140 && (safeBottom - rulerTop) >= 80;
     function tick(axis, value, percent) {
-      // Align labels with alternate grid lines and leave space for both corners.
-      if (percent < 7 || percent > 93 || value % (2 * scaleBlocks)) return;
+      // Align labels with alternate grid lines and keep them inside the unobstructed map stage.
+      if (!stageOpen || value % (2 * scaleBlocks)) return;
+      if (axis === "x") {
+        const xPx = (percent / 100) * gw;
+        const halfW = Math.max(22, String(value).length * 4 + 8);
+        if (xPx - halfW < safeLeft + 46 || xPx + halfW > safeRight) return;
+        if (footerRect) {
+          const fTop = footerRect.top - gridRect.top;
+          const fBot = footerRect.bottom - gridRect.top;
+          if (rulerTop < fBot + 4 && rulerTop + 20 > fTop - 4) {
+            const fLeft = footerRect.left - gridRect.left;
+            const fRight = footerRect.right - gridRect.left;
+            if (xPx + halfW > fLeft - 8 && xPx - halfW < fRight + 8) return;
+          }
+        }
+      } else {
+        const zPx = (percent / 100) * gh;
+        if (zPx - 10 < rulerTop + 22 || zPx + 10 > safeBottom) return;
+      }
       const label = doc.createElement("span");
       label.className = "tick-" + axis;
       label.style.setProperty("--offset", percent.toFixed(3) + "%");
@@ -1979,7 +2041,24 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   }
   const observer = new ResizeObserver(resizePlot);
   observer.observe(grid);
+  const refreshRulers = () => {
+    if (mapState.disposed) return;
+    renderOverlay(computeScaleBar(view.halfSpan).scaleBlocks);
+  };
+  const chromeObserver = new ResizeObserver(refreshRulers);
+  for (const el of [
+    doc.querySelector("header"),
+    doc.getElementById("phone-tabs"),
+    doc.getElementById("recipe-panel"),
+    doc.getElementById("result-inspection"),
+    doc.getElementById("results"),
+    toolbar,
+    footer,
+  ]) {
+    if (el) chromeObserver.observe(el);
+  }
   resizePlot();
+  refreshRulers();
   if (mapState.showBiomes) {
     scheduleBiomeFetch(true);
   }
@@ -2004,6 +2083,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
   mount.__plotDispose = () => {
     observer.disconnect();
+    chromeObserver.disconnect();
     legend.remove();
     expandMap(false);
     mapState.disposed = true;

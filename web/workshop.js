@@ -106,8 +106,8 @@
   }
   window.addEventListener("hashchange", navigate);
 
-  // Use the actual island and dock bounds, including wrapped text at high zoom.
-  for (const [element, name] of [[document.querySelector("header"), "header"], [results, "dock"]]) {
+  // Use the actual island, tab bar and dock bounds, including wrapped text at high zoom.
+  for (const [element, name] of [[document.querySelector("header"), "header"], [$("phone-tabs"), "tabs"], [results, "dock"]]) {
     new ResizeObserver(() => {
       document.documentElement.style.setProperty("--" + name, element.offsetHeight + "px");
       positionTour();

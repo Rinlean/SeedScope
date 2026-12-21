@@ -2507,7 +2507,7 @@ try {
     assert.deepEqual(favAfterReload.allFavSeeds, ["2120", "2142", "-9007199254754573"]);
     assert.deepEqual(favAfterReload.filteredSeeds, ["-9007199254754573"]);
     assert.equal(favAfterReload.inspectedSeed, "-9007199254754573");
-    assert.match(favAfterReload.inspectedRecipe, /Java Edition 1\.21\.4 Overworld · Double witch huts/);
+    assert.match(favAfterReload.inspectedRecipe, /Java Edition 1\.21\.4 \(Overworld\) — Double witch huts/);
     assert.equal(favAfterReload.inspectedFavPressed, "true");
     assert.equal(favAfterReload.copiedSeeds, "2120\n2142\n-9007199254754573");
     assert.equal(favAfterReload.csvFilename, "seedscope-favorites.csv");
@@ -3222,8 +3222,8 @@ try {
     assert.equal(m2.seedAfterInvalid, "2");
     assert.equal(m2.sessionTitles.length, 2);
     assert.notEqual(m2.sessionTitles[0], m2.sessionTitles[1], `${targetName}: identically ranged sessions must have distinct titles`);
-    assert.match(m2.sessionTitles[0], /1\+ village ≤1,024 · Origin · Java 1\.21\.4/);
-    assert.match(m2.sessionTitles[1], /3\+ villages ≤1,024 · Estimated spawn · Java 1\.21\.4/);
+    assert.match(m2.sessionTitles[0], /1\+ village ≤1,024 — Origin \(Java 1\.21\.4\)/);
+    assert.match(m2.sessionTitles[1], /3\+ villages ≤1,024 — Estimated spawn \(Java 1\.21\.4\)/);
     assert.equal(m2.restoredMin, "3");
     assert.equal(m2.restoredMatchCount, m2.firstMatchCount);
     console.log(`ok m2-single-seed-and-sessions-${targetName}`);
