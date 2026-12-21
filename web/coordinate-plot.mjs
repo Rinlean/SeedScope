@@ -140,6 +140,16 @@ export function biomeNameById(id) {
   return BIOMES[id]?.[0] ?? `biome_${id}`;
 }
 
+export function biomeStrata(biomes) {
+  const counts = new Map();
+  for (const id of biomes) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([id, count]) => ({
+    label: formatBiomeLabel(biomeNameById(id)),
+    color: "#" + (ATLAS_INK[id] ?? BIOMES[id]?.[1] ?? 0x223029).toString(16).padStart(6, "0"),
+    percent: count * 100 / biomes.length,
+  }));
+}
+
 function formatBiomeLabel(name) {
   return name.replaceAll("_", " ").replace(/\b\w/g, (char) => char.toUpperCase());
 }

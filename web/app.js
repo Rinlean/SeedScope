@@ -1,5 +1,5 @@
 import { parseConditionsV1, supportsBiome } from "./wasm-abi.mjs";
-import { OVERWORLD_BIOMES, NETHER_BIOMES, STRUCTURE_META, structureKinds, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
+import { biomeStrata, OVERWORLD_BIOMES, NETHER_BIOMES, STRUCTURE_META, structureKinds, disposeCoordinatePlot, renderCoordinatePlot } from "./coordinate-plot.mjs";
 import { selectRunner } from "./search-runner.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -765,6 +765,27 @@ function describeRow(row) {
   return `${rule} within ${row.radius} ${dim} blocks at Y=${row.y} (${row.shape}, step ${row.step}${row.step > 1 ? ", sampled" : ""})`;
 }
 
+function recipeSentence(config) {
+  const target = config.targetKind === "spawn" ? "estimated spawn" :
+    config.targetKind === "origin" ? "the origin" :
+    `${config.target.dimension} (${config.target.x}, ${config.target.z})`;
+  const [first] = config.conditions;
+  const huts = config.mode !== "general";
+  const extra = config.conditions.length - (huts ? 0 : 1);
+  let sentence;
+  if (huts) {
+    const count = config.mode === "double" ? "Two" : "Four";
+    sentence = `${count} witch huts within ${config.hutRadius} blocks of an AFK point up to ${config.spawnRadius} blocks from ${target}`;
+  } else if (!first) {
+    return "Add a condition around " + target + ".";
+  } else if (first.kind === "count" && !first.biomes?.length && !first.surround && first.dimension !== "nether") {
+    sentence = `At least ${first.minimum} ${structureLabel(first.structure, first.minimum)} within ${first.radius.toLocaleString("en-US")} blocks of ${target}`;
+  } else {
+    sentence = describeRow(first) + " · Target " + target;
+  }
+  return sentence + (extra ? " + " + extra + " more" : ".");
+}
+
 function formatRecipeSummary(config) {
   const {mode, version, spawnRadius, hutRadius, centerBiome, maxResults, maxTimeSeconds} = config;
   const cluster = mode === "double" ? "Double witch huts" : "Quad witch huts";
@@ -1451,6 +1472,7 @@ function syncConditionCount() {
   const goal = $("mode").value === "general" ? (villages ? "villages" : "custom") : $("mode").value;
   $("preset").value = villages ? "villages" : "custom";
   for (const name of goals) $("goal-" + name).setAttribute("aria-pressed", String(name === goal));
+  $("recipe-summary").textContent = draft ? recipeSentence(draft) : "Open the recipe to complete your conditions.";
   $("draft-status").textContent = baseline && JSON.stringify(draft) !== JSON.stringify(baseline)
     ? "Changed since last run" : "";
 }
@@ -1551,6 +1573,15 @@ function maxHutDistance(result) {
 function updateMatchTools() {
   const selected = state.selectedButton;
   const active = selected?.classList.contains("inspect-result");
+  const current = active && specimens.get(state.inspected.result);
+  const previous = strip.querySelector('[aria-pressed="true"]');
+  if (previous !== current) {
+    previous?.setAttribute("aria-pressed", "false");
+    if (current?.isConnected) {
+      current.ariaPressed = "true";
+      current.scrollIntoView({block: "nearest", inline: "nearest"});
+    }
+  }
   $("match-tools").hidden = !active;
   $("comparison").hidden = !active || !pinnedMatch;
   $("outside-filter").hidden = !active || !selected.closest("tr").hidden;
@@ -1817,6 +1848,100 @@ $("clear-filter").onclick = () => {
   $("match-query").focus();
 };
 
+// Only sample cards in view. A result object belongs to one run and never enters
+// storage with presentation data attached. Keep preview work serial and abortable.
+const strip = $("specimen-strip");
+const specimens = new WeakMap();
+const pendingCards = new Set();
+let sampling = false;
+const cardObserver = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting && target.isConnected) pendingCards.add(target);
+    else pendingCards.delete(target);
+  }
+  sampleCards();
+}, { root: strip });
+
+async function sampleCards() {
+  if (sampling) return;
+  sampling = true;
+  try {
+    while (pendingCards.size && !state.running) {
+      const [card] = pendingCards;
+      pendingCards.delete(card);
+      if (!card.isConnected) continue;
+      cardObserver.unobserve(card);
+      const result = state.results[card.dataset.index];
+      const config = state.resultConfig;
+      const { signal } = runController;
+      const metric = card.querySelector("small");
+      const bar = card.querySelector(".strata");
+      try {
+        if (!result.huts) {
+          const report = await measure(result, config, signal);
+          const primary = report.conditions[0];
+          if (primary?.kind === "count") {
+            const distance = primary.nearestQualifying?.distance;
+            metric.textContent = primary.qualifyingCount + " " + structureLabel(primary.structure, primary.qualifyingCount) +
+              (distance == null ? "" : " · " + Math.round(distance) + " blocks");
+          } else {
+            const first = [...metrics.values()][1] ?? metrics.get("target_biome");
+            metric.textContent = first.format(first.value(report), report);
+          }
+        }
+      } catch { /* Keep the confirmed result when optional measurements fail. */ }
+      if (signal.aborted) continue;
+      try {
+        // Sample a 512-block square around the evaluated target (AFK for huts).
+        const { biomes } = await runner.sampleBiomes({
+          seed: result.seed, version: config.version, dimension: "overworld", y: 64, scale: 16,
+          x: Math.floor((result.afkX ?? result.targetX) / 16) - 16,
+          z: Math.floor((result.afkZ ?? result.targetZ) / 16) - 16,
+          width: 32, height: 32,
+        }, { signal });
+        const strata = biomeStrata(biomes);
+        bar.replaceChildren(...strata.map(({color, percent}) => {
+          const band = document.createElement("span");
+          band.style.background = color;
+          band.style.flex = percent;
+          return band;
+        }));
+        bar.ariaLabel = card.title = "Biome Strata · " + strata.map(({label, percent}) =>
+          label + " " + Math.round(percent) + "%").join(", ");
+      } catch { /* Leave unmeasured strata neutral. */ }
+    }
+  } finally {
+    sampling = false;
+  }
+}
+
+function syncSpecimens() {
+  let next = strip.firstElementChild;
+  for (const index of visibleMatches) {
+    const result = state.results[index];
+    let card = specimens.get(result);
+    if (!card) {
+      card = document.createElement("button");
+      card.className = "specimen-card";
+      card.dataset.index = index;
+      card.innerHTML = '<code></code><small></small><span class="strata" role="img" aria-label="Biome Strata unavailable"></span>';
+      card.querySelector("code").textContent = result.seed;
+      card.querySelector("small").textContent = result.huts ?
+        result.huts.length + " huts · " + maxHutDistance(result).toFixed(1) + " blocks" : "Confirmed match";
+      card.onclick = () => inspectResult($("inspect-seed-" + index));
+      specimens.set(result, card);
+      cardObserver.observe(card);
+    }
+    if (next !== card) strip.insertBefore(card, next);
+    next = card.nextElementSibling;
+  }
+  while (next) {
+    const stale = next;
+    next = next.nextElementSibling;
+    stale.remove();
+  }
+}
+
 function applyResultFilters() {
   const filterButton = $("filter-favorites");
   filterButton.setAttribute("aria-pressed", String(state.filterResultsFavorites));
@@ -1836,6 +1961,7 @@ function applyResultFilters() {
   $("result-count").textContent = query || state.filterResultsFavorites
     ? visible.length.toLocaleString() + " of " + total : total;
   visibleMatches = visible;
+  syncSpecimens();
   $("copy-visible-results").disabled = !visible.length;
   $("ledger-sort").disabled = !state.results.length;
   updateMatchTools();
@@ -2518,6 +2644,9 @@ function clearResults(config) {
   if (config) state.lastRun = structuredClone(config);
   state.selectedButton = null;
   pinnedMatch = null;
+  cardObserver.disconnect();
+  pendingCards.clear();
+  strip.replaceChildren();
   $("results-body").replaceChildren();
   $("copy-visible-status").textContent = "";
   configureMetrics(config);
@@ -2839,6 +2968,10 @@ async function runSearch() {
       state.pauseController = null;
       state.cancelController = null;
       syncSearchButtons();
+      if (!state.inspected && state.results.length) {
+        inspectEntry(state.results[0], state.resultConfig, $("inspect-seed-0"), { focus: false });
+      }
+      sampleCards();
     }
   }
 }
@@ -3109,6 +3242,7 @@ function chooseGoal(goal) {
   }
   selectTarget(huts ? "origin" : "spawn");
   setRows(villages ? [villageRule] : []);
+  $("recipe-editor").open = goal === "custom";
   syncModeLabel();
 
   if (state.lastRun || state.job || (state.inspected && !state.inspected.example)) return;
