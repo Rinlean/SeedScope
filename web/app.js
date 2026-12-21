@@ -1623,7 +1623,7 @@ function stepMatch(direction) {
 }
 
 document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+  if ($("finder").inert || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
       event.target.closest("input,textarea,select,[contenteditable]")) return;
   const row = event.target.closest("tr[data-index]");
   const rowIndex = row ? Number(row.dataset.index) : Number(event.target.closest(".inspect-result")?.dataset.resultIndex);
@@ -1939,6 +1939,8 @@ function syncSpecimens() {
   while (next) {
     const stale = next;
     next = next.nextElementSibling;
+    // The cache can reinsert this card after a different seed is selected.
+    stale.ariaPressed = "false";
     stale.remove();
   }
 }
@@ -2493,7 +2495,9 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("share-result").hidden = example || isMissedCheck;
   $("seed-label").textContent = example ? "Example" : "Seed";
   $("inspection-seed").textContent = result.seed;
-  $("inspection-back").href = button?.id ? "#" + button.id : "#results";
+  const fromFavorites = button?.classList.contains("inspect-favorite");
+  $("inspection-back").href = fromFavorites ? "#favorites" : button?.id ? "#" + button.id : "#results";
+  $("inspection-back").textContent = fromFavorites ? "Back to favorites" : "Back to selected result";
   $("copy-seed-status").textContent = "";
   $("inspection-recipe").textContent = formatRecipeSummary(config) + " · Map starts at Y=64";
   const estimatedSpawn = config.targetKind === "spawn";

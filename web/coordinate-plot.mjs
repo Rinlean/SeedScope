@@ -855,9 +855,23 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     bearingLabel.style.left = (x1 + x2) / 2 + "%";
     bearingLabel.style.top = (y1 + y2) / 2 + "%";
   }
+  function clearBearing() {
+    bearing = null;
+    drawBearing();
+  }
   function bindBearing(button, point) {
     const dx = point.x - points[0].x, dz = point.z - points[0].z;
-    if (!dx && !dz) return;
+    // The target has no bearing, but tapping it should still reveal the map.
+    button.addEventListener("click", () => {
+      if (shell?.dataset.tab === "inspector" && doc.getElementById("phone-tabs")?.offsetHeight) {
+        doc.getElementById("tab-map").click();
+        grid.focus({preventScroll: true});
+      }
+    });
+    if (!dx && !dz) {
+      button.addEventListener("click", clearBearing);
+      return;
+    }
     const angle = (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;
     const compass = ["N","NE","E","SE","S","SW","W","NW"][Math.round(angle / 45) % 8];
     const caption = Math.round(Math.hypot(dx, dz)) + " blocks · " + compass + " " + Math.round(angle) % 360 + "°";
@@ -871,20 +885,11 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     };
     const clear = () => {
       if (bearing?.button !== button) return;
-      bearing = null;
-      drawBearing();
+      clearBearing();
     };
     button.addEventListener("mouseenter", show);
     button.addEventListener("focus", show);
-    button.addEventListener("click", () => {
-      show();
-      if (shell?.dataset.tab === "inspector" && doc.getElementById("phone-tabs")?.offsetHeight) {
-        doc.getElementById("tab-map").click();
-        grid.focus({preventScroll: true});
-        show();
-        grid.addEventListener("pointerdown", clear, {once: true});
-      }
-    });
+    button.addEventListener("click", show);
     button.addEventListener("mouseleave", () => { if (doc.activeElement !== button) clear(); });
     button.addEventListener("blur", clear);
   }
@@ -1719,6 +1724,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   }
 
   function resetView() {
+    clearBearing();
     mapState.selectedPointIndex = null;
     mapState.selectedPinKey = null;
     setView(initialCenterX, initialCenterZ, view.fit, { immediate: true });
@@ -1798,6 +1804,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
   grid.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 && event.pointerType === "mouse") return;
+    clearBearing();
     mapState.dragging = true;
     mapState.dragMoved = false;
     mapState.dragPointerId = event.pointerId;

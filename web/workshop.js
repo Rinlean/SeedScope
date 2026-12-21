@@ -68,6 +68,12 @@
   }
   tabs[0].click();
   $("inspection-back").onclick = event => {
+    if (event.currentTarget.hash === "#favorites") {
+      window.addEventListener("hashchange", () => {
+        $("favorites-body").querySelector('.inspect-favorite[aria-pressed="true"]')?.focus();
+      }, {once: true});
+      return;
+    }
     const row = $(event.currentTarget.hash.slice(1));
     if (!row?.classList.contains("inspect-result")) return;
     event.preventDefault();

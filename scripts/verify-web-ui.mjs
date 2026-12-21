@@ -830,12 +830,21 @@ try {
       if (document.querySelector(".bearing-vector")) throw Error("Stale bearing");
       first().focus();
       if (!document.querySelector(".bearing-vector")) throw Error("Keyboard bearing");
+      if (innerWidth === 390) {
+        first().click();
+        if ($("finder").dataset.tab !== "map" || !document.querySelector(".bearing-vector"))
+          throw Error("Tapping a landmark must show its bearing on the map");
+        $("tab-inspector").click();
+        document.querySelector(".plot-coordinate-btn[data-point-index='0']").click();
+        if ($("finder").dataset.tab !== "map" || document.querySelector(".bearing-vector"))
+          throw Error("Tapping the target must return to the map without a stale bearing");
+      }
       $("tab-recipe").click();
       $("seed-count").value = "256";
       $("start-search").click();
       $("open-guide").click();
       if (!__isRunning() || coach.hidden || $("seed-count").value !== "256") throw Error("Guide interrupted scan");
-      document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
       if (!coach.hidden) throw Error("Escape");
       location.hash = "favorites";
       await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
@@ -844,6 +853,18 @@ try {
       await wait(() => !$("finder").inert);
       await __waitSettled();
       if (!$("results-body").rows.length) throw Error("Missing results after Favorites");
+      $("inspect-seed-0").click();
+      $("favorite-selected").click();
+      location.hash = "favorites";
+      await wait(() => !$("favorites").hidden);
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "]", bubbles: true}));
+      if ($("inspection-seed").textContent !== "2") throw Error("Favorites changed the hidden selection");
+      $("inspect-favorite-0").click();
+      await wait(() => !$("finder").inert);
+      $("inspection-back").click();
+      await wait(() => !$("favorites").hidden && document.activeElement === $("inspect-favorite-0"));
+      location.hash = "finder";
+      await wait(() => !$("finder").inert);
       localStorage.removeItem("seedscope.guide.dismissed.v1");
       $("open-guide").click();
       $("skip-tour").click();
@@ -1241,6 +1262,14 @@ try {
       cards[1].click();
       if ($("inspection-seed").textContent !== "3" || $("inspect-seed-1").ariaPressed !== "true")
         throw Error("Specimen selection");
+      $("expand-results").click();
+      edit($("match-query"), "2");
+      $("inspect-seed-0").click();
+      $("expand-results").click();
+      edit($("match-query"), "");
+      $("expand-results").click();
+      if (cards.length !== 2 || cards[0].ariaPressed !== "true" || cards[1].ariaPressed !== "false")
+        throw Error("Clearing a filter must restore only the current selection");
       $("tab-recipe").click();
       result.distance = Math.abs($("view-matches").getBoundingClientRect().top -
         $("engine-notice").getBoundingClientRect().bottom);
