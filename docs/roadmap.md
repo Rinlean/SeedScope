@@ -30,7 +30,7 @@ Follow the [interactive reference](design-references/living-world-scope.html) an
 4. Give every result a **Biome Strata** preview in the specimen strip. Expand to the full ledger for filtering, pinning and comparison. Preserve selection, scroll position and focus when returning from inspection.
 5. At widths ≤ 900px, keep all baseline actions reachable and the map usable. Check phone layouts, laptop layouts, keyboard navigation and both themes with real searches, saved sessions and existing links.
 
-Run the [cross-phase gates](#cross-phase-verification-gates) and verify the walkthrough and toggle on desktop and mobile. After acceptance, close [Issue #21](https://github.com/Rinlean/SeedScope/issues/21) and archive `openspec/changes/redesign-workshop-v2-2-layout`.
+Run the [cross-phase gates](#cross-phase-verification-gates) and verify the walkthrough and toggle on desktop and mobile. Sync the Quick start and Showcase steps in [README.md](../README.md) with the Living World Scope controls. After acceptance, close [Issue #21](https://github.com/Rinlean/SeedScope/issues/21) and archive `openspec/changes/redesign-workshop-v2-2-layout`.
 
 ## Phase 2 — Engine Performance & Coverage Upgrades (Pre-v1.0)
 
@@ -46,7 +46,7 @@ Benchmark `+simd128` and `wasm-opt` separately against scalar WASM. Tune worker 
 
 ### 2C. Newer Java versions and WASM ABI v16
 
-Evaluate Java 1.21.5+ against the latest upstream Cubiomes. Pin the tested revision and update the Rust and browser sides of ABI v16 together. Require vanilla-verified positive and rejected [known seeds](../tests/known_seeds/) for each added version, rerun existing profiles and enable only verified combinations.
+Evaluate Java 1.21.5+ against the latest upstream Cubiomes. Pin the tested revision and update the Rust and browser sides of ABI v16 together. Require vanilla-verified positive and rejected [known seeds](../tests/known_seeds/) for each added version, rerun existing profiles, enable only verified combinations and update the supported versions and Current scope in [README.md](../README.md).
 
 ## Phase 3 — v1.0 Launch Readiness, Media Refresh & Public Pilot
 

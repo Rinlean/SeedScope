@@ -4,7 +4,7 @@
 
 ## Find work
 
-Documentation fixes, verified seed fixtures, and reproducible bug reports are good first contributions. Browse [open issues](https://github.com/Rinlean/SeedScope/issues) and the [roadmap](docs/roadmap.md#next-work-in-order). For a larger change, open or comment on an issue so contributors can agree on the expected behavior before writing code.
+Documentation fixes, verified seed fixtures, and reproducible bug reports are good first contributions. Browse [open issues](https://github.com/Rinlean/SeedScope/issues) and the [roadmap](docs/roadmap.md). For a larger change, open or comment on an issue so contributors can agree on the expected behavior before writing code.
 
 ## Code contributions
 
