@@ -1,0 +1,1136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SeedScope — Living World Scope Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .scope-app {
+    /* Light Mode: Overworld Noon */
+    --pod: rgba(252, 253, 252, 0.92);
+    --pod-solid: #fcfdfc;
+    --pod-raised: rgba(235, 240, 237, 0.88);
+    --pod-hover: rgba(224, 232, 228, 0.96);
+    --line: rgba(16, 28, 22, 0.11);
+    --line-strong: rgba(16, 28, 22, 0.20);
+    --ink: #101a15;
+    --ink-2: #42524a;
+    --ink-3: #64756c;
+    --accent: #0d7a5f;
+    --accent-hover: #0a644e;
+    --accent-soft: rgba(13, 122, 95, 0.12);
+    --accent-ink: #ffffff;
+    --amber: #c26d0a;
+    --amber-soft: rgba(194, 109, 10, 0.13);
+    --shadow-pod: 0 8px 28px rgba(10, 22, 16, 0.16), 0 1px 3px rgba(10, 22, 16, 0.08);
+    --shadow-sm: 0 1px 2px rgba(10, 22, 16, 0.08);
+    --display: "Space Grotesk", "IBM Plex Sans", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+
+    position: relative;
+    width: 100%;
+    height: 640px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    background: #1a2c24;
+    color: var(--ink);
+    user-select: none;
+  }
+
+  .scope-app[data-theme="dark"] {
+    /* Dark Mode: Midnight Scope */
+    --pod: rgba(17, 21, 22, 0.90);
+    --pod-solid: #111516;
+    --pod-raised: rgba(31, 38, 40, 0.90);
+    --pod-hover: rgba(43, 52, 55, 0.96);
+    --line: rgba(236, 244, 240, 0.10);
+    --line-strong: rgba(236, 244, 240, 0.19);
+    --ink: #eff5f2;
+    --ink-2: #a5b4ad;
+    --ink-3: #768780;
+    --accent: #34d399;
+    --accent-hover: #6ee7b7;
+    --accent-soft: rgba(52, 211, 153, 0.14);
+    --accent-ink: #081711;
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.15);
+    --shadow-pod: 0 14px 36px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+
+  /* 100% Full-Viewport Living Biome World Canvas */
+  #world-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+
+  /* Subtle vignette so floating instrument pods read crisply over bright biomes */
+  .world-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(circle at 50% 48%, transparent 45%, rgba(8, 15, 12, 0.28) 100%);
+  }
+
+  .pod {
+    background: var(--pod);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    box-shadow: var(--shadow-pod);
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+  }
+
+  button, input {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--line);
+    background: var(--pod-raised);
+    border-radius: 7px;
+    height: 28px;
+    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 130ms ease, border-color 130ms ease, transform 110ms ease, color 130ms ease;
+  }
+  button:hover:not(:disabled) {
+    background: var(--pod-hover);
+    border-color: var(--line-strong);
+  }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  svg.ico {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .display { font-family: var(--display); }
+
+  /* TOP BAR: Two Floating Islands (Left: Scope Identity + Active Seed; Right: Nav + Guide + Light/Dark) */
+  .hud-top {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .hud-top > * { pointer-events: auto; }
+
+  .island {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 10px;
+  }
+  .brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding-right: 8px;
+    border-right: 1px solid var(--line);
+  }
+  .reticle-logo {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .brand-name {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 13.5px;
+    letter-spacing: -0.02em;
+  }
+
+  /* Monumental Seed Readout right in the Scope Island */
+  .seed-badge-btn {
+    background: transparent;
+    border: 0;
+    padding: 0 4px;
+    height: 26px;
+    gap: 6px;
+  }
+  .seed-badge-btn:hover { background: var(--pod-raised); }
+  .seed-label {
+    font-size: 11px;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+  .seed-hero-num {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .ver-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .nav-link {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    height: 26px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .nav-link:hover { color: var(--ink); background: var(--pod-raised); }
+  .nav-link.active { color: var(--ink); background: var(--pod-raised); }
+
+  /* Unmistakable Segmented Light / Dark Switch (Issue #21) */
+  .theme-seg {
+    display: inline-flex;
+    background: var(--pod-raised);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .theme-btn {
+    border: 0;
+    background: transparent;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    color: var(--ink-2);
+    gap: 4px;
+  }
+  .theme-btn:hover { border: 0; background: transparent; color: var(--ink); }
+  .theme-btn[aria-pressed="true"] {
+    background: var(--pod-solid);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* LEFT FLOATING RECIPE POD — Natural-Language Sentence + Tactile Controls */
+  .recipe-pod {
+    position: absolute;
+    top: 56px;
+    left: 10px;
+    width: 224px;
+    z-index: 5;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .recipe-pod.collapsed {
+    width: auto;
+    padding: 6px 10px;
+  }
+  .recipe-pod.collapsed .recipe-body { display: none; }
+
+  .pod-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pod-title {
+    font-family: var(--display);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 6px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink-3);
+  }
+  .icon-btn:hover { color: var(--ink); background: var(--pod-raised); }
+
+  /* Natural-language interactive recipe sentence */
+  .recipe-sentence {
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: var(--ink-2);
+    background: var(--pod-raised);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .token-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    margin: 0 1px;
+    border-radius: 4px;
+    background: var(--pod-solid);
+    border: 1px solid var(--line-strong);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .token-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  .goal-chips {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .goal-chip {
+    height: 28px;
+    font-size: 11.5px;
+    justify-content: flex-start;
+    padding: 0 8px;
+    background: transparent;
+    border-color: var(--line);
+    color: var(--ink-2);
+  }
+  .goal-chip[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .check-row {
+    display: flex;
+    gap: 5px;
+  }
+  .check-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 7px;
+    border: 1px solid var(--line-strong);
+    background: var(--pod-solid);
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+
+  .btn-scan {
+    width: 100%;
+    height: 34px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+  .btn-scan:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+  .recipe-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .text-link {
+    border: 0;
+    background: transparent;
+    height: auto;
+    padding: 0;
+    font-size: 11px;
+    color: var(--accent);
+    font-weight: 500;
+  }
+  .text-link:hover { background: transparent; text-decoration: underline; }
+
+  /* RIGHT FLOATING TELEMETRY POD — Optical Bearing & Pin Compare */
+  .telemetry-pod {
+    position: absolute;
+    top: 56px;
+    right: 10px;
+    width: 214px;
+    z-index: 5;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .verdict-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .verdict-big {
+    font-family: var(--display);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .verdict-big small {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-3);
+    margin-left: 3px;
+  }
+  .status-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .verdict-sub {
+    margin: -4px 0 0 0;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+
+  .action-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 5px;
+  }
+  .action-strip button {
+    height: 26px;
+    font-size: 11px;
+    padding: 0 7px;
+  }
+  .btn-pin[aria-pressed="true"] {
+    background: var(--amber-soft);
+    border-color: var(--amber);
+    color: var(--amber);
+  }
+
+  .compare-banner {
+    background: var(--amber-soft);
+    border: 1px solid var(--amber);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .compare-banner[hidden] { display: none; }
+  .compare-banner strong { color: var(--ink); font-size: 11.5px; }
+  .compare-line { display: flex; justify-content: space-between; color: var(--ink-2); }
+
+  .bearing-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .bearing-row {
+    width: 100%;
+    height: auto;
+    padding: 5px 7px;
+    border: 0;
+    background: transparent;
+    border-radius: 6px;
+    justify-content: space-between;
+    text-align: left;
+  }
+  .bearing-row:hover, .bearing-row.hot {
+    background: var(--pod-raised);
+  }
+  .bearing-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .pin-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex: none;
+  }
+  .pin-dot.spawn { border-radius: 50%; background: #38bdf8; }
+  .pin-dot.vil { background: #f59e0b; }
+  .pin-dot.out { background: var(--ink-3); }
+  .b-title { display: block; font-size: 11.5px; font-weight: 500; color: var(--ink); }
+  .b-sub { display: block; font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
+  .b-dist { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+
+  /* FLOATING MAP CONTROLS (Bottom-center above specimen strip) */
+  .map-controls {
+    position: absolute;
+    bottom: 112px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9px;
+  }
+  .map-controls button {
+    height: 24px;
+    padding: 0 7px;
+    border: 0;
+    background: transparent;
+    font-size: 11px;
+    color: var(--ink-2);
+  }
+  .map-controls button:hover { background: var(--pod-raised); color: var(--ink); }
+  .map-controls button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .m-sep { width: 1px; height: 14px; background: var(--line); margin: 0 2px; }
+  .coord-live {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    padding: 0 6px;
+  }
+
+  /* BOTTOM FLOATING SPECIMEN STRIP — Biome Strata Cards (Unique to SeedScope!) */
+  .specimen-dock {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    z-index: 6;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .dock-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .dock-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dock-title {
+    font-family: var(--display);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .dock-stat {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .dock-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .kbd {
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--pod-raised);
+    border: 1px solid var(--line-strong);
+    color: var(--ink-3);
+  }
+
+  .specimen-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .specimen-card {
+    height: auto;
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--pod-raised);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    text-align: left;
+  }
+  .specimen-card:hover { background: var(--pod-hover); }
+  .specimen-card.active {
+    background: var(--pod-solid);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .spec-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .spec-seed {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .spec-dist {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    font-weight: 500;
+  }
+  /* Signature: Biome Strata Bar showing actual spawn biome composition */
+  .strata-bar {
+    height: 5px;
+    border-radius: 3px;
+    overflow: hidden;
+    display: flex;
+    gap: 1px;
+  }
+  .strata-bar span { display: block; height: 100%; }
+  .spec-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--ink-3);
+  }
+
+  /* Anchored First-Visit Walkthrough Coachmark (Issue #21) */
+  .coachmark {
+    position: absolute;
+    top: 62px;
+    left: 244px;
+    width: 240px;
+    z-index: 12;
+    padding: 12px;
+    border: 1.5px solid var(--accent);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .coachmark[hidden] { display: none; }
+  .coach-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .coach-step {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .coachmark h4 {
+    margin: 0;
+    font-family: var(--display);
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .coachmark p {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--ink-2);
+    line-height: 1.45;
+  }
+  .coach-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 2px;
+  }
+  .pod-highlight {
+    box-shadow: 0 0 0 2px var(--accent), var(--shadow-pod) !important;
+  }
+</style>
+</head>
+<body>
+<div class="scope-app" id="scope" data-theme="dark">
+  <!-- 100% Full-Bleed Living Biome World -->
+  <canvas id="world-canvas"></canvas>
+  <div class="world-vignette"></div>
+
+  <!-- Top Floating Islands -->
+  <div class="hud-top">
+    <div class="pod island">
+      <div class="brand-pill">
+        <span class="reticle-logo" aria-hidden="true">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>
+        </span>
+        <span class="brand-name">SeedScope</span>
+      </div>
+      <button type="button" class="seed-badge-btn" title="Selected world seed">
+        <span class="seed-label">Seed</span>
+        <span class="seed-hero-num" id="hero-seed">2</span>
+      </button>
+      <span class="ver-pill">1.21.4</span>
+    </div>
+
+    <div class="pod island">
+      <button type="button" class="nav-link active">Scope</button>
+      <button type="button" class="nav-link">Saved <span class="mono" style="opacity:.65">3</span></button>
+      <button type="button" class="nav-link" id="btn-guide" title="Open interactive walkthrough">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        Guide
+      </button>
+      <div class="theme-seg" role="group" aria-label="Color theme">
+        <button type="button" class="theme-btn" id="t-light" aria-pressed="false" title="Overworld Noon (Light)">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          Light
+        </button>
+        <button type="button" class="theme-btn" id="t-dark" aria-pressed="true" title="Midnight Scope (Dark)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          Dark
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Left Floating Recipe Pod -->
+  <aside class="pod recipe-pod" id="pod-recipe">
+    <div class="pod-head">
+      <span class="pod-title">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="20" y1="21" x2="20" y2="16"/><circle cx="4" cy="11" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="20" cy="13" r="2"/></svg>
+        World recipe
+      </span>
+      <button type="button" class="icon-btn" id="toggle-recipe" title="Collapse recipe pod">
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+    </div>
+
+    <div class="recipe-body" style="display:flex;flex-direction:column;gap:9px">
+      <div class="goal-chips">
+        <button type="button" class="goal-chip" aria-pressed="true">Villages</button>
+        <button type="button" class="goal-chip" aria-pressed="false">Witch huts</button>
+        <button type="button" class="goal-chip" aria-pressed="false">AFK farm</button>
+        <button type="button" class="goal-chip" aria-pressed="false">Custom</button>
+      </div>
+
+      <!-- Natural-language clickable recipe -->
+      <div class="recipe-sentence">
+        At least <span class="token-chip">3 villages</span> within <span class="token-chip">1,024 m</span> of <span class="token-chip">est. spawn</span>
+      </div>
+
+      <div class="check-row">
+        <input class="check-input" type="text" placeholder="Check any i64 seed…" aria-label="Check a seed" />
+        <button type="button">Go</button>
+      </div>
+
+      <button type="button" class="btn-scan">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        Search seeds
+      </button>
+
+      <div class="recipe-foot">
+        <span class="mono">0–7 · 4 workers</span>
+        <button type="button" class="text-link">Share search</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Right Floating Telemetry Pod -->
+  <aside class="pod telemetry-pod" id="pod-telemetry">
+    <div class="verdict-row">
+      <div class="verdict-big"><span id="tel-qual">4</span><small>/ 3 villages</small></div>
+      <span class="status-tag">Verified</span>
+    </div>
+    <p class="verdict-sub" id="tel-sub">Nearest 453 m · Forest spawn (-24, 8)</p>
+
+    <div class="action-strip">
+      <button type="button" id="btn-copy">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        Copy
+      </button>
+      <button type="button">Share result</button>
+      <button type="button" class="btn-pin" id="btn-pin" aria-pressed="false" title="Pin to compare">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
+      </button>
+    </div>
+
+    <div class="compare-banner" id="cmp-banner" hidden>
+      <div class="compare-line"><strong>Pinned: Seed 2</strong><button type="button" class="text-link" id="btn-unpin" style="color:var(--ink-2)">Unpin</button></div>
+      <div class="compare-line"><span>Nearest</span><span class="mono" id="cmp-val">453 m vs 886 m</span></div>
+    </div>
+
+    <div class="bearing-list" id="bearing-list"></div>
+  </aside>
+
+  <!-- Floating Map Controls Pill -->
+  <div class="pod map-controls">
+    <button type="button" title="Zoom in">+</button>
+    <button type="button" title="Zoom out">−</button>
+    <button type="button" title="Fit">Fit</button>
+    <span class="m-sep"></span>
+    <button type="button" aria-pressed="true">Overworld</button>
+    <button type="button" aria-pressed="false">Nether</button>
+    <span class="m-sep"></span>
+    <span class="coord-live" id="live-xy">X -24 · Z 8 · Y=64</span>
+  </div>
+
+  <!-- Bottom Floating Specimen Strip (Biome Strata Cards) -->
+  <section class="pod specimen-dock" id="pod-dock">
+    <div class="dock-head">
+      <div class="dock-left">
+        <span class="dock-title">Matched worlds</span>
+        <span class="dock-stat">3 shown · Biome strata around spawn</span>
+      </div>
+      <div class="dock-right">
+        <span class="kbd">[</span><span class="kbd">]</span>
+        <button type="button" style="height:22px;padding:0 8px;font-size:11px">Full table</button>
+      </div>
+    </div>
+    <div class="specimen-row" id="specimen-row"></div>
+  </section>
+
+  <!-- First-Visit Anchored Walkthrough Coachmark (Issue #21) -->
+  <div class="pod coachmark" id="coachmark">
+    <div class="coach-top">
+      <span class="coach-step" id="coach-step">Tour · 1 / 4</span>
+      <button type="button" class="text-link" id="coach-skip" style="color:var(--ink-3)">Skip</button>
+    </div>
+    <h4 id="coach-title">Shape your world in plain English</h4>
+    <p id="coach-body">Pick a preset or click any highlighted rule chip to edit counts and radii, then scan locally in your browser.</p>
+    <div class="coach-actions">
+      <button type="button" id="coach-prev" style="height:24px;font-size:11px">Back</button>
+      <button type="button" id="coach-next" style="height:24px;font-size:11px;background:var(--accent);color:var(--accent-ink);border-color:var(--accent)">Next</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const WORLDS = [
+  {
+    seed: "2",
+    spawn: [-24, 8],
+    biome: "Forest",
+    qual: 4, req: 3, nearest: 453, radius: 1024,
+    strata: [["#4a7c52", 38], ["#87ad64", 26], ["#3b7aa1", 14], ["#3c6349", 14], ["#d8c684", 8]],
+    pins: [
+      { kind: "spawn", name: "Est. spawn", x: -24, z: 8, dist: "Origin", bearing: "" },
+      { kind: "vil", name: "Village 1", x: -408, z: 248, dist: "453 m", bearing: "SW" },
+      { kind: "vil", name: "Village 2", x: 376, z: -472, dist: "624 m", bearing: "NE" },
+      { kind: "vil", name: "Village 3", x: 520, z: 616, dist: "815 m", bearing: "SE" },
+      { kind: "out", name: "Outside ring", x: 968, z: -264, dist: "1,027 m", bearing: "E" }
+    ]
+  },
+  {
+    seed: "3",
+    spawn: [8, 8],
+    biome: "Plains",
+    qual: 4, req: 3, nearest: 886, radius: 1024,
+    strata: [["#87ad64", 44], ["#4a7c52", 22], ["#305978", 18], ["#d8c684", 10], ["#3b7aa1", 6]],
+    pins: [
+      { kind: "spawn", name: "Est. spawn", x: 8, z: 8, dist: "Origin", bearing: "" },
+      { kind: "vil", name: "Village 1", x: 568, z: -680, dist: "886 m", bearing: "NE" },
+      { kind: "vil", name: "Village 2", x: -728, z: 552, dist: "915 m", bearing: "SW" },
+      { kind: "vil", name: "Village 3", x: 648, z: 712, dist: "951 m", bearing: "SE" }
+    ]
+  },
+  {
+    seed: "11",
+    spawn: [-56, 40],
+    biome: "Birch forest",
+    qual: 5, req: 3, nearest: 312, radius: 1024,
+    strata: [["#6f9e5d", 36], ["#c4aa56", 24], ["#4a7c52", 20], ["#3b7aa1", 12], ["#305978", 8]],
+    pins: [
+      { kind: "spawn", name: "Est. spawn", x: -56, z: 40, dist: "Origin", bearing: "" },
+      { kind: "vil", name: "Village 1", x: 184, z: -152, dist: "312 m", bearing: "NE" },
+      { kind: "vil", name: "Village 2", x: -488, z: -296, dist: "548 m", bearing: "NW" },
+      { kind: "vil", name: "Village 3", x: 312, z: 584, dist: "656 m", bearing: "SE" }
+    ]
+  }
+];
+
+const TOUR_STEPS = [
+  { target: "pod-recipe", title: "Shape your world in plain English", body: "Pick a preset or click any highlighted rule chip to edit counts and radii, then scan locally in your browser." },
+  { target: "pod-telemetry", title: "Hover any landmark for live bearings", body: "Each qualifying structure shows its exact distance and compass bearing. Pin a world to compare two seeds side by side." },
+  { target: "pod-dock", title: "Read biomes before you click", body: "Each matched world card includes a Biome Strata bar showing spawn terrain at a glance. Click any card or press [ and ] to switch worlds." },
+  { target: null, title: "Light or Dark, anytime", body: "Use the Light / Dark toggle in the top-right island to switch between Overworld Noon and Midnight Scope, or reopen this tour via Guide." }
+];
+
+let idx = 0;
+let hotPin = 1; // highlight nearest village vector by default!
+let pinned = false;
+let tourIdx = 0;
+
+const scope = document.getElementById("scope");
+const tLight = document.getElementById("t-light");
+const tDark = document.getElementById("t-dark");
+
+function setTheme(mode) {
+  scope.dataset.theme = mode;
+  tLight.setAttribute("aria-pressed", String(mode === "light"));
+  tDark.setAttribute("aria-pressed", String(mode === "dark"));
+  drawWorld();
+}
+tLight.onclick = () => setTheme("light");
+tDark.onclick = () => setTheme("dark");
+
+document.getElementById("toggle-recipe").onclick = () => {
+  document.getElementById("pod-recipe").classList.toggle("collapsed");
+};
+
+function render() {
+  const w = WORLDS[idx];
+  document.getElementById("hero-seed").textContent = w.seed;
+  document.getElementById("tel-qual").textContent = w.qual;
+  document.getElementById("tel-sub").textContent = `Nearest ${w.nearest} m · ${w.biome} (${w.spawn[0]}, ${w.spawn[1]})`;
+  document.getElementById("live-xy").textContent = `X ${w.spawn[0]} · Z ${w.spawn[1]} · Y=64`;
+
+  const cmp = document.getElementById("cmp-banner");
+  cmp.hidden = !pinned;
+  if (pinned) document.getElementById("cmp-val").textContent = `453 m vs ${w.nearest} m`;
+
+  const bl = document.getElementById("bearing-list");
+  bl.innerHTML = w.pins.map((p, i) => `
+    <button type="button" class="bearing-row ${i === hotPin ? "hot" : ""}" data-pi="${i}">
+      <span class="bearing-left">
+        <span class="pin-dot ${p.kind}"></span>
+        <span>
+          <span class="b-title">${p.name}</span>
+          <span class="b-sub">${p.x}, ${p.z}${p.bearing ? " · " + p.bearing : ""}</span>
+        </span>
+      </span>
+      <span class="b-dist">${p.dist}</span>
+    </button>
+  `).join("");
+  bl.querySelectorAll(".bearing-row").forEach(btn => {
+    btn.onmouseenter = btn.onclick = () => { hotPin = Number(btn.dataset.pi); render(); };
+  });
+
+  const sr = document.getElementById("specimen-row");
+  sr.innerHTML = WORLDS.map((item, i) => `
+    <button type="button" class="specimen-card ${i === idx ? "active" : ""}" data-si="${i}">
+      <div class="spec-top">
+        <span class="spec-seed">Seed ${item.seed}</span>
+        <span class="spec-dist">${item.nearest} m</span>
+      </div>
+      <div class="strata-bar" title="Spawn biome composition">
+        ${item.strata.map(([c, pct]) => `<span style="width:${pct}%;background:${c}"></span>`).join("")}
+      </div>
+      <div class="spec-meta">
+        <span>${item.biome}</span>
+        <span class="mono">${item.qual} / ${item.req} vil.</span>
+      </div>
+    </button>
+  `).join("");
+  sr.querySelectorAll(".specimen-card").forEach(btn => {
+    btn.onclick = () => { idx = Number(btn.dataset.si); hotPin = 1; render(); };
+  });
+
+  drawWorld();
+}
+
+document.getElementById("btn-pin").onclick = (e) => {
+  pinned = !pinned;
+  e.currentTarget.setAttribute("aria-pressed", String(pinned));
+  render();
+};
+document.getElementById("btn-unpin").onclick = () => {
+  pinned = false;
+  document.getElementById("btn-pin").setAttribute("aria-pressed", "false");
+  render();
+};
+
+// Walkthrough tour
+const coach = document.getElementById("coachmark");
+function renderTour() {
+  document.querySelectorAll(".pod-highlight").forEach(el => el.classList.remove("pod-highlight"));
+  const step = TOUR_STEPS[tourIdx];
+  if (step.target) document.getElementById(step.target)?.classList.add("pod-highlight");
+  document.getElementById("coach-step").textContent = `Tour · ${tourIdx + 1} / ${TOUR_STEPS.length}`;
+  document.getElementById("coach-title").textContent = step.title;
+  document.getElementById("coach-body").textContent = step.body;
+  document.getElementById("coach-prev").disabled = tourIdx === 0;
+  document.getElementById("coach-next").textContent = tourIdx === TOUR_STEPS.length - 1 ? "Done" : "Next";
+}
+function closeTour() {
+  coach.hidden = true;
+  document.querySelectorAll(".pod-highlight").forEach(el => el.classList.remove("pod-highlight"));
+}
+document.getElementById("btn-guide").onclick = () => { tourIdx = 0; coach.hidden = false; renderTour(); };
+document.getElementById("coach-skip").onclick = closeTour;
+document.getElementById("coach-prev").onclick = () => { if (tourIdx > 0) { tourIdx--; renderTour(); } };
+document.getElementById("coach-next").onclick = () => {
+  if (tourIdx < TOUR_STEPS.length - 1) { tourIdx++; renderTour(); }
+  else closeTour();
+};
+
+// Full-bleed living biome world renderer with live optical bearing reticle
+function drawWorld() {
+  const canvas = document.getElementById("world-canvas");
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  const W = rect.width, H = rect.height;
+  const wData = WORLDS[idx];
+  const dark = scope.dataset.theme === "dark";
+  const shift = idx * 2.9;
+  const cell = 7;
+  const cols = Math.ceil(W / cell), rows = Math.ceil(H / cell);
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const nx = (c / cols) * 5.2 + shift;
+      const ny = (r / rows) * 4.4 - shift * 0.5;
+      const v = Math.sin(nx * 1.2 + Math.cos(ny * 1.15)) + Math.cos(ny * 1.5 - nx * 0.75) * 0.65;
+      const riv = Math.abs(Math.sin(nx * 0.85 + ny * 0.7) + Math.cos(nx * 0.45 - ny * 1.1) * 0.52);
+      let col;
+      if (dark) {
+        if (riv < 0.14) col = "#265573";
+        else if (v < -0.78) col = "#1d3d54";
+        else if (v < -0.54) col = "#9c8e5c";
+        else if (v < 0.12) col = "#597a46";
+        else if (v < 0.65) col = "#355c3c";
+        else col = "#254330";
+      } else {
+        if (riv < 0.14) col = "#4990b8";
+        else if (v < -0.78) col = "#386b8f";
+        else if (v < -0.54) col = "#e2d294";
+        else if (v < 0.12) col = "#92ba6e";
+        else if (v < 0.65) col = "#5b8f5c";
+        else col = "#42704c";
+      }
+      ctx.fillStyle = col;
+      ctx.fillRect(c * cell, r * cell, cell + 0.5, cell + 0.5);
+    }
+  }
+
+  // Subtle chunk-aligned coordinate mesh
+  ctx.strokeStyle = dark ? "rgba(235, 248, 242, 0.06)" : "rgba(16, 32, 24, 0.08)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 42) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 42) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); ctx.stroke(); }
+
+  const cx = W * 0.50, cy = H * 0.46;
+  const scale = Math.min(W, H) / 2900;
+  const radPx = wData.radius * scale;
+
+  // Optical Survey Circle + Compass Ticks (0° / 90° / 180° / 270°)
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+  ctx.fillStyle = dark ? "rgba(52, 211, 153, 0.08)" : "rgba(13, 122, 95, 0.09)";
+  ctx.fill();
+  ctx.setLineDash([6, 4]);
+  ctx.strokeStyle = dark ? "#34d399" : "#0d7a5f";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Cardinal reticle ticks on the ring
+  for (let a = 0; a < 360; a += 90) {
+    const rad = (a * Math.PI) / 180;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(rad) * (radPx - 6), cy + Math.sin(rad) * (radPx - 6));
+    ctx.lineTo(cx + Math.cos(rad) * (radPx + 6), cy + Math.sin(rad) * (radPx + 6));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Plot pins + highlighted bearing vector
+  wData.pins.forEach((pt, i) => {
+    const px = cx + (pt.x - wData.spawn[0]) * scale;
+    const py = cy + (pt.z - wData.spawn[1]) * scale;
+    const isHot = i === hotPin && pt.kind !== "spawn";
+
+    if (pt.kind === "spawn") {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+    } else if (pt.kind === "vil") {
+      if (isHot) {
+        ctx.save();
+        ctx.strokeStyle = dark ? "#fbbf24" : "#101a15";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py); ctx.stroke();
+        ctx.restore();
+
+        // Live bearing callout pill on the vector midpoint
+        const mx = (cx + px) / 2, my = (cy + py) / 2 - 12;
+        ctx.fillStyle = "rgba(14, 18, 19, 0.88)";
+        ctx.beginPath(); ctx.roundRect(mx - 32, my - 9, 64, 18, 5); ctx.fill();
+        ctx.fillStyle = "#fbbf24";
+        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(pt.dist, mx, my);
+      }
+      ctx.fillStyle = isHot ? "#fbbf24" : "#f59e0b";
+      ctx.strokeStyle = "#111516";
+      ctx.lineWidth = isHot ? 2 : 1.5;
+      const sz = isHot ? 18 : 15;
+      ctx.beginPath(); ctx.roundRect(px - sz/2, py - sz/2, sz, sz, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#111516";
+      ctx.font = "700 9.5px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("V", px, py + 0.5);
+    } else {
+      ctx.fillStyle = "rgba(22, 26, 28, 0.82)";
+      ctx.strokeStyle = "rgba(236, 244, 240, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(px - 7, py - 7, 14, 14, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#a5b4ad";
+      ctx.font = "500 8.5px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("V", px, py + 0.5);
+    }
+  });
+}
+
+window.addEventListener("resize", drawWorld);
+render();
+renderTour();
+</script>
+</body>
+</html>
