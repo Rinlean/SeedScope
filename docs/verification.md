@@ -30,6 +30,10 @@ These examples record observations from 18 December 2026 on the [public app](htt
 
 For each release, record the date, deployed build if known, browser and actual results. These checks exercise the deployed UI. They do not verify actual in-game spawn or terrain.
 
+On 21 December 2026, the live Cloudflare Pages deployment (`https://seedscope-ahc.pages.dev/`, `index.html` revision `7aca9e6f73df4b8e6e99778c766db9067ddbcbea`, WASM ABI v14, `application/wasm`, `crossOriginIsolated: false`, zero `/api/*` requests) passed GitHub Actions `Checks` (`50718539916`) plus automated desktop and mobile browser checks:
+
+- **Automated smoke (`verify-static-deployment.mjs`, desktop Chrome):** Desktop (`764×485`) cold load `1392.8 ms`, WASM compile `393.6 ms`, Double Origin `12` matches across `4` workers (`526.0 ms`), Quad Spawn Biomes `1` match (`30.0 ms`). Mobile emulation (`390×844`) cold load `463.8 ms`, WASM compile `62.2 ms`, Double Origin `12` matches across `4` workers (`226.6 ms`), Quad Spawn Biomes `1` match (`30.7 ms`).
+
 On 21 December 2026, the live Cloudflare Pages deployment (`https://seedscope-ahc.pages.dev/`, `index.html` revision `5dbf727f71ab5bea83c00b5ac7cc80f0d2930644`, WASM ABI v13, `application/wasm`, `crossOriginIsolated: false`, zero `/api/*` requests) passed GitHub Actions `Checks` (`50709500282`) plus local automated and interactive browser checks:
 
 - **Automated smoke (`verify-static-deployment.mjs`, desktop Chrome):** Desktop (`764×485`) cold load `1411.1 ms`, WASM compile `448.2 ms`, Double Origin `12` matches across `4` workers (`620.4 ms`), Quad Spawn Biomes `1` match (`30.7 ms`). Mobile emulation (`390×844`) cold load `602.0 ms`, WASM compile `197.3 ms`, Double Origin `12` matches across `4` workers (`203.7 ms`), Quad Spawn Biomes `1` match (`29.7 ms`).
