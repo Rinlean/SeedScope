@@ -124,6 +124,14 @@ Investigate End biome and structure generation, dimension-specific coordinates a
 
 Assess available generation libraries, licensing and version coverage. Validate candidate features against Bedrock worlds independently of Java fixtures. Decide which features can be supported reliably before committing to an edition selector.
 
+### 4C. Older Java Edition profiles
+
+Evaluate older Java profiles already present in vendored Cubiomes in priority order:
+
+- **Modern 3D multi-noise (`1.18.2`, `1.19.2`/`1.19.4`, `1.20.6`):** Lowest-friction expansion (same `Y = -64..319` Overworld, terrain splines, and 5 Nether biomes); requires per-version gating for newer biomes/structures (`pale_garden` 1.21.4+, `trial_chambers` 1.21+, `cherry_grove` 1.20+, `ancient_city`/`mangrove_swamp`/`deep_dark` 1.19+) and vanilla jar fixtures.
+- **Nether Update (`1.16.1` / `1.16.5`):** Optional specialist target for technical/speedrunning players; requires `Y = 0..255` 2D biome layers, disabling 1.18+ terrain splines and newer structures, legacy biome names, and `1.16.1` Fortress/Bastion `30/26` spacing.
+- **Legacy (`≤ 1.15`, e.g. `1.12.2`, `1.8.9`, `1.7.10`):** Deferred unless requested for a specific version, due to per-version biome ID/palette, structure, and vanilla-fixture maintenance overhead.
+
 ## Cross-Phase Verification Gates
 
 Run from the repository root. Check the public deployment after publishing the candidate.
