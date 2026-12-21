@@ -1801,6 +1801,86 @@ try {
             throw Error("Unexpected Overworld slime map overlay: " + JSON.stringify({ allSlime, matchSlime, innerRings, despawnRings }));
           }
 
+          // Issue #26 regression: map grid, scale bar, and rulers stay aligned to 16-block chunk boundaries.
+          const assertChunkAlignedGrid = (requireExactChunkEdges) => {
+            const plot = $("coordinate-plot");
+            const scaleMatch = plot.querySelector(".plot-scale")?.textContent.match(/^(\\d+) blocks$/);
+            if (!scaleMatch) throw Error("Missing plot scale label: " + plot.querySelector(".plot-scale")?.textContent);
+            const scaleBlocks = Number(scaleMatch[1]);
+            const chunksPerGrid = scaleBlocks / 16;
+            if (scaleBlocks < 16 || scaleBlocks % 16 !== 0 || (chunksPerGrid & (chunksPerGrid - 1)) !== 0) {
+              throw Error("Map grid scale must be a power-of-two multiple of 16 blocks, got " + scaleBlocks);
+            }
+            const lines = [...plot.querySelectorAll(".plot-grid-line, .plot-grid-axis")];
+            const vLines = lines
+              .filter(el => el.getAttribute("x1") === el.getAttribute("x2"))
+              .map(el => Number(el.getAttribute("x1")));
+            const hLines = lines
+              .filter(el => el.getAttribute("y1") === el.getAttribute("y2"))
+              .map(el => Number(el.getAttribute("y1")));
+            if (vLines.length < 2 || hLines.length < 2) {
+              throw Error("Expected visible vertical and horizontal grid lines");
+            }
+            const ticks = [...plot.querySelectorAll(".survey-rulers .tick-x, .survey-rulers .tick-z")];
+            for (const tick of ticks) {
+              const value = Number(tick.textContent);
+              if (!Number.isInteger(value) || value % 16 !== 0 || value % (2 * scaleBlocks) !== 0) {
+                throw Error("Ruler tick not aligned to chunk grid (" + scaleBlocks + "b): " + tick.textContent);
+              }
+            }
+            const slimeRects = [...plot.querySelectorAll(".plot-slime-chunk")];
+            const eps = 0.02;
+            for (const rect of slimeRects) {
+              const x0 = Number(rect.getAttribute("x"));
+              const x1 = x0 + Number(rect.getAttribute("width"));
+              const y0 = Number(rect.getAttribute("y"));
+              const y1 = y0 + Number(rect.getAttribute("height"));
+              if (vLines.some(gx => gx > x0 + eps && gx < x1 - eps)) {
+                throw Error("Vertical grid line bisects a slime chunk at scale " + scaleBlocks);
+              }
+              if (hLines.some(gy => gy > y0 + eps && gy < y1 - eps)) {
+                throw Error("Horizontal grid line bisects a slime chunk at scale " + scaleBlocks);
+              }
+              if (requireExactChunkEdges) {
+                for (const edge of [x0, x1]) {
+                  if (edge > 0.5 && edge < 99.5 && !vLines.some(gx => Math.abs(gx - edge) <= eps)) {
+                    throw Error("Slime chunk X edge " + edge.toFixed(3) + " not aligned to 16-block vertical grid line");
+                  }
+                }
+                for (const edge of [y0, y1]) {
+                  if (edge > 0.5 && edge < 99.5 && !hLines.some(gy => Math.abs(gy - edge) <= eps)) {
+                    throw Error("Slime chunk Z edge " + edge.toFixed(3) + " not aligned to 16-block horizontal grid line");
+                  }
+                }
+              }
+            }
+            return { scaleBlocks, tickCount: ticks.length };
+          };
+          const expandBtn = $("expand-map");
+          expandBtn.click();
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const fittedGrid = assertChunkAlignedGrid(false);
+          if (fittedGrid.tickCount === 0) throw Error("Expected visible chunk-aligned ruler ticks when map is expanded");
+          const zoomInBtn = $("coordinate-plot").querySelector('[data-map-action="zoom-in"]');
+          const zoomOutBtn = $("coordinate-plot").querySelector('[data-map-action="zoom-out"]');
+          const resetBtn = $("coordinate-plot").querySelector('[data-map-action="reset"]');
+          for (let z = 0; z < 6 && !zoomInBtn.disabled; z++) {
+            zoomInBtn.click();
+            const state = assertChunkAlignedGrid(false);
+            if (state.scaleBlocks === 16) break;
+          }
+          const chunkGrid = assertChunkAlignedGrid(true);
+          if (chunkGrid.scaleBlocks !== 16) {
+            throw Error("Expected 16-block chunk grid when zoomed in, got " + chunkGrid.scaleBlocks);
+          }
+          for (let z = 0; z < 6 && !zoomOutBtn.disabled; z++) {
+            zoomOutBtn.click();
+            assertChunkAlignedGrid(false);
+          }
+          resetBtn.click();
+          expandBtn.click();
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
           // Switch to Nether view: Slime chunks button disables and slime/AFK overlays clear
           $("map-dimension").value = "nether";
           $("map-dimension").dispatchEvent(new Event("change", { bubbles: true }));
