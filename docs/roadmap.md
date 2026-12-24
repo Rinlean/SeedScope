@@ -51,9 +51,16 @@ Planned targeted UI/UX polish pass capturing all **Noticeable** and **Minor** fi
 8. **Guide coachmark framing & metadata formatting (`web/styles.css`, `web/app.js`):** Revisit the 4px top accent stripe on `#tour-coachmark` (`edge-stripe`) in favor of a cohesive quiet border or header cue, and review middle-dot metadata joins (`template-punctuation` in recipe summaries and saved-session titles) where cleaner line/label separation improves scanability.
 9. **Standing waivers:** Intentional SeedScope instrument decisions (`#spyglass`, Minecraft structure sprites, Pixelarticons, frosted floating pods, compact tracked-caps micro-labels, text-paired live `In-browser engine` status dot, and live-updated `0%` initial `#progress-label` markup) are kept via inline ignore comments where needed so future scans do not re-flag them.
 
+### Issue #29 — One-click `/tp` & Quick Export
+
+Folded into Phase 1.5 so Telemetry and Specimen Strip layout changes land together before Phase 3 media refresh ([Issue #29](https://github.com/Rinlean/SeedScope/issues/29)):
+
+10. **Landmark coordinate & `/tp` copy actions (`web/index.html`, `web/coordinate-plot.mjs`, `web/app.js`):** Add one-click coordinate (`x, z`) and `/tp @s <x> ~ <z>` copy buttons next to **Target**, **Candidate AFK**, **Hut 1**, and **Hut 2** (and qualifying structure pins) in `#inspector-coordinates`, using `modern-web-guidance` `copy-button` patterns (`type="button"`, `aria-label`, `role="status"` live feedback, and `>= 24×24` CSS px hit targets).
+11. **Quick export (`web/index.html`, `web/app.js`):** Surface quick **CSV / JSON** export controls alongside **Share search** / **Full table** in the Specimen Strip / toolbar so users can export matched results without expanding the full table first.
+
 ### Phase 1.5 verification gate
 
-Run `unslop-anything follow-up` inspecting previously unchecked views (desktop Dark, phone Light, `200%` zoom, `Favorites`/`About` overlays, and active Guide coachmark) alongside desktop Light and phone Dark, then run `./scripts/build-static-site.ps1 -Verify`, `node scripts/verify-web-ui.mjs`, and `git diff --check`.
+Run `unslop-anything follow-up` inspecting previously unchecked views (desktop Dark, phone Light, `200%` zoom, `Favorites`/`About` overlays, and active Guide coachmark) alongside desktop Light and phone Dark, then run `./scripts/build-static-site.ps1 -Verify`, `node scripts/verify-web-ui.mjs`, and `git diff --check`. Reference and close [Issue #29](https://github.com/Rinlean/SeedScope/issues/29) in the PR once verified.
 
 ## Phase 2 — Engine Performance & Coverage Upgrades (Pre-v1.0)
 
