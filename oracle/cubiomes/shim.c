@@ -92,10 +92,13 @@ int oracle_biome_grid(
 
 static int java_profile(int patch) {
     switch (patch) {
-        case 1: return MC_1_21_1;
-        case 4: return MC_1_21_WD;
-        case 5: return MC_1_21_5;
-        default: return 0;
+        case 1:   return MC_1_21_1;
+        case 4:   return MC_1_21_WD;
+        case 5:   return MC_1_21_5;
+        case 262: return MC_26_2;
+        case 263: return MC_26_3;
+        case 264: return MC_26_4;
+        default:  return 0;
     }
 }
 
@@ -112,14 +115,14 @@ void oracle_estimate_spawn(const void *handle, int *x, int *z) {
 
 int oracle_valid_biome_id(int id, int patch) {
     int mc = java_profile(patch);
-    return mc && id >= ocean && id <= pale_garden &&
+    return mc && id >= ocean && id <= ice_caves &&
         isOverworld(mc, id) && biome2str(mc, id) != NULL;
 }
 
 int oracle_java_overworld_biome(const char *name, int patch) {
     int mc = java_profile(patch);
     if (!mc) return none;
-    for (int id = ocean; id <= pale_garden; ++id) {
+    for (int id = ocean; id <= ice_caves; ++id) {
         if (!isOverworld(mc, id)) continue;
         const char *canonical = biome2str(mc, id);
         if (canonical && strcmp(canonical, name) == 0) return id;

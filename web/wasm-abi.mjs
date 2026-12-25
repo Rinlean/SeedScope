@@ -4,7 +4,7 @@
 
 import { OVERWORLD_BIOMES } from "./coordinate-plot.mjs";
 
-export const ABI_VERSION = 16;
+export const ABI_VERSION = 17;
 export const FORTRESS_SURROUND_MAX_WORK_BUDGET = 4_166_073n;
 export const REQUEST_HEADER_BYTES = 116;
 export const RESPONSE_HEADER_BYTES = 24;
@@ -32,7 +32,7 @@ const MIN_I64 = -(2n ** 63n);
 const MAX_I64 = 2n ** 63n - 1n;
 
 const MODE_CODES = Object.freeze({ double: 0, quad: 1, general: 2 });
-const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1, "1.21.5": 2 });
+const VERSION_CODES = Object.freeze({ "1.21.1": 0, "1.21.4": 1, "1.21.5": 2, "26.2": 3, "26.3": 4, "26.4": 5 });
 export const STRUCTURE_CODES = Object.freeze({
   village: 0,
   igloo: 1,
@@ -128,9 +128,19 @@ const shapes = ["circle", "square"];
 const kinds = ["target", "nearby", "diversity", "count", "cluster", "patch", "island", "height", "elevation", "flatness", "slime_cluster", "afk_farm"];
 const afkStructures = ["swamp_hut", "monument", "pillager_outpost"];
 
+const BIOME_MIN_VERSION = Object.freeze({
+  pale_garden: 1,
+  sulfur_caves: 3,
+  dappled_forest: 4,
+  ice_caves: 5,
+});
+
 export function supportsBiome(name, version, dimension = "overworld") {
+  const code = VERSION_CODES[version];
+  if (code === undefined) return false;
   if (dimension === "nether") return netherIds.has(name);
-  return dimension === "overworld" && biomeIds.has(name) && !(name === "pale_garden" && version === "1.21.1");
+  if (dimension !== "overworld" || !biomeIds.has(name)) return false;
+  return code >= (BIOME_MIN_VERSION[name] ?? 0);
 }
 
 export function fortressSurroundDiskPositions(radius) {
