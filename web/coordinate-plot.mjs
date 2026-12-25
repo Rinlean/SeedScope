@@ -845,11 +845,14 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     if (statusEl) statusEl.textContent = "";
     void button.offsetWidth;
     button.setAttribute(ok ? "data-copied" : "data-failed", "");
-    if (statusEl) requestAnimationFrame(() => { statusEl.textContent = message; });
+    if (statusEl) requestAnimationFrame(() => {
+      if (mapState.disposed) return;
+      statusEl.textContent = message;
+    });
     copyTimers.set(button, setTimeout(() => {
       button.removeAttribute("data-copied");
       button.removeAttribute("data-failed");
-      if (statusEl && statusEl.textContent === message) statusEl.textContent = "";
+      if (!mapState.disposed && statusEl && statusEl.textContent === message) statusEl.textContent = "";
     }, 2000));
   }
 
