@@ -83,23 +83,74 @@
     destination.scrollIntoView({block:"nearest", inline:"nearest"});
   };
 
-  const overlays = [$("favorites"), $("about")];
+  const overlays = [$("sessions"), $("favorites"), $("about")];
+  const anyOverlayOpen = () => overlays.some(view => view.open);
   let previousFocus;
+  function closeSeedJump() {
+    const island = $("seed-jump-island");
+    const trigger = $("seed-jump-trigger");
+    if (!island || !trigger) return;
+    island.classList.remove("is-open");
+    trigger.ariaExpanded = "false";
+  }
+  const seedJumpTrigger = $("seed-jump-trigger");
+  if (seedJumpTrigger) {
+    seedJumpTrigger.onclick = () => {
+      const island = $("seed-jump-island");
+      const open = island.classList.toggle("is-open");
+      seedJumpTrigger.ariaExpanded = String(open);
+      if (open) $("check-seed-input").focus();
+    };
+    document.addEventListener("pointerdown", event => {
+      const island = $("seed-jump-island");
+      if (island?.classList.contains("is-open") && !island.contains(event.target)) closeSeedJump();
+    });
+  }
+  for (const dialog of overlays) {
+    const closeBtn = dialog.querySelector(".dialog-close");
+    if (closeBtn) closeBtn.onclick = () => dialog.close();
+    dialog.addEventListener("close", () => {
+      const fromNav = dialog.returnValue === "navigate";
+      dialog.returnValue = "";
+      if (fromNav || dialog.open) return;
+      dialog.hidden = true;
+      if (location.hash === "#" + dialog.id) {
+        location.hash = "finder";
+      }
+      for (const link of document.querySelectorAll("nav a")) link.removeAttribute("aria-current");
+    });
+  }
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of overlays) {
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", e => { pressedOutside = outside(e, dialog); });
+      dialog.addEventListener("pointerup", e => { if (pressedOutside && outside(e, dialog)) dialog.close(); });
+    }
+  }
   function navigate() {
     const hash = location.hash || "#finder";
     const overlay = overlays.find(view => "#" + view.id === hash);
     if (hash === "#results" || hash.startsWith("#inspect-seed-")) drawer("expanded");
     for (const link of document.querySelectorAll("nav a")) {
-      if (link.hash === (overlay ? hash : "#finder")) link.setAttribute("aria-current", "page");
+      if (overlay && link.hash === hash) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
-    const returning = finder.inert;
+    const returning = anyOverlayOpen();
     if (overlay && !returning) previousFocus = document.activeElement;
-    finder.inert = Boolean(overlay);
-    for (const view of overlays) view.hidden = view !== overlay;
+    for (const view of overlays) {
+      if (view !== overlay && view.open) view.close("navigate");
+      if (view !== overlay) view.hidden = true;
+    }
     if (overlay) {
+      closeSeedJump();
       if (!coach.hidden) closeTour(false);
-      overlay.querySelector("h1,h2").focus({preventScroll:true});
+      overlay.hidden = false;
+      if (!overlay.open) overlay.showModal();
+      overlay.querySelector("h1,h2")?.focus({preventScroll:true});
     } else if (returning) {
       (previousFocus?.closest("a,button") || $("recipe-toggle")).focus({preventScroll:true});
     }
@@ -168,7 +219,7 @@
   $("tour-back").onclick = () => showStep(step - 1);
   $("skip-tour").onclick = () => closeTour();
   $("open-guide").onclick = () => {
-    if (finder.inert) {
+    if (anyOverlayOpen()) {
       location.hash = "finder";
       navigate();
     }
@@ -176,8 +227,10 @@
   };
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
-    if (!coach.hidden) closeTour();
-    else if (finder.inert) location.hash = "finder";
+    if ($("seed-jump-island")?.classList.contains("is-open")) {
+      closeSeedJump();
+      $("seed-jump-trigger")?.focus();
+    } else if (!coach.hidden) closeTour();
     else if (results.dataset.drawer === "expanded") {
       drawer("preview");
       expand.focus();
@@ -189,5 +242,5 @@
   // A verified result opens Inspector on phones, hiding the first step's anchor.
   // Leave the tour available for the next ordinary visit.
   const linkedResult = new URLSearchParams(location.search).has("result_v1");
-  if (!dismissed && !finder.inert && !location.hash && !linkedResult) showStep(0, false);
+  if (!dismissed && !anyOverlayOpen() && !location.hash && !linkedResult) showStep(0, false);
 })();
