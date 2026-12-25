@@ -822,7 +822,7 @@ try {
       $("telemetry-toggle").click();
       if ($("telemetry-body").offsetHeight) throw Error("Telemetry did not collapse");
       $("telemetry-toggle").click();
-      const first = () => document.querySelector(".landmarks button");
+      const first = () => document.querySelector(".landmarks .plot-coordinate-btn");
       await wait(first);
       first().dispatchEvent(new MouseEvent("mouseenter"));
       if (!document.querySelector(".bearing-vector") || !document.querySelector(".bearing-label").textContent.includes("SW"))
@@ -840,7 +840,7 @@ try {
         throw Error("Distorted biome canvas");
       if (innerWidth === 390) {
         const field = document.querySelector(".plot-field");
-        const landmarks = () => document.querySelectorAll(".landmarks button");
+        const landmarks = () => document.querySelectorAll(".landmarks .plot-coordinate-btn");
         for (let i = 0; i < 3; i++) grid.dispatchEvent(new KeyboardEvent("keydown", {key: "+"}));
         await wait(() => field.dataset.structureState === "ready" && landmarks().length === 2);
         landmarks()[1].click();
@@ -3463,6 +3463,117 @@ try {
     assert.deepEqual(paused.out.rows, uninterrupted.rows, `${targetName}: Pause/Continue must match uninterrupted surround scan`);
     assert.ok(uninterrupted.rows.some(([seed]) => seed === "11"), `${targetName}: seed 11 must match default fortress surround`);
     console.log(`ok m8-fortress-surround-${targetName} (${uninterrupted.rows.length} matches in 0..25, pause ${paused.pauses[0].pauseMs.toFixed(1)} ms)`);
+
+    // Issue #29: one-click landmark coordinate & /tp copy actions + quick CSV/JSON export + mobile fit.
+    const issue29 = await evaluateOnTarget(targetName, `issue-29-tp-export-${targetName}`, `(async () => {
+      const $ = (id) => document.getElementById(id);
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const doubleCfg = {
+        target: "origin", version: "1.21.4", mode: "double", threads: 2, startSeed: "2120", count: "1",
+        spawnRadius: 512, hutRadius: 128, conditions: [],
+      };
+      await window.__driveSearch(doubleCfg);
+      const quickDisabledAfter = [$("quick-export-csv").disabled, $("quick-export-json").disabled, $("export-results-json").disabled];
+      const drawerBefore = $("results").dataset.drawer;
+
+      // Quick CSV & JSON export in preview mode (without expanding full table)
+      $("quick-export-csv").click();
+      const quickCsvDl = window.__downloads.at(-1);
+      const quickCsvText = await quickCsvDl.blob.text();
+      $("quick-export-json").click();
+      const quickJsonDl = window.__downloads.at(-1);
+      const quickJson = JSON.parse(await quickJsonDl.blob.text());
+
+      // Inspect first result (seed 2120) -> Target, Candidate AFK, Hut 1, Hut 2
+      document.querySelector(".inspect-result").click();
+      await sleep(120);
+      const rows = [...$("inspector-coordinates").querySelectorAll(".plot-coordinate-row")];
+      const nestedCount = $("inspector-coordinates").querySelectorAll(".plot-coordinate-btn button").length;
+      const targetCoordsBtn = rows[0]?.querySelector('[data-copy-kind="coords"]');
+      const targetTpBtn = rows[0]?.querySelector('[data-copy-kind="tp"]');
+      const hut1TpBtn = rows[2]?.querySelector('[data-copy-kind="tp"]');
+      const hut2CoordsBtn = rows[3]?.querySelector('[data-copy-kind="coords"]');
+
+      const rectOf = (el) => {
+        const r = el.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height) };
+      };
+      const sizes = [targetCoordsBtn, targetTpBtn, hut1TpBtn, hut2CoordsBtn].map(rectOf);
+
+      targetCoordsBtn.focus();
+      targetCoordsBtn.click();
+      await sleep(40);
+      const copiedTargetCoords = window.__copied.at(-1);
+      const targetCoordsStatus = $("copy-coord-status").textContent.trim();
+      const focusPreserved = document.activeElement === targetCoordsBtn && !targetCoordsBtn.disabled;
+      const copiedAttrSet = targetCoordsBtn.hasAttribute("data-copied");
+
+      hut1TpBtn.click();
+      await sleep(40);
+      const copiedHut1Tp = window.__copied.at(-1);
+      const hut1TpStatus = $("copy-coord-status").textContent.trim();
+
+      // Simulate clipboard rejection -> data-failed + "Copy failed"
+      const origWrite = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+      hut2CoordsBtn.click();
+      await sleep(40);
+      const failedAttrSet = hut2CoordsBtn.hasAttribute("data-failed");
+      const failedStatus = $("copy-coord-status").textContent.trim();
+      navigator.clipboard.writeText = origWrite;
+
+      const desktopOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      return {
+        quickDisabledAfter, drawerBefore,
+        quickCsvName: quickCsvDl.download, quickCsvText,
+        quickJsonName: quickJsonDl.download, quickJson,
+        rowCount: rows.length, nestedCount, sizes,
+        copiedTargetCoords, targetCoordsStatus, focusPreserved, copiedAttrSet,
+        copiedHut1Tp, hut1TpStatus, failedAttrSet, failedStatus, desktopOverflow,
+      };
+    })()`);
+
+    assert.deepEqual(issue29.quickDisabledAfter, [false, false, false]);
+    assert.equal(issue29.quickCsvName, "double-hut-results.csv");
+    assert.match(issue29.quickCsvText, /^seed,afk_x,afk_z,huts\n2120,/);
+    assert.equal(issue29.quickJsonName, "double-hut-results.json");
+    assert.equal(issue29.quickJson.version, "1.21.4");
+    assert.equal(issue29.quickJson.mode, "double");
+    assert.equal(issue29.quickJson.results.length, 1);
+    assert.equal(issue29.quickJson.results[0].seed, "2120");
+    assert.ok(issue29.rowCount >= 4, `${targetName}: expected Target, AFK, Hut 1, Hut 2 rows`);
+    assert.equal(issue29.nestedCount, 0, `${targetName}: copy buttons must not be nested inside .plot-coordinate-btn`);
+    for (const s of issue29.sizes) {
+      assert.ok(s.w >= 24 && s.h >= 24, `${targetName}: copy button ${s.w}x${s.h} below 24x24px`);
+    }
+    assert.equal(issue29.copiedTargetCoords, "0, 0");
+    assert.match(issue29.targetCoordsStatus, /Copied Target coordinates/);
+    assert.equal(issue29.focusPreserved, true);
+    assert.equal(issue29.copiedAttrSet, true);
+    assert.match(issue29.copiedHut1Tp, /^\/tp @s -?\d+ ~ -?\d+$/);
+    assert.match(issue29.hut1TpStatus, /Copied \/tp for Hut 1/);
+    assert.equal(issue29.failedAttrSet, true);
+    assert.match(issue29.failedStatus, /Copy failed/);
+    assert.equal(issue29.desktopOverflow, 0);
+
+    // Check 390x844 phone header overflow with quick CSV/JSON buttons visible
+    await command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
+    const phoneOverflow = await evalExpr(`issue-29-phone-${targetName}`, `(() => {
+      const $ = (id) => document.getElementById(id);
+      const r = $("results").getBoundingClientRect();
+      const csv = $("quick-export-csv").getBoundingClientRect();
+      const json = $("quick-export-json").getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        csvInside: csv.left >= r.left - 1 && csv.right <= r.right + 1,
+        jsonInside: json.left >= r.left - 1 && json.right <= r.right + 1,
+      };
+    })()`);
+    await command("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, mobile: false, deviceScaleFactor: 1 });
+    assert.equal(phoneOverflow.overflow, 0, `${targetName}: phone 390px horizontal overflow`);
+    assert.equal(phoneOverflow.csvInside, true, `${targetName}: quick CSV button clipped on phone`);
+    assert.equal(phoneOverflow.jsonInside, true, `${targetName}: quick JSON button clipped on phone`);
+    console.log(`ok issue-29-tp-export-${targetName}`);
   }
 
   console.log(
