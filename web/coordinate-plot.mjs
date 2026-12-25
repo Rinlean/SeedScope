@@ -832,6 +832,64 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
   legend.setAttribute("role", "list");
   legend.setAttribute("aria-label", "Exact coordinates");
 
+  const copyTimers = new WeakMap();
+  let lastCopyAnnouncement = "";
+  function reportCopyOutcome(button, ok, labelText) {
+    const statusEl = doc.getElementById("copy-coord-status");
+    clearTimeout(copyTimers.get(button));
+    button.removeAttribute("data-copied");
+    button.removeAttribute("data-failed");
+    let message = ok ? `Copied ${labelText}` : "Copy failed";
+    if (message === lastCopyAnnouncement) message += "\u00A0";
+    lastCopyAnnouncement = message;
+    if (statusEl) statusEl.textContent = "";
+    void button.offsetWidth;
+    button.setAttribute(ok ? "data-copied" : "data-failed", "");
+    if (statusEl) requestAnimationFrame(() => { statusEl.textContent = message; });
+    copyTimers.set(button, setTimeout(() => {
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+      if (statusEl && statusEl.textContent === message) statusEl.textContent = "";
+    }, 2000));
+  }
+
+  function createCoordinateActions(label, x, z) {
+    const coordsText = `${x}, ${z}`;
+    const tpText = `/tp @s ${x} ~ ${z}`;
+    const actions = doc.createElement("span");
+    actions.className = "plot-coordinate-actions";
+
+    const makeBtn = (kind, text, ariaLabel, title, announceLabel) => {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "button small plot-copy-btn";
+      btn.dataset.copyKind = kind;
+      btn.dataset.copyText = text;
+      btn.setAttribute("aria-label", ariaLabel);
+      btn.title = title;
+      if (kind === "coords") {
+        btn.innerHTML = '<svg aria-hidden="true" class="lucide" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>';
+      } else {
+        btn.textContent = "/tp";
+      }
+      btn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          reportCopyOutcome(btn, true, announceLabel);
+        } catch {
+          reportCopyOutcome(btn, false, announceLabel);
+        }
+      });
+      return btn;
+    };
+
+    actions.append(
+      makeBtn("coords", coordsText, `Copy ${label} coordinates`, `Copy ${coordsText}`, `${label} coordinates`),
+      makeBtn("tp", tpText, `Copy /tp command for ${label}`, `Copy ${tpText}`, `/tp for ${label}`),
+    );
+    return actions;
+  }
+
   const landmarks = doc.createElement("li");
   landmarks.className = "landmarks";
   const bearingLabel = doc.createElement("span");
@@ -907,6 +965,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     markerEls.push(marker);
 
     const item = doc.createElement("li");
+    item.className = "plot-coordinate-row";
     const rowBtn = doc.createElement("button");
     rowBtn.type = "button";
     rowBtn.className = "plot-coordinate-btn";
@@ -944,7 +1003,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       }
       rowBtn.append(distance);
     }
-    item.append(rowBtn);
+    item.append(rowBtn, createCoordinateActions(point.label, point.x, point.z));
     legend.append(item);
 
     bindBearing(rowBtn, point);
@@ -974,6 +1033,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
 
 
       const item = doc.createElement("li");
+      item.className = "plot-coordinate-row";
       const rowBtn = doc.createElement("button");
       rowBtn.type = "button";
       rowBtn.className = "plot-coordinate-btn";
@@ -994,7 +1054,7 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         mapState.selectedPointIndex = null;
         setView(activeFarmAfk.x, activeFarmAfk.z, view.halfSpan, { immediate: true });
       });
-      item.append(rowBtn);
+      item.append(rowBtn, createCoordinateActions(label, rx, rz));
       legend.insertBefore(item, landmarks);
       slimeState.markers.push({marker, item, point: activeFarmAfk});
     }
@@ -1397,16 +1457,20 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
       .sort((a, b) => distance(a.pin) - distance(b.pin) || a.key.localeCompare(b.key)).slice(0, 12);
     function distance(pin) { return Math.hypot(pin.x - points[0].x, pin.z - points[0].z); }
     const keys = new Set(nearby.map(entry => entry.key));
-    for (const button of [...landmarks.children]) {
-      if (keys.has(button.dataset.pinKey)) continue;
-      if (bearing?.button === button) clearBearing();
-      button.remove();
+    for (const row of [...landmarks.children]) {
+      if (keys.has(row.dataset.pinKey)) continue;
+      const rowBtn = row.querySelector(".plot-coordinate-btn");
+      if (bearing?.button === rowBtn) clearBearing();
+      row.remove();
     }
     for (const [index, { pin, key }] of nearby.entries()) {
       const next = landmarks.children[index];
       if (next?.dataset.pinKey === key) continue;
+      const row = doc.createElement("div");
+      row.className = "plot-coordinate-row";
+      row.dataset.pinKey = key;
       const button = doc.createElement("button");
-      button.dataset.pinKey = key;
+      button.type = "button";
       button.className = "plot-coordinate-btn";
       const symbol = doc.createElement("span");
       symbol.className = "plot-structure-swatch plot-structure-swatch--" + pin.kind;
@@ -1424,7 +1488,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
         mapState.selectedPointIndex = null;
         setView(pin.x, pin.z, view.halfSpan, { immediate: true });
       };
-      landmarks.insertBefore(button, next ?? null);
+      row.append(button, createCoordinateActions(name.textContent, pin.x, pin.z));
+      landmarks.insertBefore(row, next ?? null);
     }
   }
 

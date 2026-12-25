@@ -244,6 +244,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
                 <path d="M7 2h10v2H7zM5 4h2v2H5zm14 0h-2v2h2zM7 17h2v2H7zm2 2h2v2H9zm6-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zm-6-7h2v3H5zm12 0h2v3h-2zM3 6h2v8H3zm18 0h-2v8h2zM10 6h4v2h-4zM8 8h2v4H8zm2 4h4v2h-4zm4-4h2v4h-2z"/>
               </svg>Coordinates</button>
             <div id="inspector-coordinates"></div>
+            <p id="copy-coord-status" class="plot-copy-status" role="status"></p>
             <div id="inspection-breakdown" class="inspection-breakdown" hidden></div>
             <div id="inspection-areas" role="status" hidden></div>
             <details><summary>World details</summary>
@@ -262,6 +263,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
             <div><h2><button id="ledger-toggle" aria-expanded="true" aria-controls="specimen-strip results-table-wrap empty-state"><svg aria-hidden="true" class="tool-symbol" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M4 20h2v2H2V6h2v14Zm12 0h2v2h-4v-2h-2v-2h2V8h-2V6h4v14Zm-8 0H6v-2h2v2Zm12 0h-2v-2h2v2ZM10 4h2v2h-2v10h2v2H8V4H6V2h4v2Zm12 14h-2V4h-2V2h4v16ZM6 6H4V4h2v2Zm12 0h-2V4h2v2Z"/></svg>Matched worlds</button></h2><p id="results-status">Confirmed matches from the current search</p></div>
           </div>
           <div class="results-actions">
+            <button type="button" id="quick-export-csv" class="button small quick-export" title="Export all matches as CSV" disabled>CSV</button>
+            <button type="button" id="quick-export-json" class="button small quick-export" title="Export all matches as JSON" disabled>JSON</button>
             <button id="expand-results" class="button small" aria-controls="results-table-wrap">Expand results</button>
             <span class="result-count" aria-live="polite"><strong id="result-count">0</strong> found</span>
           </div>
@@ -280,7 +283,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               </svg><input id="match-query" type="search" placeholder="Find seed…" aria-label="Find seed in this run" autocomplete="off" /></label>
             <button type="button" class="button small" id="filter-favorites" aria-pressed="false" disabled>☆ Starred only</button>
             <button type="button" class="button small" id="copy-visible-results" disabled>Copy visible</button>
-            <button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button></div>
+            <button type="button" class="button small" id="export-results" title="Export all matches in scan order" disabled>Export CSV</button>
+            <button type="button" class="button small" id="export-results-json" title="Export all matches in scan order as JSON" disabled>Export JSON</button></div>
           <div class="ledger-controls">
             <label>Sort by <select id="ledger-sort" disabled><option>Scan order</option></select></label>
             <button type="button" class="button small" id="sort-direction" disabled>Ascending</button>

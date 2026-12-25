@@ -2525,6 +2525,8 @@ function inspectEntry(result, config, button, { focus = true, example = false, c
   $("inspection-back").href = fromFavorites ? "#favorites" : button?.id ? "#" + button.id : "#results";
   $("inspection-back").textContent = fromFavorites ? "Back to favorites" : "Back to selected result";
   $("copy-seed-status").textContent = "";
+  const coordStatus = $("copy-coord-status");
+  if (coordStatus) coordStatus.textContent = "";
   $("inspection-recipe").textContent = formatRecipeSummary(config) + " — Map starts at Y=64";
   const estimatedSpawn = config.targetKind === "spawn";
   const nether = config.target?.dimension === "nether";
@@ -2607,8 +2609,11 @@ function updateResultCount() {
   if ($("storage-diagnostics").open) renderDiagnostics();
   $("matches-label").textContent = state.results.length.toLocaleString();
   for (const button of sortButtons) button.disabled = state.results.length < 2;
-  $("export-results").disabled = state.results.length === 0;
-  $("filter-favorites").disabled = state.results.length === 0;
+  const noResults = state.results.length === 0;
+  for (const id of ["export-results", "export-results-json", "quick-export-csv", "quick-export-json", "filter-favorites"]) {
+    const el = $(id);
+    if (el) el.disabled = noResults;
+  }
   applyResultFilters();
 }
 
@@ -3352,19 +3357,46 @@ $("favorite-selected").addEventListener("click", () => {
   if (!state.inspected) return;
   toggleFavorite(state.inspected.result, state.inspected.config);
 });
-$("export-results").addEventListener("click", () => {
-  const general = state.resultConfig.mode === "general";
-  const recipeColumn = state.resultConfig.conditions.length ? `,"${formatRecipeSummary(state.resultConfig).replaceAll('"', '""')}"` : "";
-  const csv = general
-    ? ["seed,target_x,target_z,recipe", ...state.results.map((r) =>
-      `${r.seed},${r.targetX},${r.targetZ},"${formatRecipeSummary(state.resultConfig).replaceAll('"', '""')}"`)].join("\n")
-    : ["seed,afk_x,afk_z,huts" + (recipeColumn ? ",recipe" : ""), ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"${recipeColumn}`)].join("\n");
+function exportResults(format) {
+  if (!state.results.length) return;
+  const config = state.resultConfig;
+  const general = config.mode === "general";
+  const summary = formatRecipeSummary(config);
+  let body;
+  let type;
+  let ext;
+  if (format === "json") {
+    const payload = {
+      version: config.version,
+      mode: config.mode,
+      targetKind: config.targetKind,
+      recipe: summary,
+      results: state.results.map((r) => general
+        ? { seed: r.seed, targetX: r.targetX, targetZ: r.targetZ, ...(r.distance != null && { distance: r.distance }) }
+        : { seed: r.seed, afkX: r.afkX, afkZ: r.afkZ, huts: r.huts, ...(r.distance != null && { distance: r.distance }) }),
+    };
+    body = JSON.stringify(payload, null, 2);
+    type = "application/json";
+    ext = "json";
+  } else {
+    const recipeColumn = config.conditions.length ? `,"${summary.replaceAll('"', '""')}"` : "";
+    body = general
+      ? ["seed,target_x,target_z,recipe", ...state.results.map((r) =>
+        `${r.seed},${r.targetX},${r.targetZ},"${summary.replaceAll('"', '""')}"`)].join("\n")
+      : ["seed,afk_x,afk_z,huts" + (recipeColumn ? ",recipe" : ""), ...state.results.map((r) => `${r.seed},${r.afkX},${r.afkZ},"${r.huts.join(";")}"${recipeColumn}`)].join("\n");
+    type = "text/csv";
+    ext = "csv";
+  }
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  link.download = general ? "general-results.csv" : `${state.resultConfig.mode}-hut-results.csv`;
+  link.href = URL.createObjectURL(new Blob([body], { type }));
+  link.download = general ? `general-results.${ext}` : `${config.mode}-hut-results.${ext}`;
   link.click();
   URL.revokeObjectURL(link.href);
-});
+}
+$("export-results").addEventListener("click", () => exportResults("csv"));
+$("export-results-json").addEventListener("click", () => exportResults("json"));
+$("quick-export-csv").addEventListener("click", () => exportResults("csv"));
+$("quick-export-json").addEventListener("click", () => exportResults("json"));
 $("favorites-filter").addEventListener("input", renderFavorites);
 $("favorites-body").addEventListener("click", (event) => {
   const inspect = event.target.closest(".inspect-favorite");

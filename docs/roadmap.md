@@ -32,7 +32,7 @@ Follow the [interactive reference](design-references/living-world-scope.html) an
 
 Run the [cross-phase gates](#cross-phase-verification-gates) and verify the walkthrough and toggle on desktop and mobile. After Tasks 1–5 are implemented (and before the Phase 3 first-visit study), run `unslop-anything` in read-only `review` / `scan web/` mode (and `follow-up` after fixes) as a UX and accessibility QA pass for keyboard focus, 200% zoom, mobile clipping, contrast, and honest loading/error/empty states. Keep `unslop` for targeted visual polish only, and do not run `unslop-anything treat` or `style` presets over the approved Living World Scope design; waive intentional brand choices (`#spyglass`, Minecraft structure sprites, Pixelarticons, frosted floating pods) in `.unslop-anything/chart.md` if used. Sync the Quick start and Showcase steps in [README.md](../README.md) with the Living World Scope controls. After acceptance, close [Issue #21](https://github.com/Rinlean/SeedScope/issues/21) and archive `openspec/changes/redesign-workshop-v2-2-layout`.
 
-## Phase 1.5 — Living World Scope Visual & Ergonomic Polish (`unslop-anything` Follow-up)
+## Phase 1.5 — Living World Scope Visual & Ergonomic Polish + Issue #29 *(shipped)*
 
 Planned targeted UI/UX polish pass capturing all **Noticeable** and **Minor** findings from the post-Phase-1 read-only `unslop-anything review` (19/24 Outpatient; Specificity `4/4`, Truth `4/4`). Keep the approved Living World Scope architecture and tokens intact (no generic restyling or build step) and complete before the Phase 3 media refresh and first-visit study.
 
@@ -55,8 +55,8 @@ Planned targeted UI/UX polish pass capturing all **Noticeable** and **Minor** fi
 
 Folded into Phase 1.5 so Telemetry and Specimen Strip layout changes land together before Phase 3 media refresh ([Issue #29](https://github.com/Rinlean/SeedScope/issues/29)):
 
-10. **Landmark coordinate & `/tp` copy actions (`web/index.html`, `web/coordinate-plot.mjs`, `web/app.js`):** Add one-click coordinate (`x, z`) and `/tp @s <x> ~ <z>` copy buttons next to **Target**, **Candidate AFK**, **Hut 1**, and **Hut 2** (and qualifying structure pins) in `#inspector-coordinates`, using `modern-web-guidance` `copy-button` patterns (`type="button"`, `aria-label`, `role="status"` live feedback, and `>= 24×24` CSS px hit targets).
-11. **Quick export (`web/index.html`, `web/app.js`):** Surface quick **CSV / JSON** export controls alongside **Share search** / **Full table** in the Specimen Strip / toolbar so users can export matched results without expanding the full table first.
+10. **Landmark coordinate & `/tp` copy actions (`web/index.html`, `web/coordinate-plot.mjs`, `web/styles.css`):** Added sibling one-click coordinate (`x, z`) and `/tp @s <x> ~ <z>` copy buttons next to **Target**, **Candidate AFK**, **Hut 1–4**, **Farm/Slime AFK**, and qualifying structure rows in `#inspector-coordinates`, with `type="button"`, descriptive `aria-label`s, `>= 24×24` CSS px hit targets, and `role="status"` live feedback (preserving focus and `renderLandmarks` in-place DOM reconciliation).
+11. **Quick export (`web/index.html`, `web/app.js`, `web/styles.css`):** Extracted shared `exportResults(format)` (`csv` / `json`) using the evaluated recipe and surfaced compact **CSV** / **JSON** export buttons in the **Matched worlds** header beside **Expand results** (plus **Export JSON** beside **Export CSV** in the expanded ledger toolbar).
 
 ### Phase 1.5 verification gate
 
