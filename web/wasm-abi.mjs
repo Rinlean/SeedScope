@@ -136,10 +136,11 @@ const BIOME_MIN_VERSION = Object.freeze({
 });
 
 export function supportsBiome(name, version, dimension = "overworld") {
+  const code = VERSION_CODES[version];
+  if (code === undefined) return false;
   if (dimension === "nether") return netherIds.has(name);
   if (dimension !== "overworld" || !biomeIds.has(name)) return false;
-  const code = VERSION_CODES[version];
-  return code !== undefined && code >= (BIOME_MIN_VERSION[name] ?? 0);
+  return code >= (BIOME_MIN_VERSION[name] ?? 0);
 }
 
 export function fortressSurroundDiskPositions(radius) {
