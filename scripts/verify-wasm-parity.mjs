@@ -219,14 +219,14 @@ async function main() {
   // 2. Instantiate real compiled wasm32 module using browser-compatible minimal WASI imports
   const wasmBytes = await readFile(wasmPath);
   const engine = await instantiateWasmEngine(wasmBytes);
-  assert.equal(engine.abiVersion, 16);
-  // Minimal stale module exporting wasm_abi_version() -> i32.const 15.
+  assert.equal(engine.abiVersion, 17);
+  // Minimal stale module exporting wasm_abi_version() -> i32.const 16.
   await assert.rejects(instantiateWasmEngine(Uint8Array.of(
     0, 97, 115, 109, 1, 0, 0, 0,
     1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0,
     7, 20, 1, 16, ...Buffer.from("wasm_abi_version"), 0, 0,
-    10, 6, 1, 4, 0, 65, 15, 11,
-  )), /Expected WASM ABI version 16, got 15/);
+    10, 6, 1, 4, 0, 65, 16, 11,
+  )), /Expected WASM ABI version 17, got 16/);
 
   // 2b. Verify JS isSlimeChunk() against verified Java Edition 1.21.1 / 1.21.4 fixtures in [-4..=4]^2
   const slimeChunkFixtures = [
@@ -1827,6 +1827,9 @@ async function main() {
       { label: "biome-257-s1-1.21.4", seed: "257", version: "1.21.4", scale: 1, x: -4324, z: -11204, width: 16, height: 16 },
       { label: "biome-1155-s1-1.21.4", seed: "1155", version: "1.21.4", scale: 1, x: -8, z: -8, width: 16, height: 16 },
       { label: "biome-1155-s1-1.21.5", seed: "1155", version: "1.21.5", scale: 1, x: -8, z: -8, width: 16, height: 16 },
+      { label: "biome-129-cave-26.2", seed: "129", version: "26.2", dimension: "overworld", y: -32, scale: 1, x: -8, z: -8, width: 16, height: 16 },
+      { label: "biome-316-s1-26.3", seed: "316", version: "26.3", scale: 1, x: -8, z: -8, width: 16, height: 16 },
+      { label: "biome-168-cave-26.4", seed: "168", version: "26.4", dimension: "overworld", y: -32, scale: 1, x: -8, z: -8, width: 16, height: 16 },
       { label: "biome-neg64-s16-1.21.4", seed: "-9007199254754573", version: "1.21.4", scale: 16, x: -16, z: -16, width: 32, height: 32 },
       { label: "biome-big64-s64-1.21.1", seed: "9007199254740993", version: "1.21.1", scale: 64, x: -8, z: -8, width: 16, height: 16 },
     ];
@@ -1870,6 +1873,7 @@ async function main() {
       { label: "struct-2120-all-1.21.1", seed: "2120", version: "1.21.1", minX: -1500, maxX: 1500, minZ: -1500, maxZ: 1500 },
       { label: "struct-34-mansion-1.21.4", seed: "34", version: "1.21.4", minX: 500, maxX: 700, minZ: 2900, maxZ: 3100, structures: ["mansion"] },
       { label: "struct-34-mansion-1.21.5", seed: "34", version: "1.21.5", minX: 500, maxX: 700, minZ: 2900, maxZ: 3100, structures: ["mansion"] },
+      { label: "struct-34-mansion-26.4", seed: "34", version: "26.4", minX: 500, maxX: 700, minZ: 2900, maxZ: 3100, structures: ["mansion"] },
       { label: "struct-257-outpost-1.21.4", seed: "257", version: "1.21.4", minX: 4000, maxX: 4500, minZ: 4000, maxZ: 4500, structures: ["pillager_outpost"] },
       { label: "struct-neg64-outpost-1.21.4", seed: "-9007199254754573", version: "1.21.4", minX: 800, maxX: 900, minZ: -900, maxZ: -800, structures: ["pillager_outpost"] },
       { label: "struct-2120-village-igloo-1.21.4", seed: "2120", version: "1.21.4", minX: -2000, maxX: 2000, minZ: -2000, maxZ: 2000, structures: ["village", "igloo"] },

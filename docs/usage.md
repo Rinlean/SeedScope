@@ -134,7 +134,7 @@ cargo run --release --locked -- bench 1000000 --start-seed 0 --mode quad --threa
 | `--start-seed` | First signed integer seed, defaulting to 0. Use `--start-seed=-50000` for a negative example. |
 | `--mode` | `double`, `quad` or `general` (search only), defaulting to `double` in the CLI. |
 | `--threads` | Rayon worker count for geometry and estimated-spawn confirmation. Defaults to the detected logical CPU count. |
-| `--java-version` | Selects the Java `1.21.1`, `1.21.4`, or `1.21.5` (`1.21.5–1.21.11`) profile for `search`. Defaults to `1.21.4`. |
+| `--java-version` | Selects the Java `1.21.1`, `1.21.4`, `1.21.5` (`1.21.5–26.1.2`), `26.2`, `26.3`, or `26.4` (`26.4–26.4.1`) profile for `search`. Defaults to `1.21.4`. |
 | `--estimated-spawn` | Search around a climate-based estimate for each seed. Omit `--target-x` and `--target-z`. Defaults to 10,000 seeds when count is omitted. |
 | `--target-dimension` | Input coordinate system for a custom target, either `overworld` or `nether`. Requires both `--target-x` and `--target-z`. |
 | `--target-biome` | Requires a Java Overworld biome at the evaluated target, sampled at block Y=64. |

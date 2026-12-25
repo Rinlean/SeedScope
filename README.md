@@ -4,7 +4,7 @@
 
 # SeedScope
 
-[Open SeedScope](https://seedscope-ahc.pages.dev/) to search Minecraft Java 1.21.1, 1.21.4, and 1.21.5+ (1.21.5–1.21.11) Overworld and Nether seeds. Searches run locally in your browser using WebAssembly and Web Workers.
+[Open SeedScope](https://seedscope-ahc.pages.dev/) to search Minecraft Java 1.21.1, 1.21.4, 1.21.5–26.1, 26.2, 26.3, and 26.4+ (26.4–26.4.1) Overworld and Nether seeds. Searches run locally in your browser using WebAssembly and Web Workers.
 
 Use [General mode](docs/usage.md#general-searches) to combine biome, village count and structure conditions. For a witch farm, search for two or four huts and inspect their distances from a candidate AFK point.
 
@@ -76,7 +76,7 @@ Bug reports, verified seed fixtures, documentation fixes, and pull requests are 
 
 ## Current scope
 
-The CLI, local web app and browser build support Java 1.21.1, 1.21.4, and 1.21.5+ (`1.21.5` profile, verified identical across 1.21.5–1.21.11) Overworld and Nether searches around world origin `(0, 0)`, estimated spawn, or custom X/Z coordinates. Custom targets accept Overworld or Nether coordinates. Optional biome filters check the evaluated target and cluster center independently. The map plots confirmed coordinates for each selected seed. See the [accuracy limits](docs/architecture.md#accuracy-and-coverage) before using a result in Minecraft.
+The CLI, local web app and browser build support Java 1.21.1, 1.21.4, 1.21.5–26.1 (`1.21.5` profile, verified identical across 1.21.5–26.1.2), 26.2 (`sulfur_caves`), 26.3 (`dappled_forest`), and 26.4+ (`26.4` profile, verified identical across 26.4–26.4.1 with `ice_caves`) Overworld and Nether searches around world origin `(0, 0)`, estimated spawn, or custom X/Z coordinates. Custom targets accept Overworld or Nether coordinates. Optional biome filters check the evaluated target and cluster center independently. The map plots confirmed coordinates for each selected seed. See the [accuracy limits](docs/architecture.md#accuracy-and-coverage) before using a result in Minecraft.
 
 ## License and credits
 

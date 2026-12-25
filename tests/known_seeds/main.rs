@@ -856,3 +856,60 @@ fn java_1_21_5_pale_garden_expansion_and_mansion_fixtures() {
     assert!(find_general_with_conditions(34, 1, recipe, JavaVersion::V1_21_4, &[row.clone()], Some(1)).is_empty());
     assert_eq!(find_general_with_conditions(34, 1, recipe, JavaVersion::V1_21_5, &[row], Some(1)).len(), 1);
 }
+
+#[test]
+fn java_26_profiles_biome_and_version_gating_fixtures() {
+    use mc_seed_finder::biome::{BiomeMapRequest, CenterBiome, Dimension};
+
+    // Verified against Mojang Java 26.1, 26.2, 26.3, and 26.4.1 server jars (java-26.md).
+    let mut o215 = BiomeOracle::for_java_version(JavaVersion::V1_21_5);
+    let mut o262 = BiomeOracle::for_java_version(JavaVersion::V26_2);
+    let mut o263 = BiomeOracle::for_java_version(JavaVersion::V26_3);
+    let mut o264 = BiomeOracle::for_java_version(JavaVersion::V26_4);
+
+    let surface = BiomeMapRequest::new(1, 0, 0, 1, 1).unwrap();
+    let cave = surface.at(Dimension::Overworld, -32).unwrap();
+
+    const PLAINS: u8 = 1;
+    const FROZEN_OCEAN: u8 = 10;
+    const WINDSWEPT_FOREST: u8 = 34;
+    const LUKEWARM_OCEAN: u8 = 45;
+    const SULFUR_CAVES: u8 = 187;
+    const DAPPLED_FOREST: u8 = 188;
+    const ICE_CAVES: u8 = 189;
+
+    // 26.2: sulfur_caves at (0, -32, 0) on seeds 129 and 254.
+    assert_eq!(o215.sample_biome_grid(129, cave)[0], WINDSWEPT_FOREST);
+    assert_eq!(o262.sample_biome_grid(129, cave)[0], SULFUR_CAVES);
+    assert_eq!(o263.sample_biome_grid(129, cave)[0], SULFUR_CAVES);
+    assert_eq!(o264.sample_biome_grid(129, cave)[0], SULFUR_CAVES);
+
+    assert_eq!(o215.sample_biome_grid(254, cave)[0], LUKEWARM_OCEAN);
+    assert_eq!(o262.sample_biome_grid(254, cave)[0], SULFUR_CAVES);
+    assert_eq!(o263.sample_biome_grid(254, cave)[0], SULFUR_CAVES);
+    assert_eq!(o264.sample_biome_grid(254, cave)[0], SULFUR_CAVES);
+
+    // 26.3: dappled_forest at (0, 64, 0) on seeds 316 and 383 (was plains in <= 26.2).
+    for seed in [316, 383] {
+        assert_eq!(o215.sample_biome_grid(seed, surface)[0], PLAINS, "1.21.5 seed {seed}");
+        assert_eq!(o262.sample_biome_grid(seed, surface)[0], PLAINS, "26.2 seed {seed}");
+        assert_eq!(o263.sample_biome_grid(seed, surface)[0], DAPPLED_FOREST, "26.3 seed {seed}");
+        assert_eq!(o264.sample_biome_grid(seed, surface)[0], DAPPLED_FOREST, "26.4 seed {seed}");
+    }
+
+    // 26.4 / 26.4.1: ice_caves at (0, -32, 0) on seeds 168 and 204 (was frozen_ocean in <= 26.3).
+    for seed in [168, 204] {
+        assert_eq!(o215.sample_biome_grid(seed, cave)[0], FROZEN_OCEAN, "1.21.5 seed {seed}");
+        assert_eq!(o262.sample_biome_grid(seed, cave)[0], FROZEN_OCEAN, "26.2 seed {seed}");
+        assert_eq!(o263.sample_biome_grid(seed, cave)[0], FROZEN_OCEAN, "26.3 seed {seed}");
+        assert_eq!(o264.sample_biome_grid(seed, cave)[0], ICE_CAVES, "26.4 seed {seed}");
+    }
+
+    // Version-gating of new biome names in CenterBiome::parse_for_java_version.
+    assert!(CenterBiome::parse_for_java_version("sulfur_caves", JavaVersion::V1_21_5).is_err());
+    assert!(CenterBiome::parse_for_java_version("sulfur_caves", JavaVersion::V26_2).is_ok());
+    assert!(CenterBiome::parse_for_java_version("dappled_forest", JavaVersion::V26_2).is_err());
+    assert!(CenterBiome::parse_for_java_version("dappled_forest", JavaVersion::V26_3).is_ok());
+    assert!(CenterBiome::parse_for_java_version("ice_caves", JavaVersion::V26_3).is_err());
+    assert!(CenterBiome::parse_for_java_version("ice_caves", JavaVersion::V26_4).is_ok());
+}

@@ -86,7 +86,7 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = Mode::Double)]
         mode: Mode,
 
-        /// Java Overworld profile (1.21.1, 1.21.4, or 1.21.5 for 1.21.5-1.21.11).
+        /// Java Overworld profile (1.21.1, 1.21.4, 1.21.5 for 1.21.5-26.1.2, 26.2, 26.3, or 26.4 for 26.4-26.4.1).
         #[arg(long, default_value_t = JavaVersion::default())]
         java_version: JavaVersion,
 

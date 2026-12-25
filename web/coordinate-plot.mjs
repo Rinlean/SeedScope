@@ -113,6 +113,9 @@ export const OVERWORLD_BIOMES = Object.freeze({
   184: ["mangrove_swamp", 0x2ccc8e],
   185: ["cherry_grove", 0xff91c8],
   186: ["pale_garden", 0x696d95],
+  187: ["sulfur_caves", 0xc8b44c],
+  188: ["dappled_forest", 0x4f8a42],
+  189: ["ice_caves", 0x5eb8d9],
 });
 
 export const NETHER_BIOMES = Object.freeze({

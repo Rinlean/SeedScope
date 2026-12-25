@@ -148,6 +148,9 @@ pub enum JavaVersion {
     #[default]
     V1_21_4,
     V1_21_5,
+    V26_2,
+    V26_3,
+    V26_4,
 }
 
 impl JavaVersion {
@@ -156,13 +159,23 @@ impl JavaVersion {
             Self::V1_21_1 => 1,
             Self::V1_21_4 => 4,
             Self::V1_21_5 => 5,
+            Self::V26_2 => 262,
+            Self::V26_3 => 263,
+            Self::V26_4 => 264,
         }
     }
 }
 
 impl fmt::Display for JavaVersion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "1.21.{}", self.patch())
+        match self {
+            Self::V1_21_1 => formatter.write_str("1.21.1"),
+            Self::V1_21_4 => formatter.write_str("1.21.4"),
+            Self::V1_21_5 => formatter.write_str("1.21.5"),
+            Self::V26_2 => formatter.write_str("26.2"),
+            Self::V26_3 => formatter.write_str("26.3"),
+            Self::V26_4 => formatter.write_str("26.4"),
+        }
     }
 }
 
@@ -174,7 +187,10 @@ impl FromStr for JavaVersion {
             "1.21.1" => Ok(Self::V1_21_1),
             "1.21.4" => Ok(Self::V1_21_4),
             "1.21.5" => Ok(Self::V1_21_5),
-            _ => Err("expected Java 1.21.1, 1.21.4, or 1.21.5"),
+            "26.2" => Ok(Self::V26_2),
+            "26.3" => Ok(Self::V26_3),
+            "26.4" => Ok(Self::V26_4),
+            _ => Err("expected Java 1.21.1, 1.21.4, 1.21.5, 26.2, 26.3, or 26.4"),
         }
     }
 }

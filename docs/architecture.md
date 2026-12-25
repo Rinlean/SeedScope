@@ -47,7 +47,7 @@ cargo run --locked -- search 1 --mode general --start-seed 257 --target-x 500 --
 
 `src/general.rs` scans each signed seed once per batch. It applies the seed to a worker-local oracle, resolves fixed coordinates or estimates spawn, checks the target biome and tests shared area conditions. Hut placement cannot safely eliminate a seed here. Rayon collects ordered matches on native builds. Browser workers scan contiguous subranges and the runner merges them in order.
 
-General mode requires at least one condition. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI v16 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
+General mode requires at least one condition. General mode rejects explicit `spawn_radius`, `hut_radius` and `center_biome` parameters. ABI v17 uses mode byte 2, zeroed radius slots, an empty center biome and 24-byte general records (signed seed and two f64 target coordinates). Update the WASM binary and JS together.
 
 ### Witch-hut modes
 
@@ -61,9 +61,9 @@ Native `bench` stops after geometry. Native `search` reports both stages and tot
 
 SeedScope enables only features backed by verified native and WASM providers and keeps unsupported combinations unavailable with an explanation before enabling newer Java profiles.
 
-| Capability | Java 1.21.1 | Java 1.21.4 | Java 1.21.5+ (`1.21.5–1.21.11`) | Notes & exclusions |
+| Capability | Java 1.21.1 | Java 1.21.4 | Java 1.21.5–26.1 & 26.2–26.4+ | Notes & exclusions |
 | --- | --- | --- | --- | --- |
-| Overworld biomes | Supported (`Y = -64..319`, excludes `pale_garden`) | Supported (`Y = -64..319`, includes `pale_garden`) | Supported (`Y = -64..319`, expanded `25w02a` `pale_garden`) | Cubiomes `MC_1_21_1` / `MC_1_21_WD` / `MC_1_21_5` (`btree215.h`) |
+| Overworld biomes | Supported (`Y = -64..319`, excludes `pale_garden`) | Supported (`Y = -64..319`, includes `pale_garden`) | Supported (`Y = -64..319`; `1.21.5` expanded `pale_garden`, `26.2` `+sulfur_caves`, `26.3` `+dappled_forest`, `26.4` `+ice_caves`) | Cubiomes `MC_1_21_1`, `MC_1_21_WD`, `MC_1_21_5` (`btree215.h`), `MC_26_2` (`btree262.h`), `MC_26_3` (`btree263.h`), `MC_26_4` (`btree264.h`) |
 | Nether biomes | Supported (`Y = 0..127`: `nether_wastes`, `soul_sand_valley`, `crimson_forest`, `warped_forest`, `basalt_deltas`) | Supported (`Y = 0..127`, same 5 biomes) | Supported (`Y = 0..127`, same 5 biomes) | Evaluated around `(overworld_x / 8, overworld_z / 8)` in Nether blocks |
 | End dimension | Unavailable | Unavailable | Unavailable | No End search or inspection provider enabled |
 | Overworld structures (`count` / `cluster` + optional biome restriction) | `village`, `igloo`, `pillager_outpost`, `monument`, `mansion`, `ancient_city`, `trial_chambers` | Same 7 structures (`mansion` in `dark_forest` only) | Same 7 structures (`mansion` in `dark_forest` + `pale_garden`) | `desert_pyramid` and `jungle_pyramid` excluded (sea-level `SinglePieceStructure` terrain gate vs. Cubiomes `NP_DEPTH` heuristic). See [dimension-and-features.md](../tests/known_seeds/dimension-and-features.md). |
@@ -73,14 +73,14 @@ SeedScope enables only features backed by verified native and WASM providers and
 | Terrain measurements (`height`, `elevation`, `flatness`) | Overworld only | Overworld only | Overworld only | Cubiomes `mapApproxHeight` (`np[NP_DEPTH] / 76.0`, 1:4 quart-block grid, sea level ≈ `Y=63`, flatness = `max - min`). Unavailable in the Nether. See [terrain-measurements.md](../tests/known_seeds/terrain-measurements.md). |
 | Slime-chunk clusters & AFK rings (`slime_cluster`) | Overworld only | Overworld only | Overworld only | Exact Java `WorldgenRandom.seedSlimeChunk` formula (WASM ABI v13+ tag 10, `minimum` `1..=64`, `radius` `16..=512`, `cluster_radius` `16..=128`), Overworld **Slime chunks** map layer, and shared 24-block no-spawn / 128-block despawn horizontal AFK rings. Unavailable in the Nether. See [slime-chunks.md](../tests/known_seeds/slime-chunks.md). |
 | Fixed-footprint AFK farms (`afk_farm`) | Overworld only | Overworld only | Overworld only | Lower-48-bit placement and box pruning precede Cubiomes viability checks. The AFK point must lie within `radius` of the resolved target and cover every box corner within `afk_radius`. See [passing and boundary fixtures](../tests/known_seeds/fixed-footprint-afk.md). |
-| Map inspection controls | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | ABI v16 (`wasm_biomes` 32B / `wasm_structures` 36B) and `/api/biomes` + `/api/structures` |
+| Map inspection controls | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | Overworld & Nether, adjustable `Y` | ABI v17 (`wasm_biomes` 32B / `wasm_structures` 36B) and `/api/biomes` + `/api/structures` |
 
 ## Accuracy and coverage
 
 | Area | Current behavior |
 | --- | --- |
 | Target | The CLI and local web app support origin `(0, 0)`, estimated spawn, and custom X/Z in Overworld or Nether coordinates. The engine evaluates the target in Overworld blocks. The API keeps `spawn_radius` for the distance from that point. |
-| Version and edition | The native engine supports Java 1.21.1, 1.21.4, and 1.21.5+ (`1.21.5–1.21.11`) Overworld and Nether via Cubiomes `MC_1_21_1`, `MC_1_21_WD`, and `MC_1_21_5` (pinned upstream `e61f90580c` + verified `btree215.h` and Pale Garden Mansion patch). The [1.21.1 fixtures](../tests/known_seeds/java-1.21.1.md), [1.21.4 fixtures](../tests/known_seeds/java-1.21.4.md), and [1.21.5+ fixtures](../tests/known_seeds/java-1.21.5.md) compare representative starts and biomes with vanilla. Cubiomes uses a fixed biome sampling height, while vanilla samples the generated surface. The WASM preview uses its own bundled profile. |
+| Version and edition | The native engine supports Java 1.21.1, 1.21.4, 1.21.5–26.1 (`1.21.5–26.1.2`), 26.2, 26.3, and 26.4+ (`26.4–26.4.1`) Overworld and Nether via Cubiomes `MC_1_21_1`, `MC_1_21_WD`, `MC_1_21_5`, `MC_26_2`, `MC_26_3`, and `MC_26_4` (pinned upstream `e61f90580c` + verified climate B-trees and Pale Garden Mansion patch). The [1.21.1 fixtures](../tests/known_seeds/java-1.21.1.md), [1.21.4 fixtures](../tests/known_seeds/java-1.21.4.md), [1.21.5+ fixtures](../tests/known_seeds/java-1.21.5.md), and [26.x fixtures](../tests/known_seeds/java-26.md) compare representative starts and biomes with vanilla. Cubiomes uses a fixed biome sampling height, while vanilla samples the generated surface. The WASM preview uses its own bundled profile. |
 | Region bounds | The evaluator covers the square extending target radius plus hut radius in each axis. It uses floor division to locate the edge regions, including at negative coordinates. The API rejects a search area outside the signed block coordinate range. |
 | Candidate selection | The native engine returns at most one cluster per seed. It selects the first viable cluster in lexicographic order of sorted region X/Z pairs, regardless of worker count. |
 | AFK evidence | Hut modes use chunk centers. Fixed-footprint farms use half-open horizontal boxes measured from start chunks. Solid map outlines show rotated 7 × 9 or 9 × 7 huts and 58 × 58 monuments. Dashed outlines show only the rotated 15 × 15 Outpost watchtower core. Jigsaw extensions can exceed it. An in-game farm also depends on vertical placement, structure bounds, and spawning conditions. |
@@ -145,12 +145,13 @@ filter. Cubiomes confirms each start; outposts also apply their frequency and
 `structure`, `min_structures`, and `structure_radius`; as before, the village
 parameters remain unchanged.
 
-### WASM ABI v16
+### WASM ABI v17
 
 The worker verifies the module version before dispatch. Search requests use a
-116-byte little-endian header. The version field must match the worker (16).
-Java version codes are `0` (`1.21.1`), `1` (`1.21.4`), and `2` (`1.21.5`,
-covering `1.21.5–1.21.11`). The u32 at offset 112 gives the row section size in bytes.
+116-byte little-endian header. The version field must match the worker (17).
+Java version codes are `0` (`1.21.1`), `1` (`1.21.4`), `2` (`1.21.5`,
+covering `1.21.5–26.1.2`), `3` (`26.2`), `4` (`26.3`), and `5` (`26.4`,
+covering `26.4–26.4.1`). The u32 at offset 112 gives the row section size in bytes.
 The section follows the UTF-8 target, AFK and nearby strings. A zero length
 selects flat filters. Otherwise the section starts with a u16 row count, then
 a u16 payload length and payload per row. Flat filters cannot accompany rows.
@@ -245,7 +246,7 @@ The Workshop UI separates the search results from their presentation. A first vi
 Each confirmed row opens an interactive Overworld inspection map plotting the
 evaluated target and, for hut searches, hut centers and the AFK point over a
 Cubiomes-generated biome layer sampled at Y=64 (supporting Java 1.21.1,
-1.21.4, and 1.21.5+ for 1.21.5–1.21.11). The map uses the same block scale on both axes with north toward
+1.21.4, 1.21.5–26.1, 26.2, 26.3, and 26.4+ for 26.4–26.4.1). The map uses the same block scale on both axes with north toward
 decreasing Z, supports pointer drag-to-pan, scroll-wheel and button zoom
 (`1:1`, `1:4`, `1:16`, and `1:64` sampling scales), keyboard navigation, fit
 reset, and live cursor coordinate and biome readouts. Match overlays highlight

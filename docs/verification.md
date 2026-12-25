@@ -12,7 +12,7 @@ Record where each expected value came from. Synthetic grids test counting rules.
 
 ## Verify a search rule
 
-1. Record the edition, exact version, dimension, signed seed and generation settings. Use a world generated in that version. Follow the [Java 1.21.1](../tests/known_seeds/java-1.21.1.md), [Java 1.21.4](../tests/known_seeds/java-1.21.4.md), and [Java 1.21.5+](../tests/known_seeds/java-1.21.5.md) fixture examples.
+1. Record the edition, exact version, dimension, signed seed and generation settings. Use a world generated in that version. Follow the [Java 1.21.1](../tests/known_seeds/java-1.21.1.md), [Java 1.21.4](../tests/known_seeds/java-1.21.4.md), [Java 1.21.5+](../tests/known_seeds/java-1.21.5.md), and [Java 26.x](../tests/known_seeds/java-26.md) fixture examples.
 2. Save the recipe and resolved target coordinates. For a spawn search, record the estimate and observed world spawn separately. For biome samples, include the shape, radius, height and grid spacing.
 3. Check the relevant structure starts or biome samples in the world. For villages, measure from the resolved target to each viable start chunk's center. Record a passing and a rejected seed. Test the inclusive radius with a center exactly on the boundary and then reduce the radius by one block.
 4. Replay the same signed interval and recipe through the native engine and browser workers. Compare ordered seeds, coordinates and measurements. Both engines can share a generation error, so keep the world observations with the fixture.

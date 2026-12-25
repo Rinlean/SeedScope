@@ -1216,7 +1216,7 @@ try {
       };
     })()`), {
       versionsVisible: true,
-      versions: ["1.21.5", "1.21.4", "1.21.1"],
+      versions: ["26.4", "26.3", "26.2", "1.21.5", "1.21.4", "1.21.1"],
       shareResultHiddenOrDisabled: true,
       defaults: ["1.21.4", "villages", "0", "10000", "true", false, true, true],
       initial: ["Example seed", "2", "general", 0, true, "0", 0, true],

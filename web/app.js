@@ -540,7 +540,7 @@ function sanitizeConfig(raw) {
   if (!raw || typeof raw !== "object") return null;
   const general = raw.mode === "general";
   if (!general && raw.mode !== "double" && raw.mode !== "quad") return null;
-  if (!["1.21.1", "1.21.4", "1.21.5"].includes(raw.version)) return null;
+  if (!["1.21.1", "1.21.4", "1.21.5", "26.2", "26.3", "26.4"].includes(raw.version)) return null;
   if (!isSigned64Decimal(raw.startSeed)) return null;
   if (!Number.isSafeInteger(raw.count) || raw.count < 1) return null;
   if (BigInt(raw.startSeed) + BigInt(raw.count) - 1n > MAX_SEED) return null;
@@ -3188,7 +3188,7 @@ function hydrateFromUrl() {
     throw new Error("Custom targets require both coordinates and a supported dimension.");
   }
   const version = params.get("version");
-  if (version !== null && !["1.21.1", "1.21.4", "1.21.5"].includes(version)) throw new Error("Unsupported Java version.");
+  if (version !== null && !["1.21.1", "1.21.4", "1.21.5", "26.2", "26.3", "26.4"].includes(version)) throw new Error("Unsupported Java version.");
   if (params.has("mode") && !["general","double","quad"].includes(params.get("mode"))) throw new Error("Unsupported mode.");
   const legacy = {};
   for (const [param, key] of Object.entries(legacyParams)) {
@@ -3201,7 +3201,7 @@ function hydrateFromUrl() {
     legacy[key] = /[Bb]iome$|[Ss]tructure$/.test(key) ? value : Number(value);
   }
   setRows(parseConditionsV1(params.get("conditions_v1") ?? JSON.stringify(legacyRows(legacy)), version ?? $("version").value));
-  if (["1.21.1", "1.21.4", "1.21.5"].includes(version)) $("version").value = version;
+  if (["1.21.1", "1.21.4", "1.21.5", "26.2", "26.3", "26.4"].includes(version)) $("version").value = version;
   const mode = params.get("mode");
   if (["general", "double", "quad"].includes(mode)) $("mode").value = mode;
   if (mode === "general" && ["spawn_radius", "hut_radius", "center_biome"].some((key) => params.has(key))) {
