@@ -861,9 +861,9 @@ try {
       if (!coach.hidden) throw Error("Escape");
       location.hash = "favorites";
       await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
-      if ($("favorites").hidden || !__isRunning()) throw Error("Favorites interrupted scan");
-      location.hash = "finder";
-      await wait(() => !$("finder").inert);
+      if (!$("favorites").open || $("favorites").hidden || !__isRunning()) throw Error("Favorites interrupted scan");
+      $("favorites").querySelector(".dialog-close").click();
+      await wait(() => !$("favorites").open);
       await __waitSettled();
       if (!$("results-body").rows.length) throw Error("Missing results after Favorites");
       if (JSON.parse(localStorage.getItem("seedscope.workspace.v1")).seed !== "2")
@@ -871,15 +871,23 @@ try {
       $("inspect-seed-0").click();
       $("favorite-selected").click();
       location.hash = "favorites";
-      await wait(() => !$("favorites").hidden);
+      await wait(() => $("favorites").open);
       document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "]", bubbles: true}));
       if ($("inspection-seed").textContent !== "2") throw Error("Favorites changed the hidden selection");
       $("inspect-favorite-0").click();
-      await wait(() => !$("finder").inert);
+      await wait(() => !$("favorites").open);
       $("inspection-back").click();
-      await wait(() => !$("favorites").hidden && document.activeElement === $("inspect-favorite-0"));
+      await wait(() => $("favorites").open && document.activeElement === $("inspect-favorite-0"));
       location.hash = "finder";
-      await wait(() => !$("finder").inert);
+      await wait(() => !$("favorites").open);
+      location.hash = "sessions";
+      await wait(() => $("sessions").open);
+      $("sessions").querySelector(".dialog-close").click();
+      await wait(() => !$("sessions").open);
+      location.hash = "about";
+      await wait(() => $("about").open && !!document.getElementById("report-mismatch-link"));
+      $("about").querySelector(".dialog-close").click();
+      await wait(() => !$("about").open);
       localStorage.removeItem("seedscope.guide.dismissed.v1");
       $("open-guide").click();
       $("skip-tour").click();
@@ -978,7 +986,7 @@ try {
         $("start-search").click();
         location.hash = "about";
         await new Promise(resolve => addEventListener("hashchange", resolve, {once:true}));
-        check(!$("about").hidden && $("finder").inert && __isRunning(), "About interrupted scan");
+        check($("about").open && !$("about").hidden && __isRunning(), "About interrupted scan");
         await __waitSettled();
         check(notice.role === "status" && completions === (theme === "light" ? 1 : 2) &&
           $("inline-progress").role === "progressbar" && Number($("inline-progress").ariaValueNow) === 100,
@@ -1127,9 +1135,9 @@ try {
     await navigateUrl(world);
     assert.deepEqual(await run(`await wait(() => window.__release);
       location.hash = "about";
-      await wait(() => !$("about").hidden);
+      await wait(() => $("about").open);
       location.hash = "finder";
-      await wait(() => !$("finder").inert);
+      await wait(() => !$("about").open);
       window.__release();
       await new Promise(resolve => setTimeout(resolve,150));
       return [$("engine-notice").textContent.includes("canceled"), $("inspection-details").hidden,

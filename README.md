@@ -41,7 +41,7 @@ The map fills the viewport. Collapse **World recipe** or the inspector to see mo
 
 ![Living World Scope showing a village bearing and 67 matched worlds](docs/assets/living-world-scope.png)
 
-The [20-second walkthrough](docs/assets/walkthrough.mp4) and earlier captures below show the previous interface.
+Watch the [20-second walkthrough](docs/assets/walkthrough.mp4) or browse the Living World Scope captures below.
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="A live million-seed search and the results of a separate 10,000-seed run" width="100%" />

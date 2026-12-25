@@ -65,7 +65,7 @@ function renderDiagnostics() {
   $("storage-status").textContent = status;
   if (affected.length) {
     const link = document.createElement("a");
-    link.href = "#storage-diagnostics";
+    link.href = "#about";
     link.textContent = "Storage & diagnostics";
     link.onclick = () => { $("storage-diagnostics").open = true; };
     warning.replaceChildren(status + ". Check " + affected.join(", ") + ". Changes may only last in this tab. ", link);
@@ -1634,7 +1634,7 @@ function stepMatch(direction) {
 }
 
 document.addEventListener("keydown", event => {
-  if ($("finder").inert || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
+  if (document.querySelector("dialog[open]") || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
       event.target.closest("input,textarea,select,[contenteditable]")) return;
   const row = event.target.closest("tr[data-index]");
   const rowIndex = row ? Number(row.dataset.index) : Number(event.target.closest(".inspect-result")?.dataset.resultIndex);
@@ -2378,7 +2378,9 @@ function renderConditionBreakdown(report, config) {
       btn.addEventListener("click", () => {
         state.activeSurroundRowIndex = item.index;
         $("coordinate-plot").__plotUpdateSurroundOverlay?.(extractSurroundOverlay(report, item.index));
-        renderConditionBreakdown(report, config);
+        $("seed-jump-island")?.classList.remove("is-open");
+    if ($("seed-jump-trigger")) $("seed-jump-trigger").ariaExpanded = "false";
+    renderConditionBreakdown(report, config);
       });
       li.append(btn);
     }
@@ -3414,7 +3416,10 @@ $("sessions-list").addEventListener("click", (event) => {
   const load = event.target.closest(".load-session");
   if (load) {
     const session = state.sessions.items.find((item) => item.id === load.dataset.sessionId);
-    if (session) restoreSession(session, { fromLoad: false });
+    if (session) {
+      restoreSession(session, { fromLoad: false });
+      if ($("sessions")?.open) $("sessions").close();
+    }
     return;
   }
   const remove = event.target.closest(".delete-session");

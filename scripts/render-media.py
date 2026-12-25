@@ -60,7 +60,7 @@ def graphics():
     fade = Image.linear_gradient("L").rotate(90).resize(scene.size).point(lambda v: min(255, v*4))
     banner.paste(scene, (718,32), fade)
     stamp(banner, "spyglass", 75, 83, 100)
-    stamp(banner, "wordmark", 197, 86, 510)
+    label(banner, 197, 84, "SeedScope", 94, PAPER, BOLD)
     label(banner, 82, 249, "Find your next world.", 54, PAPER, BOLD)
     label(banner, 82, 342, "Search by biome, structure and distance.", 38)
     label(banner, 82, 421, "MINECRAFT  /  JAVA EDITION", 27, GOLD, MONO)
@@ -143,17 +143,17 @@ def score(path):
 
 def movie(music):
     chapters = [
-        ("dark", "Candlelight", "Two huts.\nOne seed.", "Explore seed 2120 on the\nJava 1.21.4 biome map."),
+        ("dark", "Midnight Scope", "Two huts.\nOne seed.", "Explore seed 2120 on the\nJava 1.21.4 biome map."),
         ("scan", "Search", "Scan the\nrange.", "A 1,000,000-seed scan\nin progress."),
         ("results", "Results", "Check the\nmatches.", "A separate run across\n10,000 seeds."),
         ("comparison", "Compare", "Keep 2120\nin view.", "Seed 2142’s farthest hut\nis 8.6 blocks closer to AFK."),
-        ("about", "SeedScope", "Find your\nnext world.", "Java 1.21.1 and 1.21.4"),
+        ("about", "SeedScope", "Find your\nnext world.", "Java 1.21.1–26.4+"),
     ]
     frames = []
     for i,(key,chapter,title,copy) in enumerate(chapters):
         im = plate(1920,1080)
         stamp(im,"spyglass",72,100,80)
-        stamp(im,"wordmark",167,102,365)
+        label(im,167,102,"SeedScope",68,PAPER,BOLD)
         label(im,78,315,f"0{i+1}  /  {chapter}",37,GOLD,MONO)
         for j, line in enumerate(title.splitlines()):
             label(im,74,420+j*102,line,78,PAPER,BOLD)
@@ -188,9 +188,10 @@ if __name__ == "__main__":
     if not SHOTS.is_dir():
         raise SystemExit("Run node scripts/capture-workshop.mjs first.")
     DOCS.mkdir(parents=True, exist_ok=True)
-    keys = ("dark", "light", "scan", "results", "comparison", "about", "scene", "wordmark", "spyglass")
+    keys = ("dark", "light", "scan", "results", "comparison", "about", "scene", "spyglass")
     shots = {key: Image.open(SHOTS / f"{key}.png") for key in keys}
-    shutil.copyfile(SHOTS / "comparison.png", DOCS / "comparison.png")
+    for name in ("comparison.png", "living-world-scope.png", "living-world-phone.png"):
+        shutil.copyfile(SHOTS / name, DOCS / name)
     graphics()
     with tempfile.TemporaryDirectory() as folder:
         music = Path(folder) / "workshop.wav"

@@ -10,4 +10,4 @@ node scripts/capture-workshop.mjs
 python scripts/render-media.py
 ```
 
-The capture script writes intermediate screenshots to `target/captures/`. The renderer replaces the README graphics, comparison screenshot, GIF and video. Check the two search ranges and the comparison between seeds 2120 and 2142 before publishing. See [credits](../CREDITS.md) for artwork and icon attribution.
+The capture script reads the built WASM bundle from `target/static-site/` and writes intermediate screenshots to `target/captures/`. The renderer replaces the README graphics, Living World Scope desktop and phone captures, comparison screenshot, GIF and video. Check the two search ranges and the comparison between seeds 2120 and 2142 before publishing. See [credits](../CREDITS.md) for artwork and icon attribution.
