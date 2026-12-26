@@ -241,7 +241,7 @@ legend { font-weight: 700; max-width: 100%; }
 .plot-match-link { stroke: #b8d86dcc; stroke-width: 1.25; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
 .plot-structure-swatch--village, .plot-structure-pin--village { background: #f4d06f; color: #1b1708; border: 1.5px solid #c99b2e; }
 .plot-structure-swatch--igloo, .plot-structure-pin--igloo { background: #7ee0f4; color: #082026; border: 1.5px solid #38a8c0; }
-.plot-structure-swatch--pillager_outpost, .plot-structure-pin--pillager_outpost { background: #ef7c6b; color: #260b08; border: 1.5px solid #c04b3c; }
+.plot-structure-swatch--pillager_outpost, .plot-structure-pin--pillager_outpost { background: #f48d7e; color: #1f0806; border: 1.5px solid #c04b3c; }
 .plot-structures-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .plot-structure-pin { position: absolute; z-index: 1; translate: -50% -50%; width: 17px; height: 17px; border-radius: 5px; display: grid; place-items: center; font: 800 9.5px/1 ui-monospace, monospace; box-shadow: 0 0 0 1.5px #0f1613d9; pointer-events: auto; cursor: pointer; user-select: none; transition: box-shadow .12s ease, opacity .12s ease, filter .12s ease; }
 .plot-structures-layer:has(.is-recipe-match) .plot-structure-pin:not(.is-recipe-match):not(.is-highlighted):not(:hover) { opacity: .72; }
