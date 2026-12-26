@@ -890,8 +890,8 @@ export function renderCoordinatePlot(mount, coordinates, options = {}) {
     };
 
     actions.append(
-      makeBtn("coords", coordsText, `Copy ${label} coordinates`, `Copy ${coordsText}`, `${label} coordinates`),
-      makeBtn("tp", tpText, `Copy /tp command for ${label}`, `Copy ${tpText}`, `/tp for ${label}`),
+      makeBtn("coords", coordsText, `Copy ${label} coordinates (${coordsText})`, `Copy ${coordsText}`, `${label} coordinates`),
+      makeBtn("tp", tpText, `Copy /tp command for ${label} (${coordsText})`, `Copy ${tpText}`, `/tp for ${label}`),
     );
     return actions;
   }
